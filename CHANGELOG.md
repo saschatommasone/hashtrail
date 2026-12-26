@@ -1,0 +1,16 @@
+# Changelog
+
+## 1.0.0
+
+The first version.
+
+- Scans folders on the Mac, on disks, on network shares, and on other machines over SSH. Scanning again only reads new and changed files, and every earlier
+  state is kept.
+- Finds duplicate files and similar folders.
+- Checks whether a folder can be deleted, which files have no backup, and which got lost.
+- Verifies files, to find damaged ones.
+- Shows the history of scans and of single files.
+- Automatic scans every day, week or month, on a Mac also while the window is closed.
+- A window, a command line, and an app for the Mac.
+- Searchable, structured logs.
+- Imports and exports lists in the format of `sha256sum`.

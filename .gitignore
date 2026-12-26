@@ -1,0 +1,34 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Local virtual environment
+.venv/
+
+# What editors, the Finder and Claude Code keep on one computer
+.idea/
+.vscode/
+.DS_Store
+.claude/
+CLAUDE.md
+
+# Private: catalogs, logs and lists of hashes contain the names of all files that were scanned
+*.db
+*.db-shm
+*.db-wal
+*.db.lock
+*.log.jsonl
+*.unfinished
+hashtrail.background.json
+hashtrail.background-errors.txt
+*.lst
+*.sha256
+
+# Only for the developer
+/README-old.md
+/private/
+*.zip

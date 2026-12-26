@@ -1,0 +1,437 @@
+"""Tests for the safety checks: covered, unique and lost."""
+
+import os
+import shutil
+import unicodedata
+from pathlib import Path
+
+import pytest
+
+from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
+from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
+from hashtrail.analysis.coverage import check_coverage
+from hashtrail.catalog.roots import require_root, set_root_excludes
+from hashtrail.catalog.scans import list_scans
+
+from hashtrail.errors import HashtrailError
+from hashtrail.importing.manifest import import_manifests
+from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.results import ScanCancelled
+
+from helpers import (
+    FIXED_MTIME,
+    copy_folder,
+    move_to_cloud,
+    scan_tree,
+    set_mtime,
+    sha256,
+    simulate_cloud,
+    simulate_inodes,
+    unplug,
+    write_files,
+)
+
+
+def scan(db, tmp_path, root_name: str, files: dict[str, str]):
+    folder = tmp_path / root_name
+    write_files(folder, files)
+    return scan_tree(db, folder.resolve(), root_name)
+
+
+def labels(files) -> list[str]:
+    return [file.location.label for file in files]
+
+
+def test_folder_is_covered_when_every_file_exists_elsewhere(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/sub/b.txt": "b", "new/a.txt": "a", "new/b.txt": "b"})
+    report = check_coverage(db, require_root(db, "pool"), "old")
+    assert (report.file_count, report.covered_count, report.is_covered) == (2, 2, True)
+
+
+def test_files_without_copy_outside_the_folder_are_reported(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/b.txt": "b", "old/c.txt": "c", "old/sub/c.txt": "c", "new/a.txt": "a"})
+    scan(db, tmp_path, "nas", {"b.txt": "b"})
+    pool = require_root(db, "pool")
+
+    # c has a second copy, but only inside the folder itself: that doesn't help.
+    assert labels(check_coverage(db, pool, "old").uncovered) == ["pool:old/c.txt", "pool:old/sub/c.txt"]
+    # Counting only copies on "nas", a's copy in pool:new doesn't count either.
+    assert labels(check_coverage(db, pool, "old", copy_roots=["nas"]).uncovered) == [
+        "pool:old/a.txt",
+        "pool:old/c.txt",
+        "pool:old/sub/c.txt",
+    ]
+
+
+def test_whole_root_needs_copies_in_other_roots(db, tmp_path):
+    scan(db, tmp_path, "laptop", {"a.txt": "a", "b.txt": "b"})
+    scan(db, tmp_path, "nas", {"backup/a.txt": "a"})
+    assert labels(check_coverage(db, require_root(db, "laptop"), "").uncovered) == ["laptop:b.txt"]
+
+
+def import_list(db, tmp_path, root_name: str, files: dict[str, str]) -> None:
+    """Import a manifest, as if the files had been on a disk that is gone now."""
+    manifest = tmp_path / f"{root_name}.sha256"
+    manifest.write_text("".join(f"{sha256(text).hex()}  /share/{path}\n" for path, text in files.items()))
+    import_manifests(db, root_name, [manifest], "/share")
+
+
+def test_imported_manifests_are_no_proof_of_a_copy(db, tmp_path):
+    scan(db, tmp_path, "laptop", {"a.txt": "a"})
+    import_list(db, tmp_path, "old-nas", {"a.txt": "a"})
+    laptop = require_root(db, "laptop")
+
+    [file] = check_coverage(db, laptop, "").uncovered
+    assert file.note == "only listed in an imported manifest: old-nas:a.txt"
+    assert labels(files_without_copy_in_other_roots(db, laptop)) == ["laptop:a.txt"]
+    # They only count if the user asks for them.
+    assert check_coverage(db, laptop, "", copy_roots=["old-nas"]).is_covered
+    assert files_without_copy_in_other_roots(db, laptop, ["old-nas"]) == []
+
+    # A file that is gone from the disks is lost, even if an old manifest still lists it.
+    (tmp_path / "laptop/a.txt").unlink()
+    scan_tree(db, tmp_path / "laptop", "laptop", allow_mass_removal=True)
+    assert [lost.last_location.label for lost in find_lost_contents(db)] == ["laptop:a.txt"]
+
+
+def test_same_folder_reached_in_another_way_is_no_backup(db, tmp_path):
+    files = {f"{number}.jpg": str(number) for number in range(1, 10)}
+    scan(db, tmp_path, "nas", files)
+    # The same folder once more, as if it was mounted in another place.
+    db.execute("UPDATE root SET path = '/Volumes/nas'")
+    db.commit()
+    scan_tree(db, tmp_path / "nas", "nas-by-another-way")
+
+    report = check_coverage(db, require_root(db, "nas"), "")
+    assert len(report.uncovered) == 9 and "probably the same file, not a copy" in report.uncovered[0].note
+    assert len(files_without_copy_in_other_roots(db, require_root(db, "nas"))) == 9
+
+
+def test_copies_are_looked_up_on_the_disk(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/b.txt": "b", "old/c.txt": "c", "new/a.txt": "a", "new/b.txt": "b", "new/c.txt": "c"})
+    (tmp_path / "pool/new/b.txt").unlink()
+    (tmp_path / "pool/new/c.txt").write_text("changed")
+
+    report = check_coverage(db, require_root(db, "pool"), "old")
+    assert labels(report.uncovered) == ["pool:old/b.txt", "pool:old/c.txt"]
+    assert report.uncovered[0].note == "the copy is gone or has changed since the last scan: pool:new/b.txt"
+    [place] = report.copy_places
+    assert (place.root_name, place.file_count, place.checked_now) == ("pool", 1, True)
+    # The catalog alone doesn't know that yet.
+    assert check_coverage(db, require_root(db, "pool"), "old", look_at_disks=False).is_covered
+
+
+def test_new_and_changed_files_in_the_folder_are_noticed(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/b.txt": "b", "new/a.txt": "a", "new/b.txt": "b"})
+    write_files(tmp_path / "pool", {"old/sub/just-added.txt": "x"})
+    (tmp_path / "pool/old/b.txt").write_text("just edited")
+
+    report = check_coverage(db, require_root(db, "pool"), "old")
+    assert (report.uncovered, report.is_covered) == ([], False)
+    assert report.changed_since_scan == ["old/b.txt", "old/sub/just-added.txt"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_unreadable_files_are_not_covered(db, tmp_path):
+    write_files(tmp_path / "pool", {"old/a.txt": "a", "old/secret.txt": "s", "new/a.txt": "a"})
+    (tmp_path / "pool/old/secret.txt").chmod(0)
+    scan_tree(db, tmp_path / "pool", "pool")
+    for look_at_disks in (True, False):
+        report = check_coverage(db, require_root(db, "pool"), "old", look_at_disks=look_at_disks)
+        assert [problem.path for problem in report.unreadable] == ["old/secret.txt"]
+        assert not report.is_covered
+
+
+def test_files_that_scans_skip_because_of_own_patterns_are_not_covered(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.jpg": "a", "new/a.jpg": "a", "old/a.raw": "raw", "old/Thumbs.db": "t"})
+    pool = set_root_excludes(db, require_root(db, "pool"), ExcludeRules(["*.raw"]).to_text())
+    scan_tree(db, tmp_path / "pool", "pool")
+
+    report = check_coverage(db, pool, "old")
+    assert (report.skipped, report.is_covered) == (["old/a.raw"], False)
+    # Without looking at the disk, such files can't be found: the report says what to look for.
+    report = check_coverage(db, pool, "old", look_at_disks=False)
+    assert (report.skipped, report.skipped_patterns) == ([], ("*.raw",))
+
+
+def test_empty_files_have_nothing_to_lose(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/.localized": "", "new/a.txt": "a"})
+    assert check_coverage(db, require_root(db, "pool"), "old").is_covered
+
+
+def test_unknown_or_deleted_folders_are_errors(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.txt": "a"})
+    with pytest.raises(HashtrailError, match="no files in pool:oldd"):  # probably a typo
+        check_coverage(db, require_root(db, "pool"), "oldd")
+    (tmp_path / "pool/old/a.txt").unlink()
+    (tmp_path / "pool/old").rmdir()
+    with pytest.raises(HashtrailError, match="doesn't exist anymore"):
+        check_coverage(db, require_root(db, "pool"), "old")
+
+
+def test_files_without_backup_in_another_root(db, tmp_path):
+    scan(db, tmp_path, "laptop", {"a.txt": "a", "big.bin": "B" * 100, "small.txt": "s", "empty.txt": ""})
+    scan(db, tmp_path, "nas", {"a.txt": "a"})
+    files = files_without_copy_in_other_roots(db, require_root(db, "laptop"))
+    assert labels(files) == ["laptop:big.bin", "laptop:small.txt"]  # biggest first, empty file skipped
+
+
+def test_lost_contents_are_deleted_files_without_copy_anywhere(db, tmp_path):
+    scan(db, tmp_path, "pool", {"only-here.txt": "x", "has-copy.txt": "y", "copy/y.txt": "y", "edited.txt": "v1"})
+    folder = tmp_path / "pool"
+    (folder / "only-here.txt").unlink()
+    (folder / "has-copy.txt").unlink()  # its content still exists in copy/
+    (folder / "edited.txt").write_text("v2")
+    set_mtime(folder / "edited.txt", FIXED_MTIME + 1)
+    second = scan_tree(db, folder.resolve(), "pool")
+
+    [lost] = find_lost_contents(db)
+    assert (lost.last_location.label, lost.sha256, lost.changed) == ("pool:only-here.txt", sha256("x"), False)
+    second_scan = next(scan for scan in list_scans(db) if scan["id"] == second.scan_id)
+    assert lost.gone_since == second_scan["started_at"]
+
+    # The old content of the edited file is gone too, but it was changed on purpose.
+    with_changed = {lost.last_location.label: lost.changed for lost in find_lost_contents(db, include_changed=True)}
+    assert with_changed == {"pool:only-here.txt": False, "pool:edited.txt": True}
+    assert find_lost_contents(db, root_names=["other"]) == []
+
+
+def test_symbolic_link_into_the_folder_is_no_copy(db, tmp_path):
+    scan(db, tmp_path, "a", {"old/x.txt": "x"})
+    scan(db, tmp_path, "b", {"sub/x.txt": "x"})
+    assert check_coverage(db, require_root(db, "a"), "old").is_covered
+
+    copy = tmp_path / "b/sub/x.txt"
+    copy.unlink()
+    copy.symlink_to(tmp_path / "a/old/x.txt")
+    assert not check_coverage(db, require_root(db, "a"), "old").is_covered
+
+    copy.unlink()
+    copy.parent.rmdir()
+    copy.parent.symlink_to(tmp_path / "a/old")  # the whole folder is a link now
+    assert not check_coverage(db, require_root(db, "a"), "old").is_covered
+
+
+def test_moved_file_is_not_its_own_copy_after_a_stopped_scan(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/x.txt": "x"})
+    folder = tmp_path / "pool"
+    (folder / "old").rename(folder / "new")
+
+    def moved_file_is_stored() -> bool:
+        return db.execute("SELECT COUNT(*) FROM file_version").fetchone()[0] == 2
+
+    with pytest.raises(ScanCancelled):  # before it could note that the old name is gone
+        scan_tree(db, folder, "pool", should_stop=moved_file_is_stored)
+
+    report = check_coverage(db, require_root(db, "pool"), "new", look_at_disks=False)
+    assert [file.note for file in report.uncovered] == ["the same file under another name, not a copy: pool:old/x.txt"]
+
+
+def test_hard_link_outside_the_folder_keeps_the_content(db, tmp_path):
+    write_files(tmp_path / "pool", {"old/x.txt": "x", "new/y.txt": "y"})
+    os.link(tmp_path / "pool/old/x.txt", tmp_path / "pool/new/x.txt")
+    scan_tree(db, tmp_path / "pool", "pool")
+    assert check_coverage(db, require_root(db, "pool"), "old").is_covered
+
+
+def test_deleted_file_is_lost_even_if_another_file_with_its_content_was_changed(db, tmp_path):
+    scan(db, tmp_path, "pool", {"a.txt": "same", "b.txt": "same"})
+    (tmp_path / "pool/b.txt").unlink()
+    scan(db, tmp_path, "pool", {"a.txt": "other content"})
+    assert [lost.last_location.path for lost in find_lost_contents(db)] == ["b.txt"]
+
+
+# --- what looks like a copy, but isn't one -----------------------------------------------------
+
+
+def test_root_that_was_moved_into_the_folder_and_replaced_with_a_link_holds_no_copies(db, tmp_path):
+    # Photos were moved to another disk, with a symbolic link in their old place. The link leads to
+    # the same files, so they must not count as copies of themselves.
+    scan(db, tmp_path, "photos", {"a.jpg": "a", "2019/b.jpg": "b"})
+    copy_folder(tmp_path / "photos", tmp_path / "pool/Photos")
+    shutil.rmtree(tmp_path / "photos")
+    (tmp_path / "photos").symlink_to(tmp_path / "pool/Photos")
+    scan_tree(db, tmp_path / "pool", "pool")
+    for folder in ("", "Photos", "Photos/2019"):
+        report = check_coverage(db, require_root(db, "pool"), folder)
+        assert not report.is_covered
+        assert report.uncovered[0].note.startswith("the same file, reached in another way, not a copy: photos:")
+
+
+def test_folder_that_was_replaced_with_a_link_to_its_copy(db, tmp_path):
+    scan(db, tmp_path, "pool", {"old/a.jpg": "a", "new/a.jpg": "a"})
+    shutil.rmtree(tmp_path / "pool/old")
+    (tmp_path / "pool/old").symlink_to(tmp_path / "pool/new")
+    assert not check_coverage(db, require_root(db, "pool"), "old").is_covered
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_copy_that_could_not_be_read_anymore_is_no_copy(db, tmp_path):
+    scan(db, tmp_path, "laptop", {"a.jpg": "a", "sub/b.jpg": "b", "c.jpg": "c"})
+    copy_folder(tmp_path / "laptop", tmp_path / "backup")
+    scan_tree(db, tmp_path / "backup", "backup")
+    laptop = require_root(db, "laptop")
+    assert check_coverage(db, laptop, "").is_covered
+
+    # The files are still there, with the same size and time. But a verify finds that they are unreadable.
+    (tmp_path / "backup/a.jpg").chmod(0)
+    (tmp_path / "backup/sub").chmod(0)
+    try:
+        scan_tree(db, tmp_path / "backup", "backup", verify=True)
+        for look_at_disks in (True, False):
+            report = check_coverage(db, laptop, "", look_at_disks=look_at_disks)
+            assert labels(report.uncovered) == ["laptop:a.jpg", "laptop:sub/b.jpg"]
+            assert report.uncovered[0].note == "the last scan could not read the copy: backup:a.jpg"
+        assert labels(files_without_copy_in_other_roots(db, laptop)) == ["laptop:a.jpg", "laptop:sub/b.jpg"]
+        assert labels(files_without_copy_in_other_roots(db, laptop, ["backup"])) == ["laptop:a.jpg", "laptop:sub/b.jpg"]
+    finally:
+        (tmp_path / "backup/sub").chmod(0o755)
+
+
+def test_same_files_reached_in_another_way_are_no_copies_even_if_much_has_changed_since(db, tmp_path):
+    # A share was scanned over SSH some time ago, and now as a network disk. In between, a quarter of
+    # it was changed, so the two roots don't look alike anymore. Each single file still does.
+    scan(db, tmp_path, "share", {f"keep/{n}.jpg": f"k{n}" for n in range(30)} | {f"busy/{n}.txt": f"b{n}" for n in range(10)})
+    db.execute("UPDATE root SET path = '/share', host = 'ssh://nas', name = 'over-ssh'")
+    db.commit()
+    write_files(tmp_path / "share", {f"busy/{n}.txt": f"changed {n}" for n in range(10)})
+    assert scan_tree(db, tmp_path / "share", "as-disk").notes == ()  # no warning about it
+
+    as_disk = require_root(db, "as-disk")
+    report = check_coverage(db, as_disk, "keep")
+    assert len(report.uncovered) == 30
+    assert report.uncovered[0].note == "probably the same file, reached in another way, not a copy: over-ssh:keep/0.jpg"
+    assert len(files_without_copy_in_other_roots(db, as_disk)) == 40
+    assert not check_coverage(db, require_root(db, "over-ssh"), "keep").is_covered  # the other way round, too
+    assert check_coverage(db, as_disk, "keep", copy_roots=["over-ssh"]).is_covered  # if the user knows better
+
+
+def test_hard_links_in_another_root_keep_the_content(db, tmp_path):
+    # They have the same inode number, too. But here, it can be seen that these are two names of a file.
+    write_files(tmp_path, {"a/x/1.jpg": "1", "b/2.jpg": "2"} | {f"a/{n}.txt": f"a{n}" for n in range(10)})
+    os.link(tmp_path / "a/x/1.jpg", tmp_path / "b/1.jpg")
+    scan_tree(db, tmp_path / "a", "a")
+    scan_tree(db, tmp_path / "b", "b")
+    a = require_root(db, "a")
+    assert check_coverage(db, a, "x").is_covered
+    assert not check_coverage(db, a, "x", look_at_disks=False).is_covered  # without looking, it isn't certain
+    # Deleting one name loses nothing. But if the disk fails, both are gone: it is no backup.
+    assert "a:x/1.jpg" in labels(files_without_copy_in_other_roots(db, a))
+
+
+def test_root_that_was_deleted_holds_no_copies(db, tmp_path):
+    scan(db, tmp_path, "old-copy", {"a.jpg": "a"})
+    copy_folder(tmp_path / "old-copy", tmp_path / "photos")
+    scan_tree(db, tmp_path / "photos", "photos")
+    photos = require_root(db, "photos")
+    assert check_coverage(db, require_root(db, "old-copy"), "").is_covered
+    shutil.rmtree(tmp_path / "old-copy")  # as the answer allowed
+
+    [file] = check_coverage(db, photos, "").uncovered
+    assert file.note == "the folder of old-copy doesn't exist anymore: old-copy:a.jpg"
+    assert labels(files_without_copy_in_other_roots(db, photos)) == ["photos:a.jpg"]
+    for doubts in (doubts_about_losses(db), doubts_about_backups(db, photos)):
+        assert "The folder of old-copy can't be found anymore" in doubts[0]
+    with pytest.raises(HashtrailError, match="doesn't exist anymore"):
+        check_coverage(db, require_root(db, "old-copy"), "")
+
+
+def test_copies_on_a_disk_that_is_not_connected_count_but_only_according_to_the_last_scan(db, tmp_path):
+    scan(db, tmp_path, "laptop", {"a.jpg": "a"})
+    copy_folder(tmp_path / "laptop", tmp_path / "disks/usb/Photos")
+    scan_tree(db, tmp_path / "disks/usb/Photos", "usb")
+    laptop = require_root(db, "laptop")
+    assert check_coverage(db, laptop, "").tone == "good"
+    unplug(tmp_path / "disks/usb")
+    report = check_coverage(db, laptop, "")
+    assert (report.is_covered, report.was_checked_completely, report.tone) == (True, False, "neutral")
+    assert files_without_copy_in_other_roots(db, laptop) == []
+    assert doubts_about_losses(db) == doubts_about_backups(db, laptop) == []
+
+
+def test_files_that_scans_skip_now_may_not_be_lost(db, tmp_path):
+    scan(db, tmp_path, "pool", {"a.txt": "a", "b.raw": "raw", "c.txt": "c", "copy of c.raw": "c", "d.txt": "d"})
+    (tmp_path / "pool/c.txt").unlink()  # its content may still be in the raw file, which is skipped from now on
+    (tmp_path / "pool/d.txt").unlink()
+    scan_tree(db, tmp_path / "pool", "pool", also_exclude=["*.raw"])
+    lost = {content.last_location.path: content.may_be_skipped for content in find_lost_contents(db)}
+    assert lost == {"b.raw": True, "c.txt": True, "d.txt": False}
+
+
+def test_copies_are_found_however_the_disk_writes_their_names(db, tmp_path, monkeypatch):
+    # On Linux, "Ü" as one character and as "U" with dots are different names. The catalog always writes
+    # it the first way. (A Mac finds the file either way, so here that has to be switched off.)
+    decomposed = unicodedata.normalize("NFD", "Übung/Öl.txt")
+    write_files(tmp_path / "pool", {"old/a.txt": "oil", decomposed: "oil"})
+    scan_tree(db, tmp_path / "pool", "pool")
+    real_lstat, real_lexists = os.lstat, os.path.lexists
+
+    def is_written_like_on_the_disk(path) -> bool:
+        return unicodedata.normalize("NFD", str(path)) == str(path)
+
+    def lstat_like_linux(path, **options):
+        if not is_written_like_on_the_disk(path):
+            raise FileNotFoundError(path)
+        return real_lstat(path, **options)
+
+    monkeypatch.setattr(os, "lstat", lstat_like_linux)
+    monkeypatch.setattr(os.path, "lexists", lambda path: is_written_like_on_the_disk(path) and real_lexists(path))
+    assert check_coverage(db, require_root(db, "pool"), "old").is_covered
+    shutil.rmtree(tmp_path / "pool" / Path(decomposed).parent)
+    assert not check_coverage(db, require_root(db, "pool"), "old").is_covered
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
+def test_copy_that_is_only_in_the_cloud_is_no_copy(db, tmp_path, monkeypatch):
+    # A Mac can remove the content of a file from its disk, and leave it in iCloud. The file still looks the same.
+    simulate_cloud(monkeypatch)
+    scan(db, tmp_path, "pool", {"old/a.jpg": "a", "new/a.jpg": "a"})
+    pool = require_root(db, "pool")
+    assert check_coverage(db, pool, "old").is_covered
+    move_to_cloud(tmp_path / "pool/new/a.jpg")
+    [file] = check_coverage(db, pool, "old").uncovered
+    assert file.note == "the copy is only in the cloud, not on this Mac: pool:new/a.jpg"
+
+
+def test_file_that_was_replaced_since_the_last_scan_is_noticed(db, tmp_path):
+    # By a program that keeps the time, and here the size is the same, too. The catalog knows the content before.
+    scan(db, tmp_path, "pool", {"old/a.jpg": "a", "old/b.jpg": "b", "new/a.jpg": "a", "new/b.jpg": "b"})
+    pool = require_root(db, "pool")
+    write_files(tmp_path / "pool", {"tmp1": "A", "tmp2": "B"})
+    (tmp_path / "pool/tmp1").rename(tmp_path / "pool/old/a.jpg")
+    report = check_coverage(db, pool, "old")
+    assert (report.changed_since_scan, report.is_covered) == (["old/a.jpg"], False)
+    (tmp_path / "pool/tmp2").rename(tmp_path / "pool/new/b.jpg")
+    [file] = check_coverage(db, pool, "old").uncovered
+    assert file.note == "the copy is gone or has changed since the last scan: pool:new/b.jpg"
+
+
+def test_disk_that_gives_other_numbers_each_time_it_is_mounted(db, tmp_path, monkeypatch):
+    """Some network disks do that. Then a new inode number is no sign that a file was replaced."""
+    offset = [0]
+    simulate_inodes(monkeypatch, lambda inode: inode + offset[0])
+    folder = tmp_path / "nas"
+    files = {f"{number}.jpg": f"photo {number}" for number in range(9)}
+    write_files(folder / "old", files)
+    write_files(folder / "new", files)
+    write_files(tmp_path / "usb", {"1.jpg": "photo 1"})
+    scan_tree(db, folder, "nas")
+    nas = require_root(db, "nas")
+    assert check_coverage(db, nas, "old").tone == "good"
+    offset[0] = 1000
+    report = check_coverage(db, nas, "old")
+    assert report.tone == "good" and report.changed_since_scan == []
+
+    # On a disk that keeps its numbers, a single file with another number has been replaced.
+    offset[0] = 0
+    for place in ("old/1.jpg", "new/2.jpg"):
+        write_files(folder, {"another": "PHOTO 1"})
+        (folder / "another").rename(folder / place)
+    report = check_coverage(db, nas, "old")
+    assert report.changed_since_scan == ["old/1.jpg"] and labels(report.uncovered) == ["nas:old/2.jpg"]
+
+    # With only a few files, that can't be told. Then it's better to be careful.
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert check_coverage(db, require_root(db, "usb"), "").is_covered
+    offset[0] = 1000
+    assert check_coverage(db, require_root(db, "usb"), "").changed_since_scan == ["1.jpg"]

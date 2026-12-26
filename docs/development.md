@@ -1,0 +1,141 @@
+# Development
+
+[← README](../README.md)
+
+## Getting started
+
+```bash
+python3 -m venv .venv                                       # Python 3.11 or newer
+.venv/bin/pip install -e '.[gui,dev]'                       # -e: changes of the code count right away
+export HASHTRAIL_CATALOG=/tmp/hashtrail-dev/catalog.db      # a catalog for trying things out
+.venv/bin/hashtrail gui
+```
+
+**Don't develop with your real catalog.** A new version may change its format, and then the installed hashtrail can't open it anymore. And if
+automatic scans run with a closed window, macOS would run your unfinished code every hour from then on.
+
+The tests don't touch it. They run without a screen:
+
+```bash
+.venv/bin/python -m pytest
+```
+
+## Rules for changes
+
+People delete folders because of what hashtrail says. So:
+
+- hashtrail never writes to scanned folders.
+- When in doubt, a check says "Don't delete".
+- History and logs are never deleted or shortened.
+- Every fixed bug gets a test that fails without the fix.
+- Code should be easy to read and to change: small modules, clear names, comments that say why.
+- The documentation is kept up to date, in plain words. If the window looks different after a change, run
+  [`make_screenshots.py`](make_screenshots.py).
+- Code, tests, pictures and examples only contain invented names, paths and hashes.
+  [`test_nothing_private.py`](../tests/test_nothing_private.py) looks for traces of the person who runs the tests.
+
+## Map of the code
+
+All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with a description of what it does.
+
+| Where | What |
+|---|---|
+| `cli/` | the commands, one module per topic; they only parse options, call the modules below and print |
+| `catalog/` | the SQLite file: schema, upgrades and lock, and the basic queries (`roots`, `scans`, `files`, `unreadable`) |
+| `catalog/lookalikes.py`, `mounted_disks.py` | are two roots the same folder, reached in two ways? On what kind of disk is a folder? |
+| `scan/walker.py` | lists the folders on disk |
+| `scan/compare.py` | decides per folder what is unchanged, new, changed or gone (no database) |
+| `scan/known_files.py` | is this a file that the catalog knows under another name, or does it have to be read? |
+| `scan/recorder.py` | stores a scan: look, read, finish; hashing threads, commits, removal safety |
+| `scan/progress.py`, `scan/results.py` | how far a scan is, and what came of it |
+| `scan/targets.py` | which root a scanned folder belongs to, and what a typed path means |
+| `scan/scanner.py` | scanning a folder: on this computer, or over SSH; recording that a folder was deleted |
+| `scan/schedule.py` | how often a root is scanned automatically, and whether that is due |
+| `background_scans.py`, `launch_agent.py` | scanning with a closed window: what is done every hour, and letting macOS do it |
+| `installation.py` | is this the app or Python, and how can it be started once more? |
+| `silent_disks.py`, `watchdog.py` | disks that don't answer anymore: asking without waiting forever, and noticing that a scan hangs |
+| `remote/` | the SSH helper (runs on the other machine) and the connection to it. The scanner on this computer uses two parts of the helper, too, so that both judge alike |
+| `analysis/duplicates.py` | duplicate files |
+| `analysis/similar_folders.py` | similar folders |
+| `analysis/coverage.py` | can this folder be deleted? |
+| `analysis/disk_check.py` | looks at the disks right now, for the backup check and for the places of a file: are the copies still there, and still the same? |
+| `analysis/backup_checks.py` | files without a backup, and lost files |
+| `analysis/blind_spots.py` | what the catalog can't know: reasons to doubt an answer |
+| `analysis/changes.py`, `analysis/file_history.py` | diff, history and where |
+| `export.py`, `importing/manifest.py` | writing and reading lists of hashes (`sha256sum` format) |
+| `gui/` | the window; one module per page in `gui/pages/`, see [`gui/__init__.py`](../src/hashtrail/gui/__init__.py) |
+| `errors.py`, `output.py`, `units.py` | error messages with hints, tables/CSV/JSON, "1.2 GB" and the like |
+| `logging_setup.py`, `log_search.py` | structured logging (structlog), and searching the log file |
+| `keep_awake.py` | no falling asleep during a scan |
+
+## The most important tests
+
+- [`test_random_changes.py`](../tests/test_random_changes.py) makes random changes to a folder and checks that every scan's state can be read back exactly,
+  also if the root is extended or moved, if scans are stopped, and on disks that give the inode numbers of deleted files to new ones.
+- [`test_against_brute_force.py`](../tests/test_against_brute_force.py) compares every analysis with a simple and slow calculation from the files themselves,
+  after random changes.
+
+GitHub runs all tests after every push (see [`tests.yml`](../.github/workflows/tests.yml)). The tests of the window are skipped if PyQt6 isn't installed.
+
+## The app for the Mac
+
+[`packaging/build_mac_app.sh`](../packaging/build_mac_app.sh) builds it with [PyInstaller](https://pyinstaller.org): `hashtrail.app` contains Python, Qt and
+hashtrail, so nothing else has to be installed.
+
+| In `packaging/` | What |
+|---|---|
+| `build_mac_app.sh` | builds the app and the disk image; `--install` puts the app in "Applications" |
+| `hashtrail.spec` | the recipe for PyInstaller: what is in the app, and what macOS shows when it asks for permission |
+| `start.py` | what the app starts: the window, or with arguments the command line |
+| `licenses.py` | finds the license texts of the other software in the app |
+| `icon.svg`, `make_icon.py` | the icon, and the script that turns it into `hashtrail.icns` |
+
+The text of the [license](../LICENSE) is in the app and in the disk image, because the GPL demands that. The app also has a folder `licenses`
+(in `Contents/Resources`) with those of Python, Qt and all other packages in it. They are found by themselves, also for a new package. Only a
+few small libraries that come with Python, such as OpenSSL, have no text of their own there.
+
+PyInstaller finds modules by itself, but no other files. If hashtrail reads a new file at runtime (as the icons, or the source of the SSH helper), add it to
+`datas` in the recipe.
+
+## Releasing a new version
+
+1. Change the version in [`src/hashtrail/__init__.py`](../src/hashtrail/__init__.py), and write in the [changelog](../CHANGELOG.md) what is new.
+2. After a commit, push it together with a tag:
+
+   ```bash
+   git tag v1.1.0 && git push origin master v1.1.0
+   ```
+
+3. GitHub builds the app on one of its Macs, and prepares a release that only you can see (see [`mac-app.yml`](../.github/workflows/mac-app.yml)).
+4. Download the app from there and try it. Then publish the release.
+
+Better don't upload an app that was built on your own Mac: with a Python from Homebrew, it only runs on your version of macOS and newer ones.
+
+## Tested by hand
+
+All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond them, on a Mac with an Apple chip and macOS 27:
+
+- Real disks (images) with APFS, case-sensitive APFS, HFS+, exFAT and FAT: mounted again, unplugged in the middle of a scan, cloned and damaged. Photos that
+  were restored in another order: FAT and exFAT then really give them each other's inode numbers. A root that was extended beyond its disk. A catalog on a
+  disk that got full: during a scan, when a root was removed, and when the catalog was upgraded.
+- SSH with a real server on the same Mac: odd names, verify, a lost connection, a disk that was unplugged there, extending a root.
+- 1,700 programs that were killed at random moments, during scans (also with a closed window), upgrades of the catalog, and removals of a root. Ten scans at
+  the same time.
+- Catalogs made by all older versions (formats 1 to 4), also while such a version was still scanning.
+- Automatic scans on 15,000 simulated days, with files that changed, disks that came and went, and scans that were stopped.
+- 39,000 random clicks in the window, while files were changing and scans were running, and the random tests above with 3,800 other random numbers.
+- 75,000 more random actions in the window while automatic scans were running, another program changed the catalog, other catalogs were opened, and dialogs
+  stayed open for a while.
+- The page "Logs": 27,000 random actions during scans, while the log file was deleted or damaged, compared with a simple reading of the file. A log with a
+  million entries. A scan of 30,000 files that are only in the cloud. (Only macOS can really put a file there, so another mark on the files stood in for it.)
+- The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
+  through a link.
+
+**Not tested yet:**
+
+- A real NAS, over SSH or as a network disk. One that doesn't answer was only simulated.
+- Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
+  it: without a terminal, and with an almost empty environment.)
+- The questions of macOS about protected folders and the local network.
+- Python 3.11 and 3.12, Linux, and Macs with an Intel chip. (GitHub runs the tests with Python 3.11 and on Linux, too: see there.) Windows isn't
+  supported.

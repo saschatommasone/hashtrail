@@ -1,0 +1,110 @@
+# Cleaning up safely
+
+[← README](../README.md)
+
+hashtrail never deletes anything. It tells you what you could delete, and this page says how far you can rely on that.
+
+1. Scan all disks, then look at "Similar folders" (`hashtrail dirs`). "All of A is also in B" means A could be deleted.
+2. "Can A be deleted?" (`hashtrail covered FOLDER`) checks every single file, and lists those that can't be found anywhere else.
+3. Delete the folder yourself. Delete one folder at a time: if A and B are copies of each other, each of them can be deleted, but
+   not both.
+4. Scan again, also if you deleted the whole folder of a root. Then hashtrail asks whether to record its files as removed. Without
+   that, they would still be listed as if they existed.
+5. "Lost files" (`hashtrail lost`) confirms that nothing disappeared from everywhere.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/backup-check-dark.png">
+  <img src="images/backup-check-light.png" alt="“Don't delete documents:Letters: 5 of its 43 files can't be found anywhere else.” Below that, the files are listed.">
+</picture>
+
+## Single files
+
+Before you delete a single file, e.g. from the list of duplicates, look where its content is right now, with
+`hashtrail where FILE` (in the window: right-click it, "Every place and version of this file"). The lists of duplicates and of similar
+folders only know what the last scans have found. For each place, the answer says whether the file is
+
+- "there": hashtrail has just seen it on the disk.
+- "there at the last scan": its disk isn't connected, or it is on another machine.
+- "gone or changed" since the last scan, or "can't be read".
+- "only in the cloud", and not on this Mac.
+- "in a manifest": only an imported list says so.
+- "gone": it was there once, but a scan has already recorded that it isn't anymore.
+
+## What counts as a copy
+
+Because folders get deleted because of the answer, the check of a folder is careful. A copy is a file with the same SHA-256 hash outside of
+the folder, that a scan has seen on a disk. If its disk is connected, it must still be there right now, and not have been changed or
+replaced. These are *not* copies, and the answer says why:
+
+- Files that are gone or were changed since the last scan, or whose root was deleted.
+- Files that the last scan couldn't read anymore, e.g. because the disk is failing.
+- Files that are only in the cloud, and not on this Mac.
+- Files that are only known from imported lists: they may be gone.
+- The same file, reached in another way: through a symbolic link, or because a share was scanned both as a network disk and over SSH, or is
+  mounted twice. This is judged by the inode numbers and places of the files. If hashtrail is wrong about that, name the root whose copies
+  count: `--in ROOT` (in the window: "with copies in ROOT").
+
+Hard links do count: if one of the names is deleted, the content stays under the other one. So do the files of a cloned disk, as long as
+both disks are connected (otherwise they can't be told apart).
+
+## What the answers mean
+
+The window shows it in color, the command line also by its [exit code](command-line.md#exit-codes-for-scripts).
+
+| Answer | Meaning |
+|---|---|
+| "Everything in … also exists somewhere else." (green) | The folder and all copies were looked at just now. |
+| "According to the last scans, …" (not green) | Some copies can't be looked at right now: their disk isn't connected, or they are on another machine. They may be gone. If the disk only has another name now, they may even be the files you are about to delete; the answer mentions that. |
+| "Don't delete …" (red) | Some files have no copy, are new or changed since the last scan, can't be read, or are skipped because of your own patterns. (The usual clutter such as thumbnails and `.DS_Store` is not reported.) Or the folder can't be looked at right now, and no scan has ever seen all of it. |
+
+"Files without backup" (`hashtrail unique`) uses the same rules, but doesn't look at every copy on the disk. Hard links are no backup there:
+if the disk fails, both names are gone. But a copy in any other root counts, even if that root is on the same disk or NAS. To leave such
+copies out, name a root on another device: `--other ROOT` (in the window: "without a copy in ROOT").
+
+"Files without backup", "Lost files", "Duplicates" and "Similar folders" are as good as the last scans. If there is a reason to doubt the
+answer, a sentence with "But: …" says so (with `-f json` and `-f csv`, it goes to stderr): the last scan of a root was stopped or refused,
+a root's folder is gone, files can't be read, or scans skip names because of your own patterns.
+
+## Similar folders
+
+A folder is compared by the distinct contents in it and in all its subfolders, so a folder that only holds subfolders (like a whole
+backup) is compared too. A pair is shown if at least 80% of one folder is also in the other (`--min-overlap`).
+
+You can show only pairs in different roots (`--across-roots`), e.g. to see what two disks have in common, or only pairs in the same root
+(`--within-roots`), e.g. to clean up one disk.
+
+The search goes from the top down and stops at the first match: if two backups are copies of each other, their photo folders are, too, but
+that is just detail (`--all` shows it). That also makes it fast. `--by bytes` weighs big files more than small ones. Empty files, and
+contents found in more than 50 folders (`--max-folders`), are ignored here, so "All of A is also in B" is no proof: always check with
+`hashtrail covered`. The exact rules are described in [`analysis/similar_folders.py`](../src/hashtrail/analysis/similar_folders.py).
+
+## Verifying: are the copies still intact?
+
+A copy can get damaged on the disk, without anybody saving it (bit rot). A normal scan doesn't notice that, because it doesn't read
+unchanged files again. `hashtrail scan FOLDER --verify` (or "Verify every file…" in the window) does. A file whose content changed while its
+size and modification time stayed the same was not saved by anyone: it may be damaged, e.g. by a failing disk, or a program kept the old
+time on purpose. Such files are listed with intact copies of their old content elsewhere in the catalog, and the command ends with
+exit code 1. (To look for such copies again later: `hashtrail where OLD_HASH`. It needs the whole hash, which `hashtrail history FILE -f json`
+shows.) A verify takes as long as a first scan.
+
+- Verify your backups from time to time, and always before you delete the original because of them: only a verify notices that a copy has
+  been damaged since it was read.
+- To check files right after copying them, eject the disk and connect it again first. Otherwise the system may answer from its memory,
+  without reading the disk.
+
+## What hashtrail doesn't notice
+
+- **Changes inside a file that keep its size and modification time.** A normal scan trusts these two, like rsync and most backup tools. It
+  usually notices if a file was replaced by another one (as programs do that write a new file and give it the old name), because that has
+  another inode number. Only `--verify` reads every file.
+- **Damage since a file was read.** See above.
+- **Anything but the content of files.** Names, dates, permissions, Finder tags and comments, and the resource forks of very old Mac files
+  are not compared. Two files with the same content are copies, even if only one of them has your tags.
+- **Symbolic links, empty folders, sockets and the like.** They are not recorded, and symbolic links are not followed. If you delete a
+  folder, they are gone, without a warning.
+- **Names that scans skip.** The usual clutter isn't reported by the backup check. Neither are files in
+  a recycle bin such as `@Recycle`, or in snapshots such as `@Recently-Snapshot`.
+- **Files that are only in the cloud**, and not on the Mac: in iCloud, or in another cloud that shows its files in the Finder, such as
+  Dropbox or OneDrive. They are not read, because that would download them. Every scan counts them. Which ones they are: right-click the
+  root, "Files that could not be read…" (or `hashtrail roots --unreadable`). To include them, download them first, then scan again. If a file
+  was scanned before, and the Mac has removed it from its disk since, the catalog still has its hash.

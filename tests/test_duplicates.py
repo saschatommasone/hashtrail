@@ -1,0 +1,60 @@
+"""Tests for finding duplicate files in the catalog."""
+
+import os
+
+from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
+
+from helpers import scan_tree, write_files
+
+
+def test_duplicates_are_grouped_and_ranked_by_wasted_space(db, tmp_path):
+    folder = tmp_path / "a"
+    write_files(
+        folder,
+        {
+            "x.bin": "1" * 100,
+            "sub/y.bin": "1" * 100,
+            "z1.bin": "2" * 10,
+            "z2.bin": "2" * 10,
+            "z3.bin": "2" * 10,
+            "single.bin": "3",
+            "empty1": "",
+            "empty2": "",
+        },
+    )
+    scan_tree(db, folder.resolve(), "a")
+
+    groups = find_duplicates(db)
+    # Empty files are skipped by default (min_size=1).
+    assert [(group.size, group.copies, group.wasted_bytes) for group in groups] == [(100, 2, 100), (10, 3, 20)]
+    # Sorted by root, folder and name: the top folder ("") comes first.
+    assert [location.label for location in groups[0].locations] == ["a:x.bin", "a:sub/y.bin"]
+    assert groups[0].locations[1].disk_path == folder.resolve() / "sub/y.bin"
+
+    assert summarize_duplicates(db).groups == 2
+    assert summarize_duplicates(db).wasted_bytes == 120
+    assert len(find_duplicates(db, limit=1)) == 1
+
+
+def test_hardlinks_are_no_wasted_space(db, tmp_path):
+    folder = tmp_path / "a"
+    write_files(folder, {"x.bin": "data"})
+    os.link(folder / "x.bin", folder / "hardlink.bin")
+    scan_tree(db, folder.resolve(), "a")
+    assert find_duplicates(db) == []
+
+
+def test_filters_by_size_and_root(db, tmp_path):
+    write_files(tmp_path / "a", {"big.bin": "B" * 2000, "small.txt": "s"})
+    write_files(tmp_path / "b", {"big-copy.bin": "B" * 2000, "small-copy.txt": "s", "q1": "q", "q2": "q"})
+    scan_tree(db, (tmp_path / "a").resolve(), "a")
+    scan_tree(db, (tmp_path / "b").resolve(), "b")
+
+    assert [group.size for group in find_duplicates(db, min_size=1000)] == [2000]
+
+    across = find_duplicates(db, across_roots=True)
+    assert sorted(group.size for group in across) == [1, 2000]  # not the q pair, it's only in b
+    assert all(group.root_count == 2 for group in across)
+
+    only_b = find_duplicates(db, root_names=["b"])
+    assert [sorted(location.path for location in group.locations) for group in only_b] == [["q1", "q2"]]

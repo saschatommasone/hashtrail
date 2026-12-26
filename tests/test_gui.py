@@ -1,0 +1,1057 @@
+"""Tests of the GUI, run without a screen (Qt's "offscreen" platform).
+
+Skipped if PyQt6 (the `gui` extra) is not installed.
+"""
+
+import gc
+import os
+import shutil
+import signal
+import sys
+import threading
+import time
+from types import SimpleNamespace
+
+import pytest
+import structlog
+
+pytest.importorskip("PyQt6.QtWidgets", reason="the GUI extra (PyQt6) is not installed")
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+from PyQt6.QtCore import QMimeData, QPointF, QSettings, Qt, QTimer, QUrl  # noqa: E402  (needs the platform set first)
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox  # noqa: E402
+
+from hashtrail import __version__  # noqa: E402
+from hashtrail.catalog import roots  # noqa: E402
+from hashtrail.catalog.database import open_catalog  # noqa: E402
+from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noqa: E402
+from hashtrail.errors import HashtrailError  # noqa: E402
+from hashtrail.gui import app, dialogs, log_view, main_window, scan_runner, session  # noqa: E402
+from hashtrail.gui.main_window import MainWindow  # noqa: E402
+from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
+from hashtrail.gui.pages import find_file_page, roots_page, similar_folders_page  # noqa: E402
+from hashtrail.gui.root_dialogs import SkippedNamesDialog  # noqa: E402
+from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
+from hashtrail.gui.tables import DataTable  # noqa: E402
+from hashtrail.importing.manifest import import_manifests  # noqa: E402
+from hashtrail.output import Column  # noqa: E402
+from hashtrail.remote import connection  # noqa: E402
+from hashtrail.scan.excludes import ExcludeRules  # noqa: E402
+from hashtrail.scan.results import ScanCancelled  # noqa: E402
+
+from helpers import (  # noqa: E402
+    copy_folder,
+    move_to_cloud,
+    scan_tree,
+    set_mtime,
+    sha256,
+    simulate_cloud,
+    unplug,
+    write_files,
+)
+
+
+@pytest.fixture(scope="module")
+def qt_app():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(autouse=True)
+def no_unexpected_dialogs(monkeypatch):
+    """A dialog would wait for a click forever. Tests replace those they expect; any other one is an error."""
+    shown = []
+    for kind in ("information", "warning", "critical"):
+        monkeypatch.setattr(QMessageBox, kind, lambda parent, title, text: shown.append(text))
+    monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()))
+    monkeypatch.setattr(QDialog, "exec", lambda dialog: shown.append(dialog.windowTitle()))
+    yield
+    assert not shown
+
+
+def wait_until(condition, timeout=10.0):
+    """Let Qt deliver its events (e.g. results of background jobs) until `condition()` is true."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        assert time.monotonic() < deadline, "timed out"
+        QApplication.processEvents()
+        time.sleep(0.005)
+
+
+def wait_for_quiet(window):
+    """Wait until no background job is running anymore."""
+    wait_until(lambda: not window.session.is_busy())
+
+
+def column_texts(table, column=0) -> list[str]:
+    return [table.item(row, column).text() for row in range(table.rowCount())]
+
+
+def column_titled(table, title) -> list[str]:
+    titles = [table.horizontalHeaderItem(column).text() for column in range(table.columnCount())]
+    return column_texts(table, titles.index(title))
+
+
+def menu_texts(menu) -> list[str]:
+    return [action.text() for action in menu.actions() if action.isEnabled() and action.text()]
+
+
+@pytest.fixture
+def window(qt_app, tmp_path):
+    """The main window on a catalog with one scanned root: two copies of one content."""
+    data = tmp_path / "data"
+    write_files(data, {"a.txt": "same", "b/c.txt": "same", "d.txt": "other"})
+    catalog = tmp_path / "catalog.db"
+    db = open_catalog(catalog)
+    scan_tree(db, data.resolve(), "data")
+    db.close()
+
+    window = MainWindow(catalog)
+    wait_for_quiet(window)
+    yield window
+    window.session.stop_all_jobs()  # so closing doesn't ask about running jobs
+    window.close()
+
+
+def scan_again(window):
+    """Scan the (only) root "data" with the button."""
+    window.roots_page.table.select_key("data")
+    window.roots_page.scan_selected_root()
+    assert window.roots_page.scans.is_running()
+    wait_for_quiet(window)
+
+
+# --- roots: the list and scanning ----------------------------------------------------------
+
+
+def test_roots_page_lists_the_roots(window):
+    table = window.roots_page.table
+    assert column_texts(table, 0) == ["data"] and column_texts(table, 2) == ["3"]
+
+
+def test_empty_catalog_explains_how_to_begin(qt_app, tmp_path):
+    window = MainWindow(tmp_path / "new.db")
+    wait_for_quiet(window)
+    page = window.roots_page
+    assert page.content.currentWidget() is page.welcome
+    write_files(tmp_path / "first", {"a.txt": "a"})
+    page.scans.run([ScanRequest(str(tmp_path / "first"))])
+    wait_for_quiet(window)
+    assert page.content.currentWidget() is page.table and column_texts(page.table) == ["first"]
+    window.close()
+
+
+def test_scan_updates_roots_history_and_activity(window, tmp_path):
+    write_files(tmp_path / "data", {"new.txt": "new"})
+    scan_again(window)
+    assert "data is scanned\n1 new, 3 unchanged files" in window.roots_page.scans.card.text()
+    assert column_texts(window.roots_page.table, 2) == ["4"]
+    assert window.roots_page.table.selected_key() == "data"  # still selected, for the next action
+    assert window.history_page.table.rowCount() == 2
+    wait_until(lambda: "scan.finished" in window.activity_log.toPlainText())
+
+
+def test_scans_wait_in_line_for_each_other(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(NewRootDialog, "exec", lambda dialog: True)  # takes the suggested names
+    page = window.roots_page
+    for place in ("usb1", "usb2"):
+        write_files(tmp_path / place / "Bilder", {f"{place}.jpg": place})
+    page.table.select_key("data")
+    page.scan_selected_root()
+    page.scan_selected_root()  # it is in line already, so it isn't scanned twice
+    window.receive([tmp_path / "usb1/Bilder"])
+    window.receive([tmp_path / "usb2/Bilder"])
+    window.receive([tmp_path / "usb2/Bilder"])  # dropped again, because it isn't in the table yet
+    assert "Scanning data (2 more to come)" in page.scans.card.text()
+    wait_for_quiet(window)
+    assert column_texts(page.table) == ["Bilder", "data", "usb2-Bilder"]
+    assert "3 roots are scanned" in page.scans.card.text()
+
+
+def test_scans_and_imports_exclude_each_other(window, tmp_path, monkeypatch):
+    roots, importing = window.roots_page, window.import_page
+    (tmp_path / "old.sha256").write_text(f"{sha256('x').hex()}  x.txt\n")
+    importing.add_files([str(tmp_path / "old.sha256")])
+    importing.root_choice.setCurrentText("old")
+    importing.prefix.setText(".")
+    assert importing.import_button.isEnabled()
+
+    roots.table.select_key("data")
+    roots.scan_selected_root()
+    assert not importing.import_button.isEnabled() and roots.scan_button.isEnabled()
+    assert "Rename…" not in menu_texts(roots.table.row_menu(0))
+    wait_for_quiet(window)
+    assert importing.import_button.isEnabled()
+
+    import_can_finish = threading.Event()
+    window.session.run_in_background(lambda *arguments: import_can_finish.wait(5), print, print, collects=True)
+    for button in (roots.add_button, roots.scan_button, roots.scan_all_button, importing.import_button):
+        assert not button.isEnabled()
+    pages_that_said_so = []
+    monkeypatch.setattr(roots_page, "show_busy", pages_that_said_so.append)
+    window.receive([tmp_path])
+    assert pages_that_said_so == [roots]
+    import_can_finish.set()
+    wait_for_quiet(window)
+    for button in (roots.add_button, roots.scan_button, roots.scan_all_button, importing.import_button):
+        assert button.isEnabled()
+
+
+def test_scan_all_is_about_the_catalog_in_which_it_was_chosen(window, tmp_path, monkeypatch):
+    other = tmp_path / "other.db"
+    open_catalog(other).close()
+    look, may_answer = roots_page.roots_to_scan_again, threading.Event()
+    monkeypatch.setattr(roots_page, "roots_to_scan_again", lambda db: (look(db), may_answer.wait(10))[0])
+    window.roots_page.scan_all_roots()
+    window.session.open_other_catalog(other)  # while a network share still hasn't answered
+    may_answer.set()
+    wait_for_quiet(window)
+    with window.session.catalog() as db:
+        assert list_roots(db) == []
+
+
+def test_scanning_again_does_not_bring_back_a_removed_root(window):
+    with window.session.catalog() as db:  # on the command line; the window doesn't know it yet
+        forget_root(db, require_root(db, "data"))
+    scan_again(window)
+    with window.session.catalog() as db:
+        assert list_roots(db) == []
+    assert "There is no root named 'data'" in window.roots_page.scans.card.text()
+
+
+def test_scan_all_skips_what_is_not_connected(window, tmp_path):
+    write_files(tmp_path, {"disks/usb/u.txt": "usb", "old-copy/o.txt": "old"})
+    page = window.roots_page
+    page.scans.run([ScanRequest(str(tmp_path / "disks/usb")), ScanRequest(str(tmp_path / "old-copy"))])
+    wait_for_quiet(window)
+    unplug(tmp_path / "disks/usb")
+    shutil.rmtree(tmp_path / "old-copy")
+    page.scan_all_roots()
+    wait_for_quiet(window)
+    assert "3 unchanged files" in page.scans.card.text()
+    assert "usb: skipped, because its disk is not connected." in page.scans.card.text()
+    assert "old-copy: skipped, because its folder doesn't exist anymore." in page.scans.card.text()
+    assert column_titled(page.table, "State") == ["", "folder is gone", "not connected"]
+
+
+def test_failed_scan_is_explained_without_command_line_options(window, tmp_path):
+    page = window.roots_page
+    write_files(tmp_path / "other", {"x.txt": "x"})
+    page.scans.run([ScanRequest(str(tmp_path / "other"), root_name="data")])
+    wait_for_quiet(window)
+    text = page.scans.card.text()
+    assert "There already is a root named 'data'" in text and "--" not in text
+
+
+def test_many_missing_files_are_only_removed_after_asking(window, tmp_path, monkeypatch):
+    names = {f"photos/{number}.jpg": f"photo {number}" for number in range(200)}
+    write_files(tmp_path / "data", names)
+    scan_again(window)
+    shutil.rmtree(tmp_path / "data/photos")
+
+    answers = [False, True]
+    monkeypatch.setattr(scan_runner, "confirm_mass_removal", lambda *arguments: answers.pop(0))
+    scan_again(window)
+    assert column_texts(window.roots_page.table, 2) == ["203"]  # not confirmed: nothing was removed
+    scan_again(window)
+    assert column_texts(window.roots_page.table, 2) == ["3"]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read everything")
+def test_unreadable_files_are_shown(window, tmp_path, monkeypatch):
+    (tmp_path / "data/d.txt").chmod(0)
+    set_mtime(tmp_path / "data/d.txt", 1_600_000_000)
+    scan_again(window)
+    page = window.roots_page
+    assert column_titled(page.table, "State") == ["1 unreadable"]
+
+    shown = []
+    monkeypatch.setattr(roots_page, "show_unreadable_files", lambda parent, problems: shown.extend(problems))
+    assert "Files that could not be read…" in menu_texts(page.table.row_menu(0))
+    page.show_unreadable_files()
+    assert [(problem.path, problem.reason) for problem in shown] == [("data:d.txt", "Permission denied")]
+    (tmp_path / "data/d.txt").chmod(0o644)
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
+def test_files_that_are_only_in_the_cloud_are_shown_in_the_overview_and_the_history(window, tmp_path, monkeypatch):
+    simulate_cloud(monkeypatch)
+    write_files(tmp_path / "data", {"1.jpg": "1", "2.jpg": "2"})
+    move_to_cloud(tmp_path / "data/1.jpg", tmp_path / "data/2.jpg")
+    scan_again(window)
+    page, history = window.roots_page, window.history_page
+    assert "3 unchanged files\n2 files are only in the cloud, so they were not read." in page.scans.card.text()
+    assert column_titled(page.table, "Only in cloud") == ["2"]
+    assert column_titled(page.table, "State") == [""]  # nothing is wrong with them
+    assert column_titled(history.table, "Only in cloud") == ["2", "0"]
+    assert column_titled(history.table, "Unreadable") == ["0", "0"]
+
+    assert "Files that could not be read…" in menu_texts(page.table.row_menu(0))
+    page.show_unreadable_files()
+    [dialog] = [widget for widget in QApplication.topLevelWidgets() if "could not be read" in widget.windowTitle()]
+    assert column_texts(dialog.table) == ["data:1.jpg", "data:2.jpg"]
+    dialog.close()
+
+
+def test_verify_reports_damaged_files_with_their_copies(window, tmp_path, monkeypatch):
+    file = tmp_path / "data/a.txt"
+    stat = file.stat()
+    file.write_text("sbme")  # same size and time as before, but another content
+    os.utime(file, ns=(stat.st_mtime_ns, stat.st_mtime_ns))
+    monkeypatch.setattr(roots_page, "confirm", lambda *arguments: True)
+    window.roots_page.table.select_key("data")
+    window.roots_page.verify_selected_root()
+    wait_for_quiet(window)
+
+    assert column_titled(window.history_page.table, "Kind") == ["verify", "scan"]
+    [dialog] = [widget for widget in QApplication.topLevelWidgets() if "changed without" in widget.windowTitle()]
+    assert column_texts(dialog.table, 0) == ["a.txt"] and column_texts(dialog.table, 1) == ["data:b/c.txt"]
+    dialog.close()
+
+
+def test_folder_on_another_machine_can_be_added(window, tmp_path, monkeypatch):
+    if shutil.which("python3") is None:
+        pytest.skip("needs python3 on the PATH")
+    # Run the "remote" helper on this computer instead of over ssh (see test_remote.py).
+    monkeypatch.setattr(connection, "ssh_command", lambda address, command, options: ["sh", "-c", command])
+    write_files(tmp_path / "nas", {"x.txt": "on the nas"})
+    folder = (tmp_path / "nas").resolve()
+
+    def type_address(dialog):
+        dialog.address_field.setText(f"testhost{folder}")
+        dialog.go_ahead_button.click()
+        return dialog.result()
+
+    monkeypatch.setattr(NewRootDialog, "exec", type_address)
+    page = window.roots_page
+    page.add_remote_folder()
+    wait_for_quiet(window)
+    assert dict(zip(column_texts(page.table, 0), column_texts(page.table, 1)))["nas"] == f"ssh://testhost{folder}"
+    page.add_remote_folder()  # again: it is known now, so it isn't added twice
+    wait_for_quiet(window)
+    assert "nas is scanned\n1 unchanged file" in page.scans.card.text() and page.table.rowCount() == 2
+
+
+# --- roots: adding and managing them -------------------------------------------------------
+
+
+def test_dropped_folders_are_scanned_and_dropped_files_looked_up(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "x", {"1.txt": "one"})
+    write_files(tmp_path / "y", {"2.txt": "two"})
+    window.show_page(window.history_page)
+    window.receive([tmp_path / "x", tmp_path / "y"])  # several: named after their folders, without asking
+    wait_for_quiet(window)
+    assert window.page_stack.currentWidget() is window.roots_page
+    assert column_texts(window.roots_page.table) == ["data", "x", "y"]
+
+    asked = []
+    monkeypatch.setattr(NewRootDialog, "exec", lambda dialog: asked.append(dialog.root_name()) or True)
+    write_files(tmp_path / "z", {"3.txt": "three", "3.tmp": "tmp"})
+    window.receive([tmp_path / "z"])
+    wait_for_quiet(window)
+    assert asked == ["z"] and "z" in column_texts(window.roots_page.table)
+
+    window.receive([tmp_path / "data/a.txt"])
+    wait_for_quiet(window)
+    assert window.page_stack.currentWidget() is window.find_file_page
+    assert window.find_file_page.places.rowCount() == 2
+
+
+def drop(widget, *paths):
+    """Drag files over a widget and drop them there. If it can't use them, they go to what it lies in."""
+    data = QMimeData()
+    data.setUrls([QUrl.fromLocalFile(str(path)) for path in paths])
+    how = (Qt.DropAction.CopyAction, data, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier)
+    QApplication.sendEvent(widget, QDragEnterEvent(QPointF(5, 5).toPoint(), *how))
+    QApplication.sendEvent(widget, QDropEvent(QPointF(5, 5), *how))
+
+
+def test_pages_pass_on_what_they_cannot_use(window, tmp_path):
+    write_files(tmp_path, {"old.sha256": "", "x/1.txt": "one", "y/2.txt": "two"})
+    drop(window.import_page, tmp_path / "old.sha256")
+    assert window.import_page.file_list.count() == 1
+    drop(window.import_page, tmp_path / "x", tmp_path / "y")
+    wait_for_quiet(window)
+    assert column_texts(window.roots_page.table) == ["data", "x", "y"]
+
+    drop(window.backup_check_page.folder_tab, tmp_path / "data/b")
+    wait_for_quiet(window)
+    assert "Everything in data:b" in window.backup_check_page.folder_tab.verdict.text()
+    drop(window.backup_check_page.folder_tab, tmp_path / "data/a.txt")
+    wait_for_quiet(window)
+    assert window.find_file_page.places.rowCount() == 2
+
+
+def test_folders_with_the_same_name_can_be_told_apart(window, tmp_path, monkeypatch):
+    for place in ("usb1", "usb2", "usb3"):
+        write_files(tmp_path / place / "Bilder", {f"{place}.jpg": place})
+    window.receive([tmp_path / "usb1/Bilder", tmp_path / "usb2/Bilder"])
+    wait_for_quiet(window)
+    assert column_texts(window.roots_page.table) == ["Bilder", "data", "usb2-Bilder"]
+
+    # The disk "usb1" gets another name. The dialog asks whether this is the folder "Bilder" that is known already.
+    (tmp_path / "usb1").rename(tmp_path / "usb1 (old)")
+    dialogs = []
+    monkeypatch.setattr(NewRootDialog, "exec", lambda dialog: dialogs.append(dialog) or dialog.is_moved.toggle() or True)
+    window.receive([tmp_path / "usb1 (old)/Bilder"])
+    wait_for_quiet(window)
+    assert dialogs[0].root_name() == "usb1 (old)-Bilder" and not dialogs[0].name_field.isEnabled()
+    folders = dict(zip(column_texts(window.roots_page.table, 0), column_texts(window.roots_page.table, 1)))
+    assert folders["Bilder"] == str((tmp_path / "usb1 (old)/Bilder").resolve()) and len(folders) == 3
+
+
+def test_second_folder_on_the_same_device_gets_a_name_of_its_own(window, tmp_path, monkeypatch):
+    """Both are on the NAS "qnap", but a name stands for one folder, not for the device."""
+    write_files(tmp_path, {"Photos/a.jpg": "picture", "Docs/b.txt": "text"})
+
+    def call_it_qnap(dialog):
+        dialog.name_field.setText("qnap")
+        dialog.go_ahead_button.click()
+        if not dialog.result():  # the name is taken
+            dialog.free_name_button.click()
+            dialog.go_ahead_button.click()
+        return dialog.result()
+
+    monkeypatch.setattr(NewRootDialog, "exec", call_it_qnap)
+    window.receive([tmp_path / "Photos"])
+    window.receive([tmp_path / "Docs"])  # the first one is only in line yet, but its name is taken already
+    wait_for_quiet(window)
+    assert column_texts(window.roots_page.table) == ["data", "qnap", "qnap-Docs"]
+    assert "2 roots are scanned" in window.roots_page.scans.card.text()
+
+
+def test_bigger_folder_takes_over_the_root_inside_of_it(window, tmp_path, monkeypatch):
+    write_files(tmp_path, {"share/photos/a.jpg": "a", "share/docs/b.txt": "b", "x/c.txt": "c"})
+    monkeypatch.setattr(NewRootDialog, "exec", lambda dialog: True)
+    window.receive([tmp_path / "share/photos"])
+    wait_for_quiet(window)
+    monkeypatch.setattr(NewRootDialog, "exec", lambda dialog: dialog.is_moved.click() or dialog.accept() or dialog.result())
+    window.receive([tmp_path / "share", tmp_path / "x"])  # several folders, but it has to ask about the first one
+    wait_for_quiet(window)
+    table = window.roots_page.table
+    folders = dict(zip(column_texts(table, 0), column_texts(table, 1)))
+    assert folders.keys() == {"data", "photos", "x"} and folders["photos"] == str((tmp_path / "share").resolve())
+    assert "photos: 1 new, 1 unchanged files" in window.roots_page.scans.card.text()
+
+
+def test_different_folder_is_not_taken_for_a_root_in_a_new_place(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "other", {"x.txt": "x", "y.txt": "y"})
+
+    def say_it_is_data(dialog):
+        dialog.name_field.setText("data")
+        dialog.go_ahead_button.click()
+        dialog.is_moved.click()
+        dialog.go_ahead_button.click()
+        return dialog.result()
+
+    questions = []
+    monkeypatch.setattr(NewRootDialog, "exec", say_it_is_data)
+    monkeypatch.setattr(dialogs, "confirm", lambda parent, title, text, button: questions.append(text))
+    window.receive([tmp_path / "other"])
+    wait_for_quiet(window)
+    assert "3 of the 3 files of data are not in this folder" in questions[0]
+    assert "data: this looks like a different folder, so nothing was changed" in window.roots_page.scans.card.text()
+    table = window.roots_page.table
+    assert column_texts(table, 1) == [str((tmp_path / "data").resolve())] and column_texts(table, 2) == ["3"]
+
+
+def test_scan_of_a_missing_folder_says_what_to_do(window, tmp_path):
+    write_files(tmp_path / "disks/usb", {"u.txt": "usb"})
+    page = window.roots_page
+    page.scans.run([ScanRequest(str(tmp_path / "disks/usb"))])
+    wait_for_quiet(window)
+    unplug(tmp_path / "disks/usb")
+    page.table.select_key("usb")
+    page.scan_selected_root()
+    wait_for_quiet(window)
+    assert "Is the disk or share connected?" in page.scans.card.text()
+    assert "“Folder is somewhere else now…”" in page.scans.card.text()
+
+
+def test_deleting_the_folder_of_a_root_is_recorded_after_asking(window, tmp_path, monkeypatch):
+    (tmp_path / "data").rename(tmp_path / "elsewhere")
+    questions, answers = [], [False, True]
+    monkeypatch.setattr(dialogs, "confirm", lambda parent, title, text, button: questions.append(text) or answers.pop(0))
+    scan_again(window)
+    assert "data doesn't exist anymore, but the catalog still has its 3 files" in questions[0]
+    assert "its folder doesn't exist anymore, so nothing was changed" in window.roots_page.scans.card.text()
+    assert column_texts(window.roots_page.table, 2) == ["3"]
+    scan_again(window)
+    assert column_texts(window.roots_page.table, 2) == ["0"]
+
+
+def test_managing_a_root(window, tmp_path, monkeypatch):
+    page = window.roots_page
+    page.table.select_key("data")
+
+    monkeypatch.setattr(SkippedNamesDialog, "exec", lambda dialog: True)
+    monkeypatch.setattr("hashtrail.gui.root_dialogs.SkippedNamesForm.rules", lambda form: ExcludeRules(["d.*"]))
+    page.edit_skipped_names()
+    scan_again(window)
+    assert column_texts(page.table, 2) == ["2"]  # d.txt is skipped now
+
+    monkeypatch.setattr(QInputDialog, "getText", lambda *arguments, **options: ("laptop", True))
+    page.rename_selected_root()
+    wait_for_quiet(window)
+    assert column_texts(page.table) == ["laptop"]
+    assert window.duplicates_page.root_choice.findText("laptop") > 0  # the other pages know, too
+
+    (tmp_path / "data").rename(tmp_path / "moved")
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *arguments: str(tmp_path / "moved"))
+    page.table.select_key("laptop")
+    page.relocate_selected_root()
+    wait_for_quiet(window)
+    assert column_texts(page.table, 1) == [str((tmp_path / "moved").resolve())]
+
+    monkeypatch.setattr(roots_page, "confirm", lambda *arguments: False)
+    page.table.select_key("laptop")
+    page.remove_selected_root()
+    assert page.table.rowCount() == 1  # not confirmed
+    monkeypatch.setattr(roots_page, "confirm", lambda *arguments: True)
+    page.remove_selected_root()
+    wait_for_quiet(window)
+    assert page.content.currentWidget() is page.welcome
+    assert (tmp_path / "moved/a.txt").exists()
+
+
+def test_history_of_a_removed_root_can_still_be_looked_at(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "data", {"new.txt": "new"})
+    scan_again(window)
+    questions = []
+    monkeypatch.setattr(roots_page, "confirm", lambda parent, title, text, button: questions.append(text) or True)
+    window.roots_page.remove_selected_root()
+    wait_for_quiet(window)
+    assert "Its history is kept" in questions[0]
+    [copy] = tmp_path.glob("catalog-*.db")
+    assert f"data was removed\nIts files were not touched. Its history is in {copy.name}" in window.roots_page.scans.card.text()
+    assert window.history_page.table.rowCount() == 0
+
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *arguments, **options: (str(copy), ""))
+    window.choose_catalog()
+    wait_for_quiet(window)
+    assert column_titled(window.history_page.table, "Root") == ["data", "data"]
+    window.history_page.table.selectRow(0)
+    wait_for_quiet(window)
+    assert column_texts(window.history_page.changes_table, 1) == ["new.txt"]
+    window.logs_page.look_up("event=root.removed")  # the copy is next to the catalog, so they share the log
+    wait_for_quiet(window)
+    assert column_titled(window.logs_page.table, "Root") == ["data"]
+
+
+def test_root_is_not_removed_if_its_history_cannot_be_kept(window, monkeypatch):
+    def full_disk(db, occasion):
+        raise HashtrailError("A copy of the catalog could not be saved: database or disk is full.")
+
+    monkeypatch.setattr(roots, "save_copy", full_disk)
+    monkeypatch.setattr(roots_page, "confirm", lambda *arguments: True)
+    window.roots_page.table.select_key("data")
+    window.roots_page.remove_selected_root()
+    wait_for_quiet(window)
+    assert "data was not removed\nA copy of the catalog could not be saved" in window.roots_page.scans.card.text()
+    assert column_texts(window.roots_page.table) == ["data"] and window.history_page.table.rowCount() == 1
+
+
+@pytest.mark.parametrize("action", ["Rename…", "Skipped names…", "Files that could not be read…"])
+def test_root_that_was_removed_on_the_command_line_is_explained(window, monkeypatch, action):
+    page = window.roots_page
+    messages = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: messages.append(text))
+    monkeypatch.setattr(QInputDialog, "getText", lambda *arguments, **options: ("laptop", True))
+    page._summaries["data"]["unreadable"] = 1  # so that all three can be chosen
+    page.table.select_key("data")
+    menu = page.table.row_menu(0)
+    with window.session.catalog() as db:
+        forget_root(db, require_root(db, "data"))
+    next(entry for entry in menu.actions() if entry.text() == action).trigger()
+    assert messages == ["There is no root named 'data'. The catalog is still empty: scan a folder first."]
+    wait_for_quiet(window)
+    assert page.content.currentWidget() is page.welcome  # the list is up to date again
+    page._carry_out(page.rename_selected_root)  # nothing is selected anymore, so nothing happens
+
+
+def test_error_that_explains_itself_is_no_unexpected_error(qt_app, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: shown.append((title, text)))
+    monkeypatch.setattr(QMessageBox, "critical", lambda parent, title, text: shown.append((title, text)))
+    for error in (HashtrailError("There is no root named 'x'.", "Hint for the command line"), KeyError("x")):
+        app._show_unexpected_error(type(error), error, None)
+    assert shown == [("hashtrail", "There is no root named 'x'."), ("hashtrail: unexpected error", "KeyError: 'x'")]
+
+
+def test_imported_roots_cannot_be_scanned(window, tmp_path):
+    (tmp_path / "old.sha256").write_text(f"{sha256('same').hex()}  a.txt\n")
+    with window.session.catalog() as db:
+        import_manifests(db, "old", [tmp_path / "old.sha256"], ".")
+    window.session.catalog_changed.emit()
+    wait_for_quiet(window)
+    page = window.roots_page
+    page.table.select_key("old")
+    assert not page.scan_button.isEnabled()
+    assert "Scan again" not in menu_texts(page.table.row_menu(page.table.currentRow()))
+
+
+# --- duplicates and similar folders --------------------------------------------------------
+
+
+def test_duplicates_page_shows_groups_with_their_files(window):
+    page = window.duplicates_page
+    page.find()
+    wait_for_quiet(window)
+    group = page.tree.topLevelItem(0)
+    assert page.tree.topLevelItemCount() == 1 and page.groups_card.value() == "1"
+    assert group.text(0) == "a.txt  (also named c.txt)"
+    assert [group.child(index).text(0) for index in range(group.childCount())] == ["data:a.txt", "data:b/c.txt"]
+
+    window.duplicates_page.details_wanted.emit("data:a.txt")  # from the menu of a file
+    wait_for_quiet(window)
+    assert window.page_stack.currentWidget() is window.find_file_page
+    assert window.find_file_page.places.rowCount() == 2
+
+
+def test_doubts_about_the_results_are_shown(window, tmp_path):
+    copy_folder(tmp_path / "data", tmp_path / "copy")
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "copy", "copy")
+    shutil.rmtree(tmp_path / "copy")
+    for page in (window.duplicates_page, window.similar_folders_page):
+        page.find()
+        wait_for_quiet(window)
+        assert "The folder of copy can't be found anymore" in page.doubts_label.text()
+        assert not page.doubts_label.isHidden()
+        page.root_choice.set_items([("data", "data")])
+        page.find()  # only in this root: there, nothing is in doubt
+        wait_for_quiet(window)
+        assert page.doubts_label.isHidden()
+
+
+def test_changing_a_filter_searches_again(window):
+    page = window.duplicates_page
+    page.find()
+    wait_for_quiet(window)
+    page.min_size.choose(1_000_000)
+    wait_until(lambda: page.tree.topLevelItemCount() == 0 and page.tree.empty_text() == "No duplicates found.")
+    assert page.groups_card.value() == "0"
+
+
+def test_results_always_belong_to_the_current_catalog(window, tmp_path):
+    """The catalog changes while a search is running: the old result must not stay on the screen."""
+    window.show()
+    window.show_page(window.duplicates_page)
+    wait_for_quiet(window)
+    page = window.duplicates_page
+    page.find()  # its result is on the way ...
+    write_files(tmp_path / "data", {"e.txt": "other"})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "data", "data")
+    window.session.catalog_changed.emit()  # ... when this happens
+    wait_for_quiet(window)
+    assert page.groups_card.value() == "2" and page.tree.topLevelItemCount() == 2
+
+
+def test_only_the_latest_search_counts(window):
+    page = window.duplicates_page
+    results = []
+    let_first_one_finish = threading.Event()
+    page._search.start(lambda *arguments: let_first_one_finish.wait(5) and "first", results.append, results.append)
+    page._search.start(lambda *arguments: "second", results.append, results.append)
+    wait_until(lambda: results)
+    let_first_one_finish.set()
+    wait_for_quiet(window)
+    assert results == ["second"]
+
+
+def test_similar_folders_page_finds_the_copied_folder(window, tmp_path):
+    write_files(tmp_path / "data", {"x/1.txt": "one", "x/2.txt": "two", "y/1.txt": "one", "y/2.txt": "two"})
+    scan_again(window)
+    page = window.similar_folders_page
+    page.find()
+    wait_for_quiet(window)
+    assert column_texts(page.table, 0)[0] == "same contents"
+    assert (column_texts(page.table, 1)[0], column_texts(page.table, 2)[0]) == ("data:x", "data:y")
+
+    assert not page.check_a_button.isEnabled()
+    page.table.selectRow(0)
+    assert "100% of A, and 100% of B" in page.pair_label.text()
+    page.check_a_button.click()  # "Can A be deleted?" is answered on another page
+    wait_for_quiet(window)
+    assert window.page_stack.currentWidget() is window.backup_check_page
+    assert "Everything in data:x" in window.backup_check_page.folder_tab.verdict.text()
+
+
+def test_similar_folders_in_different_roots_or_in_the_same_one(window, tmp_path):
+    write_files(tmp_path / "data", {"x/1.txt": "one", "x/2.txt": "two", "y/1.txt": "one", "y/2.txt": "two"})
+    scan_again(window)
+    write_files(tmp_path / "usb", {"z/1.txt": "one", "z/2.txt": "two", "other.txt": "?"})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "usb", "usb")
+    window.session.catalog_changed.emit()
+    page = window.similar_folders_page
+
+    def pairs_after(action) -> set[tuple[str, str]]:
+        action()
+        wait_until(lambda: not page._filter_timer.isActive())  # it waits for more clicks before it searches
+        wait_for_quiet(window)
+        return set(zip(column_texts(page.table, 1), column_texts(page.table, 2)))
+
+    in_same_root = {("data:x", "data:y")}
+    in_different_roots = {("data:x", "usb:z"), ("data:y", "usb:z")}
+    assert pairs_after(page.find) == in_same_root | in_different_roots
+    assert pairs_after(page.within_roots.click) == in_same_root
+    assert pairs_after(page.across_roots.click) == in_different_roots
+    assert not page.within_roots.isChecked()  # only one of the two can be on ...
+    assert pairs_after(page.across_roots.click) == in_same_root | in_different_roots  # ... but both can be off
+
+    page.across_roots.click()
+    assert pairs_after(lambda: page.root_choice.choose("data")) == set()  # in one root, nothing is in different ones
+    assert page.table.empty_text() == "You are only looking at data. To find pairs in different roots, choose “All roots”."
+    assert pairs_after(page.within_roots.click) == in_same_root
+
+
+def test_failed_search_is_shown_on_the_page(window, monkeypatch):
+    def fail(*arguments, **options):
+        raise ValueError("something unexpected")
+
+    monkeypatch.setattr(similar_folders_page, "find_similar_folders", fail)
+    window.similar_folders_page.find()
+    wait_for_quiet(window)
+    assert window.similar_folders_page.table.empty_text() == "something unexpected"
+
+
+# --- the other pages -----------------------------------------------------------------------
+
+
+def test_history_page_shows_what_the_selected_scan_changed(window, tmp_path):
+    (tmp_path / "data/d.txt").rename(tmp_path / "data/renamed.txt")
+    scan_again(window)
+    history = window.history_page
+    assert column_texts(history.table, 0) == ["2", "1"]  # the newest first
+    history.table.selectRow(1)
+    wait_for_quiet(window)
+    assert column_texts(history.changes_table) == ["added"] * 3
+    history.table.selectRow(0)
+    wait_for_quiet(window)
+    assert history.changes_title.text() == "Changes since scan 1: 1 moved"
+    assert history.changes_table.item(0, 2).text() == "d.txt"
+
+
+def test_history_page_says_which_part_was_scanned_and_if_it_was_stopped(window, tmp_path, monkeypatch):
+    window.roots_page.scans.run([ScanRequest(str(tmp_path / "data/b"))])
+    wait_for_quiet(window)
+    with window.session.catalog() as db, pytest.raises(ScanCancelled):
+        scan_tree(db, tmp_path / "data", "data", should_stop=lambda: True)
+    window.session.catalog_changed.emit()
+    wait_for_quiet(window)
+    table = window.history_page.table
+    assert column_titled(table, "Root") == ["data", "data:b", "data"]
+    assert column_titled(table, "Kind") == ["scan, stopped", "scan", "scan"]
+
+
+def test_find_file_page_lists_places_and_versions(window, tmp_path):
+    page = window.find_file_page
+    page.look_up("data:a.txt")
+    wait_for_quiet(window)
+    assert page.places.rowCount() == 2  # a.txt and b/c.txt have the same content
+    page.places.selectRow(0)
+    wait_for_quiet(window)
+    assert page.versions.rowCount() == 1
+
+    page.look_up("data:missing.txt")
+    wait_for_quiet(window)
+    assert "doesn't know a file" in page.verdict.text() and page.places.rowCount() == 0
+
+
+def test_backup_check_page_answers_all_three_questions(window, tmp_path):
+    page = window.backup_check_page
+    page.check_folder("data:b")
+    wait_for_quiet(window)
+    assert "also exists somewhere else" in page.folder_tab.verdict.text()
+    page.check_folder(tmp_path / "data")  # a normal path works, too
+    wait_for_quiet(window)
+    assert "Don't delete data:/" in page.folder_tab.verdict.text()
+    assert page.folder_tab.table.rowCount() == 3
+
+    page.without_backup_tab.check()
+    wait_for_quiet(window)
+    assert page.without_backup_tab.table.rowCount() == 3  # there is no other root
+
+    (tmp_path / "data/d.txt").unlink()  # its content exists nowhere else
+    scan_again(window)
+    page.lost_tab.check()
+    wait_for_quiet(window)
+    assert column_texts(page.lost_tab.table) == ["data:d.txt"]
+
+
+@pytest.mark.parametrize("name", ["Old ", " Old", "Old\n", "Icon\r"])
+def test_answers_are_about_exactly_the_folder_or_file_that_was_asked_about(window, tmp_path, name):
+    # "Old" has a copy, "Old " (with a space at the end) hasn't. Mixing them up would be a fatal answer.
+    write_files(tmp_path / "pool", {f"{name}/a.txt": "precious", f"{name.strip()}/a.txt": "a", "copy/a.txt": "a"})
+    db = open_catalog(tmp_path / "catalog.db")
+    scan_tree(db, tmp_path / "pool", "pool")
+    db.close()
+    page = window.backup_check_page
+    for folder in (str(tmp_path / "pool" / name), f"pool:{name}"):
+        window.check_folder(folder)
+        wait_for_quiet(window)
+        assert "Don't delete" in page.folder_tab.verdict.text()
+        assert column_texts(page.folder_tab.table) == [f"pool:{name}/a.txt"]
+    window.look_up_file(f"pool:{name}/a.txt")
+    wait_for_quiet(window)
+    assert column_texts(window.find_file_page.places) == [f"pool:{name}/a.txt"]
+
+
+def test_answer_from_the_last_scan_is_not_shown_as_certain(window, tmp_path):
+    copy_folder(tmp_path / "data", tmp_path / "disks/usb")
+    db = open_catalog(tmp_path / "catalog.db")
+    scan_tree(db, tmp_path / "disks/usb", "usb")
+    db.close()
+    tab = window.backup_check_page.folder_tab
+    window.check_folder("data:")
+    wait_for_quiet(window)
+    assert tab.verdict.property("tone") == "good"
+    unplug(tmp_path / "disks/usb")
+    window.check_folder("data:")
+    wait_for_quiet(window)
+    assert tab.verdict.property("tone") == "neutral" and "can't be looked at right now" in tab.remarks.text()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_files_without_backup_mentions_what_could_not_be_read(window, tmp_path):
+    copy_folder(tmp_path / "data", tmp_path / "backup")
+    write_files(tmp_path / "data", {"secret.txt": "secret"})
+    (tmp_path / "data/secret.txt").chmod(0)
+    db = open_catalog(tmp_path / "catalog.db")
+    scan_tree(db, tmp_path / "data", "data")
+    scan_tree(db, tmp_path / "backup", "backup")
+    db.close()
+    window.session.catalog_changed.emit()
+    tab = window.backup_check_page.without_backup_tab
+    tab.root_choice.choose("data")
+    tab.check()
+    wait_for_quiet(window)
+    assert "Every file of data also exists" in tab.verdict.text() and tab.verdict.property("tone") == "neutral"
+    assert "whether they have a backup is unknown, e.g. secret.txt" in tab.remarks.text()
+
+
+def test_answers_disappear_when_the_catalog_changes(window, tmp_path):
+    """Nobody should delete a folder because of an answer from before the latest scan."""
+    check, finding = window.backup_check_page.folder_tab, window.find_file_page
+    window.check_folder("data:b")
+    window.look_up_file("data:a.txt")
+    wait_for_quiet(window)
+    assert "also exists somewhere else" in check.verdict.text() and finding.places.rowCount() == 2
+
+    (tmp_path / "data/a.txt").unlink()  # the only copy of what is in "b"
+    scan_again(window)
+    assert "Please check again" in check.verdict.text()
+    assert "Press “Find”" in finding.verdict.text() and finding.places.rowCount() == 0
+    check.check()
+    wait_for_quiet(window)
+    assert "Don't delete data:b" in check.verdict.text()
+
+
+def test_import_page_says_what_is_missing_and_imports(window, tmp_path):
+    page = window.import_page
+    assert not page.import_button.isEnabled() and page.problem_label.text() == "Add at least one list."
+    (tmp_path / "old.sha256").write_text(f"{sha256('x').hex()}  /share/x.txt\n")
+    page.add_files([str(tmp_path / "old.sha256")])
+    page.root_choice.setCurrentText("nas")
+    assert "nas is a new root" in page.problem_label.text()
+    page.prefix.setText("/share")
+    page.import_button.click()
+    wait_for_quiet(window)
+    assert "1 list imported into nas\nold.sha256: 1 new file" in page.progress.text()
+    assert column_texts(window.roots_page.table) == ["data", "nas"]
+
+
+# --- tables --------------------------------------------------------------------------------
+
+
+def test_tables_sort_by_value_not_by_text(window, tmp_path):
+    write_files(tmp_path / "data", {"big.txt": "x" * 10_000, "small.txt": "y" * 9})
+    page = window.backup_check_page.without_backup_tab
+    scan_again(window)
+    page.check()
+    wait_for_quiet(window)
+    given_order = column_texts(page.table)
+    assert given_order[0] == "data:big.txt"  # not sorted until the user clicks on a heading
+    page.table.sortByColumn(1, Qt.SortOrder.AscendingOrder)
+    assert column_texts(page.table, 1) == ["4 B", "4 B", "5 B", "9 B", "10.0 KB"]
+    page.table.selectRow(4)
+    assert page.table.selected_key().path == "big.txt"  # keys move together with their rows
+
+
+def test_only_the_sorted_column_has_room_for_an_arrow(qt_app):
+    """In all others, that room would be missing for long paths."""
+    table = DataTable([Column("name", "Name"), Column("count", "Files", str, align_right=True)], stretch=["name"])
+    table.set_rows([{"name": "a", "count": 1}])
+    width_without_arrow = table.columnWidth(1)
+    table.sortByColumn(1, Qt.SortOrder.DescendingOrder)
+    width_with_arrow = table.horizontalHeader().sectionSizeHint(1)
+    assert width_without_arrow < width_with_arrow == table.columnWidth(1)
+    table.set_rows([{"name": "b", "count": 2}])
+    assert table.columnWidth(1) == width_with_arrow
+
+
+def test_refilled_tables_tell_about_the_selection_once(qt_app):
+    """While old and new rows were mixed, asking for the selected one failed."""
+    table = DataTable([Column("name", "Name")], stretch=["name"])
+    table.set_rows([{"name": name} for name in "abcde"], keys="abcde")
+    table.sortByColumn(0, Qt.SortOrder.DescendingOrder)
+    table.select_key("a")
+    selected = []
+    table.itemSelectionChanged.connect(lambda: selected.append(table.selected_key()))
+    table.set_rows([{"name": name} for name in "ade"], keys="ade")
+    table.set_rows([{"name": name} for name in "de"], keys="de")
+    assert selected == ["a", None]
+
+
+# --- the window ----------------------------------------------------------------------------
+
+
+def test_catalog_that_was_moved_away_is_not_replaced_by_an_empty_one(window, tmp_path):
+    # The window looks into the catalog every few seconds. An empty one would look as if everything was lost.
+    (tmp_path / "catalog.db").rename(tmp_path / "elsewhere.db")
+    window.roots_page.automatic_scans.look()
+    window.roots_page.automatic_scans_bar.refresh()
+    wait_for_quiet(window)
+    assert not (tmp_path / "catalog.db").exists()
+    with pytest.raises(HashtrailError, match="There is no catalog at"), window.session.catalog():
+        pass
+    assert column_texts(window.roots_page.table) == ["data"]
+    (tmp_path / "elsewhere.db").rename(tmp_path / "catalog.db")
+    scan_again(window)
+    assert "3 unchanged files" in window.roots_page.scans.card.text()
+
+
+def test_opening_a_file_that_is_no_catalog_changes_nothing(window, tmp_path, monkeypatch):
+    (tmp_path / "letter.db").write_text("Dear Sir or Madam, " * 100)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *arguments, **options: (str(tmp_path / "letter.db"), ""))
+    errors = []
+    monkeypatch.setattr(main_window, "show_error", lambda parent, error: errors.append(str(error)))
+    window.choose_catalog()
+    wait_for_quiet(window)
+    assert "is not a hashtrail catalog" in errors[0]
+    assert window.session.catalog_path == tmp_path / "catalog.db"
+    assert column_texts(window.roots_page.table) == ["data"]
+
+
+def test_closing_only_asks_while_a_scan_is_running(window, monkeypatch):
+    questions = []
+    monkeypatch.setattr(main_window, "confirm", lambda *arguments: questions.append(arguments) and False)
+    window.show()
+    let_it_finish = threading.Event()
+    window.session.run_in_background(lambda *arguments: let_it_finish.wait(5), print, print, collects=True)
+    assert not window.close() and len(questions) == 1  # "No": the window stays open
+    let_it_finish.set()
+    wait_for_quiet(window)
+
+    window.duplicates_page.find()  # only a search: nothing is lost by closing
+    assert window.close() and len(questions) == 1
+
+
+def test_closing_stops_reading_a_big_file(window, monkeypatch):
+    def read_until_stopped(db, what, should_stop):
+        while not should_stop():
+            time.sleep(0.005)
+        raise ScanCancelled("Reading the file was cancelled.")
+
+    monkeypatch.setattr(find_file_page, "resolve_content_hash", read_until_stopped)
+    window.look_up_file("film.mp4")
+    assert window.close()
+
+
+def test_ctrl_c_in_the_terminal_closes_the_window(qt_app, tmp_path, monkeypatch):
+    monkeypatch.setattr(app, "QSettings", lambda *names: QSettings(str(tmp_path / "s.ini"), QSettings.Format.IniFormat))
+    monkeypatch.setattr(sys, "excepthook", sys.excepthook)  # both are changed by the program,
+    handler_before = signal.getsignal(signal.SIGINT)  # and put back after the test
+    emergency_exit = QTimer()
+    emergency_exit.timeout.connect(lambda: qt_app.exit(99))
+    emergency_exit.start(8000)
+    ctrl_c = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
+    QTimer.singleShot(0, ctrl_c.start)  # as soon as the window is ready
+    try:
+        assert app.main(tmp_path / "catalog.db") == 0
+    finally:
+        signal.signal(signal.SIGINT, handler_before)
+        qt_app.setStyleSheet("")
+
+
+def test_closing_while_a_search_is_running_drops_its_result(window, capfd):
+    """PyQt would crash if the result reached the deleted window."""
+    other_window = MainWindow(window.session.catalog_path)  # its first queries are running now
+    other_window.close()
+    assert not other_window.session.is_busy()
+    del other_window
+    gc.collect()
+    QApplication.processEvents()
+    assert "QObject" not in capfd.readouterr().err  # Qt has nothing to complain about
+
+
+def test_window_can_be_closed_even_if_a_disk_hangs(window, monkeypatch):
+    disk_answers, ended = threading.Event(), []
+    monkeypatch.setattr(session, "SECONDS_TO_STOP", 0.1)
+    monkeypatch.setattr(main_window, "os", SimpleNamespace(_exit=ended.append))
+    monkeypatch.setattr(main_window, "confirm", lambda *arguments: True)
+    window.session.run_in_background(
+        lambda db, report_progress, should_stop: disk_answers.wait(10), lambda result: None, lambda error: None, collects=True
+    )
+    window.close()
+    assert ended == [1]  # the program ends, although a thread is still waiting
+    disk_answers.set()
+
+
+def test_disk_that_has_not_answered_is_looked_for_again(window, monkeypatch):
+    # It may only have been asleep.
+    page, answers = window.roots_page, ["disk doesn't answer", ""]
+    monkeypatch.setattr(roots_page, "describe_state", lambda summary: answers.pop(0))
+    page._look_again_timer.setInterval(10)
+    page.refresh()
+    wait_until(lambda: not answers)
+    wait_for_quiet(window)
+    assert column_titled(page.table, "State") == [""] and not page._look_again_timer.isActive()
+
+
+def test_window_remembers_its_size(window, tmp_path):
+    settings = QSettings(str(tmp_path / "settings.ini"), QSettings.Format.IniFormat)
+    first = MainWindow(window.session.catalog_path, settings)
+    first.resize(790, 640)  # must fit on the invisible test screen
+    first.activity_action.trigger()
+    first.close()
+    second = MainWindow(window.session.catalog_path, settings)
+    assert second.size() == first.size() and second.height() == 640
+    assert second.activity_action.isChecked() and not second.activity_panel.isHidden()
+    second.close()
+
+
+def test_thousands_of_events_reach_the_activity_log_in_a_few_steps(window):
+    """One by one, they stopped the window for seconds, e.g. when 30,000 files were only in the cloud."""
+    activity, steps = window.activity_log, []
+    wait_for_quiet(window)
+    activity.textChanged.connect(lambda: steps.append(1))
+    log = structlog.get_logger("test")
+    thread = threading.Thread(target=lambda: [log.info("path.unreadable", path=str(number)) for number in range(5000)])
+    thread.start()
+    thread.join()  # the window can't react yet
+    wait_until(lambda: "path=4999" in activity.toPlainText())
+    assert len(steps) <= 3
+    assert activity.blockCount() == log_view.MAX_LINES and "path=1\n" not in activity.toPlainText()  # only the newest
+    log.info("from the window itself")
+    assert "from the window itself" in activity.toPlainText()
+
+
+def test_shortcuts_lead_to_the_pages(window):
+    [view_menu] = [action.menu() for action in window.menuBar().actions() if action.text() == "View"]
+    [duplicates] = [action for action in view_menu.actions() if action.text() == "Duplicates"]
+    assert duplicates.shortcut().toString() == "Ctrl+2"
+    duplicates.trigger()
+    assert window.page_stack.currentWidget() is window.duplicates_page
+    wait_for_quiet(window)
+
+
+def test_menu_tells_which_version_this_is(window, monkeypatch):
+    shown = []
+    monkeypatch.setattr(QMessageBox, "about", lambda parent, title, text: shown.append(text))
+    [view_menu] = [action.menu() for action in window.menuBar().actions() if action.text() == "View"]
+    [about] = [action for action in view_menu.actions() if action.text() == "About hashtrail"]
+    about.trigger()
+    assert f"hashtrail {__version__}<" in shown[0] and "Claude Code" in shown[0]

@@ -1,0 +1,132 @@
+"""What a scan reports: its counters, its result, and why it may have stopped."""
+
+import shlex
+from dataclasses import dataclass
+from pathlib import PurePath
+
+from hashtrail.catalog.unreadable import UnreadablePath
+from hashtrail.errors import HashtrailError
+from hashtrail.units import format_size, plural
+
+
+@dataclass
+class ScanStats:
+    """Counters of one scan. They are stored with the scan and logged when it ends."""
+
+    folders: int = 0
+    files_seen: int = 0
+    unchanged: int = 0  # same size and modification time: not read again
+    added: int = 0
+    modified: int = 0
+    touched: int = 0  # modification time changed, content didn't: no new version
+    removed: int = 0
+    moved: int = 0  # recognised under a new name; each one is also in `added` and in `removed`
+    files_hashed: int = 0
+    bytes_hashed: int = 0
+    hashes_reused: int = 0  # moved, renamed or hardlinked files, recognised by their inode
+    errors: int = 0  # files and folders that couldn't be read
+    only_in_cloud: int = 0  # files that weren't read, because that would download them (once part of `errors`)
+    vanished: int = 0  # files that weren't there anymore when they should be read
+    silent_changes: int = 0  # (only with verify) changed content, same size and modification time
+
+    def describe(self) -> str:
+        """The result in words, e.g. "3 new, 1 changed, 120 unchanged files; read 5.6 MB"."""
+        counts = {
+            "new": self.added - self.moved,
+            "changed": self.modified,
+            "moved": self.moved,
+            "removed": self.removed - self.moved,
+            "unchanged": self.unchanged + self.touched,
+        }
+        parts = [f"{count:,} {word}" for word, count in counts.items() if count]
+        if not parts:
+            return "no files read" if self.errors or self.only_in_cloud else "no files found"
+        text = ", ".join(parts) + (" file" if sum(counts.values()) == 1 else " files")
+        return f"{text}; read {format_size(self.bytes_hashed)}" if self.files_hashed else text
+
+
+@dataclass(frozen=True)
+class SilentChange:
+    """A file whose content changed without a new modification time (found by a verify)."""
+
+    path: str
+    old_sha256: bytes  # copies of this content elsewhere may still be intact
+    new_sha256: bytes
+
+
+@dataclass(frozen=True)
+class ScanResult:
+    """What came of a scan or an import, for the user."""
+
+    scan_id: int
+    root_name: str
+    source: str  # the scanned folder, or the imported manifest
+    stats: ScanStats
+    unreadable: tuple[UnreadablePath, ...] = ()
+    silent_changes: tuple[SilentChange, ...] = ()
+    notes: tuple[str, ...] = ()  # anything else the user should know, in plain words
+
+
+class MassRemovalRefused(HashtrailError):
+    """The scan would mark suspiciously many files as removed. Nothing was removed."""
+
+    def __init__(self, removal_count: int, known_count: int, message: str = "", command_hint: str = ""):
+        self.removal_count = removal_count
+        self.known_count = known_count
+        super().__init__(
+            message
+            or f"{removal_count:,} of {known_count:,} files are missing. That looks like a mistake: is the disk "
+            "or share connected, and the folder complete? The catalog still has all of these files.",
+            command_hint or "If they really are gone, scan again with --allow-mass-removal.",
+        )
+
+
+class DifferentFolder(MassRemovalRefused):
+    """The folder is said to be the new place of a root, but most of the root's files aren't there."""
+
+    def __init__(self, removal_count: int, known_count: int):
+        super().__init__(
+            removal_count,
+            known_count,
+            f"{removal_count:,} of {known_count:,} files aren't in the new place, so it looks like a different "
+            "folder. Nothing was changed in the catalog.",
+            "If it is a different one, give it a name of its own, without --moved.\n"
+            "If it is the right one, and these files really are gone, scan again with --allow-mass-removal.",
+        )
+
+
+class FolderIsGone(MassRemovalRefused):
+    """The folder to scan was deleted or moved away. Nothing was recorded yet."""
+
+    def __init__(self, folder: PurePath, place: str, root_name: str, known_count: int):
+        super().__init__(
+            known_count,
+            known_count,
+            f"{folder} doesn't exist anymore, but the catalog still has its {plural(known_count, 'file')}.",
+            f"If you deleted it, record that with: hashtrail scan {shlex.quote(place)} --allow-mass-removal\n"
+            f"If it is somewhere else now: hashtrail scan NEW_FOLDER --root {shlex.quote(root_name)} --moved",
+        )
+
+
+class FolderDisappeared(HashtrailError):
+    """The folder was there when the scan began, but not at its end: probably its disk was unplugged."""
+
+    def __init__(self, source: str):
+        super().__init__(
+            f"{source} disappeared during the scan. Was the disk or share disconnected? Everything read so far is "
+            "kept: scan again to continue."
+        )
+
+
+class NoLongerDue(HashtrailError):
+    """An automatic scan isn't wanted anymore. That can change between deciding on it and starting it."""
+
+    def __init__(self, root_name: str):
+        super().__init__(
+            f"An automatic scan of {root_name} isn't due anymore: another program has scanned it, or it has another "
+            "schedule or name now, or was removed."
+        )
+
+
+class ScanCancelled(HashtrailError):
+    """The scan was stopped on request, e.g. with the Cancel button of the GUI."""

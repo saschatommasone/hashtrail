@@ -1,0 +1,226 @@
+"""Looking at the disks right now: for the backup check (coverage.py), and for the places of a file (file_history.py).
+
+The catalog says what the last scan has found. Before anybody deletes something, the files and their
+copies are looked at once more: are they still there, and still the same files?
+"""
+
+import os
+import sqlite3
+import stat
+from dataclasses import dataclass
+from pathlib import Path
+
+from hashtrail.analysis.locations import Location
+from hashtrail.catalog.roots import Root
+from hashtrail.catalog.sql import to_sqlite_integer
+from hashtrail.mounted_disks import are_different_disks
+from hashtrail.paths import catalog_name, join
+from hashtrail.remote.helper import InodeNumbers
+from hashtrail.scan.known_files import FEW_FILES
+from hashtrail.scan.walker import SF_DATALESS
+
+
+@dataclass(frozen=True)
+class Copy:
+    """A file with a certain content, as the last scan has seen it."""
+
+    version_id: int
+    root: Root
+    location: Location
+    size: int | None
+    mtime_ns: int | None  # None: only known from an imported manifest
+    inode: int | None
+    found_at: str  # when a scan has found it there
+
+
+class InodeCheck:
+    """Was a file replaced by another one since the last scan, although size and modification time are the same?
+
+    Then it has another inode number. But that says nothing if the disk gives its files other numbers each
+    time it is mounted, as some network disks do. A few other files on the disk show whether that is the case.
+    """
+
+    SAMPLE_SIZE = 50  # files to compare
+    MAX_FILES_TO_TRY = 1000  # many of them can be on other disks, or gone
+
+    def __init__(self, db: sqlite3.Connection):
+        self._db = db
+        self._numbers: dict[int, InodeNumbers] = {}  # root id -> how scans of the root count
+        self._is_reliable: dict[tuple[int, str], bool] = {}  # (root id, disk) -> does the disk keep its numbers?
+
+    def was_replaced(self, root: Root, place: Path, details: os.stat_result, inode: int | None) -> bool:
+        """True if the file at `place` (`details` is what the disk says) isn't the one that had this inode."""
+        if inode is None or details.st_size == 0:  # an empty file can have any number, and holds nothing
+            return False
+        number, disk = self._number_and_disk(root, place, details)
+        return number != inode and self.keeps_numbers(root, disk)
+
+    def keeps_numbers(self, root: Root, disk: str) -> bool:
+        """False if most files on a disk have another number than at the last scan. (A few files are no proof.)
+
+        `disk` is where it is mounted, relative to the root's folder ("": the disk of that folder).
+        """
+        if (root.id, disk) not in self._is_reliable:
+            self._is_reliable[root.id, disk] = self._look_at_sample(root, disk)
+        return self._is_reliable[root.id, disk]
+
+    def _look_at_sample(self, root: Root, disk: str) -> bool:
+        # Multiplying with a big odd number mixes the order, so that the files come from everywhere.
+        rows = self._db.execute(
+            """
+            SELECT f.path AS folder, v.name, c.size, v.mtime_ns, v.inode
+            FROM file_version AS v
+            JOIN folder  AS f ON f.id = v.folder_id
+            JOIN content AS c ON c.id = v.content_id
+            WHERE f.root_id = ? AND v.removed_in_scan_id IS NULL AND v.inode IS NOT NULL AND c.size > 0
+            ORDER BY v.id * 2654435761 % 4294967296
+            LIMIT ?
+            """,
+            (root.id, self.MAX_FILES_TO_TRY),
+        )
+        same_count = other_count = 0
+        for row in rows:
+            place = root.path / join(row["folder"], row["name"])
+            details = details_of(place)
+            if details is None or (details.st_size, to_sqlite_integer(details.st_mtime_ns)) != (row["size"], row["mtime_ns"]):
+                continue
+            number, disk_of_file = self._number_and_disk(root, place, details)
+            if disk_of_file == disk:
+                same_count += number == row["inode"]
+                other_count += number != row["inode"]
+            if same_count + other_count == self.SAMPLE_SIZE:
+                break
+        return other_count <= max(FEW_FILES, same_count)
+
+    def _number_and_disk(self, root: Root, place: Path, details: os.stat_result) -> tuple[int, str]:
+        """The number that a scan of the root would record for a file right now, and the disk that it is on."""
+        if root.id not in self._numbers:
+            self._numbers[root.id] = InodeNumbers(root_folder=str(root.path))
+        numbers, folder = self._numbers[root.id], str(place.parent)
+        return to_sqlite_integer(numbers.unique(details, folder)), numbers.place_of_disk(details, folder)
+
+
+class DiskCheck:
+    """Looks at files on the connected disks right now."""
+
+    GONE_OR_CHANGED = "the copy is gone or has changed since the last scan"
+    ONLY_IN_CLOUD = "the copy is only in the cloud, not on this Mac"
+
+    def __init__(self, db: sqlite3.Connection, checked_folder: Path | None):
+        """`checked_folder` is where the folder is that the backup check is about: a file in there is no copy.
+
+        None if there is no such folder, or if it can't be looked at.
+        """
+        self._inodes = InodeCheck(db)
+        self._checked_folder = identity_of(checked_folder) if checked_folder is not None else None
+        # What was found out about folders, to look at each only once:
+        self._real_folders: dict[Path, Path] = {}
+        self._lies_in_checked_folder: dict[Path, bool] = {}
+        self._names: dict[Path, dict[str, str]] = {}  # folder -> {name in the catalog: name on the disk}
+
+    def problem_with(self, copy: Copy) -> str:
+        """Why a copy can't be relied on. Empty if it can."""
+        place = self._place_of(copy.location)
+        root_folder = self._real_folder(copy.root.path)
+        folder = root_folder / place.parent.relative_to(copy.root.path)
+        if self._real_folder(folder) != folder:
+            return self.GONE_OR_CHANGED  # a folder above it was replaced with a symbolic link
+        details = details_of(place)
+        if details is None or not stat.S_ISREG(details.st_mode):  # a symbolic link may lead right into the checked folder
+            return self.GONE_OR_CHANGED
+        if getattr(details, "st_flags", 0) & SF_DATALESS:
+            return self.ONLY_IN_CLOUD
+        # Without a modification time, it is only listed in a manifest, which the user asked for by name.
+        if copy.mtime_ns is not None and (
+            (details.st_size, to_sqlite_integer(details.st_mtime_ns)) != (copy.size, copy.mtime_ns)
+        ):
+            return self.GONE_OR_CHANGED
+        if self._is_in_checked_folder(folder):
+            return "the same file, reached in another way, not a copy"
+        if self._inodes.was_replaced(copy.root, place, details, copy.inode):
+            return self.GONE_OR_CHANGED
+        return ""
+
+    def are_hard_links(self, checked_file: Location, copy: Location) -> bool:
+        """True if these are two names of one file on the same disk.
+
+        That could still be the same name twice, but not if `problem_with` accepts the copy: then it lies
+        outside of the checked folder.
+        """
+        one, other = details_of(self._place_of(checked_file)), details_of(self._place_of(copy))
+        if one is None or other is None:
+            return False
+        return (one.st_dev, one.st_ino) == (other.st_dev, other.st_ino) and one.st_nlink > 1
+
+    def are_on_different_disks(self, checked_file: Location, copy: Location) -> bool:
+        """True if these are certainly two files, because they are on different disks."""
+        return are_different_disks(self._place_of(checked_file), self._place_of(copy))
+
+    def is_same_file_elsewhere(self, checked_file: Location, copy: Location) -> bool:
+        """True if these are probably the same file, because the same share is mounted in two places.
+
+        Then the system gives the two places different numbers (st_dev), but the file has the same one.
+        """
+        if self._checked_folder is None:  # e.g. on another machine: a file with this path here is another one
+            return False
+        one, other = details_of(self._place_of(checked_file)), details_of(self._place_of(copy))
+        if one is None or other is None or one.st_dev == other.st_dev or one.st_ino != other.st_ino:
+            return False
+        return not self.are_on_different_disks(checked_file, copy)
+
+    def _place_of(self, location: Location) -> Path:
+        """Where a file is on the disk.
+
+        On Linux, its name can be written differently there than in the catalog (see paths.catalog_name).
+        """
+        place = location.disk_path
+        may_be_written_differently = not location.path.isascii() or "\\" in location.path
+        if not may_be_written_differently or os.path.lexists(place):
+            return place
+        place = location.root_folder
+        for name in location.path.split("/"):
+            place /= self._names_in(place).get(name, name)
+        return place
+
+    def _names_in(self, folder: Path) -> dict[str, str]:
+        if folder not in self._names:
+            try:
+                names = os.listdir(folder)
+            except OSError:
+                names = []
+            # Reversed: if two names are the same in the catalog, it has recorded the first one.
+            self._names[folder] = {catalog_name(name): name for name in sorted(names, reverse=True)}
+        return self._names[folder]
+
+    def _real_folder(self, folder: Path) -> Path:
+        """The folder without symbolic links."""
+        if folder not in self._real_folders:
+            self._real_folders[folder] = Path(os.path.realpath(folder))
+        return self._real_folders[folder]
+
+    def _is_in_checked_folder(self, folder: Path) -> bool:
+        """True if `folder` is the checked folder, or lies in it, however it is reached."""
+        if self._checked_folder is None:
+            return False
+        if folder not in self._lies_in_checked_folder:
+            self._lies_in_checked_folder[folder] = identity_of(folder) == self._checked_folder or (
+                folder != folder.parent and self._is_in_checked_folder(folder.parent)
+            )
+        return self._lies_in_checked_folder[folder]
+
+
+def details_of(place: Path) -> os.stat_result | None:
+    """What the disk says about a file or symbolic link. None if it doesn't exist."""
+    try:
+        return os.lstat(place)
+    except OSError:
+        return None
+
+
+def identity_of(place: Path) -> tuple[int, int] | None:
+    """What makes a file or folder itself, whatever path leads to it. None if it doesn't exist."""
+    try:
+        details = os.stat(place)
+    except OSError:
+        return None
+    return details.st_dev, details.st_ino

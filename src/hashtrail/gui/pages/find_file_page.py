@@ -1,0 +1,188 @@
+"""Page "Find a file": every place where a content is or was, and the versions of a file."""
+
+from pathlib import Path
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QSplitter, QVBoxLayout, QWidget
+
+from hashtrail.analysis.file_history import (
+    CHANGED,
+    GONE,
+    THERE,
+    FileVersion,
+    Sighting,
+    describe_sightings,
+    resolve_content_hash,
+    sightings_of_content,
+    versions_of_file,
+)
+from hashtrail.catalog.roots import require_root
+from hashtrail.gui.dialogs import add_place_actions, error_text, show_on_disk
+from hashtrail.gui.session import LatestSearch, Session
+from hashtrail.gui.tables import DataTable
+from hashtrail.gui.widgets import VerdictLabel, page_layout, primary_button, row_of
+from hashtrail.output import Column
+from hashtrail.timestamps import format_local
+from hashtrail.units import format_size
+
+NO_PLACE_SELECTED = "Select a place to see every version of the file there."
+OUTDATED = "The catalog has changed since. Press “Find” to look again."
+
+
+def _until(moment: str | None) -> str:
+    return format_local(moment) if moment else "still there"
+
+
+class FindFilePage(QWidget):
+    """The page that shows every place and every version of a file."""
+
+    def __init__(self, session: Session):
+        super().__init__()
+        self.session = session
+        self._search = LatestSearch(session)
+        self._version_search = LatestSearch(session)
+
+        layout = page_layout(
+            self,
+            "Find a file",
+            "Where is this file, and where was it before? Drag a file into this window, choose one, or type where it "
+            "is. It is found under any name, and even if it has been deleted by now. Places on connected disks are "
+            "looked at right now.",
+        )
+        self.query = QLineEdit()
+        self.query.setPlaceholderText("A path, a file in the catalog such as pool:Photos/a.jpg, or a SHA-256 hash")
+        self.query.setClearButtonEnabled(True)
+        choose_button = QPushButton("Choose file…")
+        self.find_button = primary_button("Find")
+        query_row = row_of(self.query, choose_button, self.find_button)
+        query_row.setStretch(0, 1)
+        layout.addLayout(query_row)
+        self.verdict = VerdictLabel()
+        layout.addWidget(self.verdict)
+
+        self.places = DataTable(
+            [
+                Column("location", "Where"),
+                Column("state", "State"),
+                Column("since", "Since", format_local),
+                Column("until", "Until", format_local),
+            ],
+            stretch=["location"],
+        )
+        self.places.set_row_menu(self._add_place_actions)
+        self.versions_title = QLabel(NO_PLACE_SELECTED)
+        self.versions_title.setObjectName("SectionTitle")
+        self.versions = DataTable(
+            [
+                Column("number", "Version", align_right=True),
+                Column("content", "Content"),
+                Column("size", "Size", format_size, align_right=True),
+                Column("from", "From", format_local),
+                Column("until", "Until", _until),
+            ],
+            stretch=["content"],
+        )
+        versions_panel = QWidget()
+        versions_layout = QVBoxLayout(versions_panel)
+        versions_layout.setContentsMargins(0, 8, 0, 0)
+        versions_layout.addWidget(self.versions_title)
+        versions_layout.addWidget(self.versions)
+        splitter = QSplitter(Qt.Orientation.Vertical)
+        splitter.addWidget(self.places)
+        splitter.addWidget(versions_panel)
+        layout.addWidget(splitter, stretch=1)
+
+        choose_button.clicked.connect(self._choose_file)
+        self.find_button.clicked.connect(self.find)
+        self.query.returnPressed.connect(self.find)
+        self.places.itemSelectionChanged.connect(self._find_versions_of_selected_place)
+        self.places.doubleClicked.connect(lambda: show_on_disk(self, self.places.selected_key().location.disk_path))
+        session.catalog_changed.connect(self._drop_old_answer)
+
+    def look_up(self, what: str | Path) -> None:
+        """Find this file (e.g. one that was dropped onto the window)."""
+        self.query.setText(str(what))
+        self.find()
+
+    def find(self) -> None:
+        """Look up the content given in the search field (reading the file, if it is one)."""
+        what = self.query.text()  # as it is: a name can end with a space
+        if not what.strip():
+            return
+
+        def work(db, report_progress, should_stop) -> list[Sighting]:  # in the background: hashing can take a while
+            return sightings_of_content(db, resolve_content_hash(db, what, should_stop), should_stop)
+
+        self._show_places([])
+        self.verdict.show_verdict("Searching…")
+        self._search.start(work, self._show_result, self._search_failed)
+
+    def _drop_old_answer(self) -> None:
+        self._search.drop()
+        if self.verdict.text():
+            self.verdict.show_verdict(OUTDATED)
+            self._show_places([])
+
+    def _choose_file(self) -> None:
+        chosen, _ = QFileDialog.getOpenFileName(self, "Choose a file to look up")
+        if chosen:
+            self.look_up(chosen)
+
+    # --- places ------------------------------------------------------------------------------
+
+    def _show_result(self, sightings: list[Sighting]) -> None:
+        states = {sighting.state for sighting in sightings}
+        tone = "good" if THERE in states else "bad" if states <= {GONE, CHANGED} else "neutral"
+        self.verdict.show_verdict(describe_sightings(sightings), tone)
+        self._show_places(sightings)
+
+    def _show_places(self, sightings: list[Sighting]) -> None:
+        rows = [
+            {
+                "location": sighting.location.label,
+                "state": sighting.state,
+                "since": sighting.added_at,
+                "until": sighting.removed_at,
+            }
+            for sighting in sightings
+        ]
+        self.places.set_rows(rows, keys=sightings)
+
+    def _search_failed(self, error: Exception) -> None:
+        self.verdict.show_verdict(error_text(error), "bad")
+
+    def _add_place_actions(self, menu: QMenu, sighting: Sighting) -> None:
+        add_place_actions(menu, self, sighting.location)
+
+    # --- versions ----------------------------------------------------------------------------
+
+    def _find_versions_of_selected_place(self) -> None:
+        self._version_search.drop()
+        self.versions.set_rows([])
+        sighting: Sighting | None = self.places.selected_key()
+        if sighting is None:
+            self.versions_title.setText(NO_PLACE_SELECTED)
+            return
+        place = sighting.location
+        self.versions_title.setText(f"Every version of {place.label}")
+
+        def work(db, report_progress, should_stop) -> list[FileVersion]:  # runs in the background
+            return versions_of_file(db, require_root(db, place.root_name).id, place.path)
+
+        self._version_search.start(
+            work, self._show_versions, on_failure=lambda error: self.versions_title.setText(error_text(error))
+        )
+
+    def _show_versions(self, versions: list[FileVersion]) -> None:
+        self.versions.set_rows(
+            [
+                {
+                    "number": number,
+                    "content": version.sha256.hex(),
+                    "size": version.size,
+                    "from": version.added_at,
+                    "until": version.removed_at,
+                }
+                for number, version in enumerate(versions, start=1)
+            ]
+        )

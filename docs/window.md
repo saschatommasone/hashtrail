@@ -1,0 +1,92 @@
+# The window
+
+[← README](../README.md)
+
+Open the app, or start the window with `hashtrail gui`.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/roots-dark.png">
+  <img src="images/roots-light.png" alt="The page “Roots” with three folders: their files, sizes, last scans and schedules.">
+</picture>
+
+| Page | What it is for |
+|---|---|
+| **Roots** | The scanned folders. Add folders (or drag them into the window), scan them again (also automatically), verify, rename or remove them. Scans show percent, speed and time left. Folders added during a scan wait in line. The column "Only in cloud" counts files that aren't on this Mac, so they were not read. "State" shows what is not connected, gone, could not be read, or was not scanned to the end, and disks that don't answer. |
+| **Duplicates** | Files with the same content, the ones that waste the most space first. |
+| **Similar folders** | Folders that are copies of each other, or lie inside another one. "Can A be deleted?" leads to the next page. |
+| **Backup check** | Can I delete a folder? Which files have no backup? Which files got lost? |
+| **Find a file** | Every place where a file is, or was, under any name. Drag a file into the window to find it. Connected disks are looked at right now. |
+| **History** | Every scan: what it changed, how much it read, and how many files were only in the cloud or unreadable. |
+| **Logs** | What hashtrail has done: scans, files that could not be read, errors. Search it, or show only problems. |
+| **Import** | Lists of hashes made by an older tool. |
+
+Before you delete something because of an answer, read [Cleaning up safely](cleaning-up.md).
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/similar-folders-dark.png">
+  <img src="images/similar-folders-light.png" alt="The page “Similar folders” with three pairs, e.g. “all of A is also in B”.">
+</picture>
+
+## Adding a folder
+
+Every folder you add gets a name, and is called a *root* from then on: this one folder, with everything in it. The name
+doesn't stand for a whole device, so two folders on the same NAS need two names, e.g. `nas-photos` and `nas-docs`. For
+finding duplicates that makes no difference: all roots are compared with each other. The dialog says right away if a name
+is taken, and suggests a free one. Two boxes to tick appear when they are needed:
+
+- "This is the same folder as …, in a new place": you have added this folder before, but its disk has another name now,
+  or you have moved it.
+- "Extend … to this whole folder": the folder contains a root, and you want all of it now, e.g. the whole share instead of
+  only `Photos`.
+
+Don't tick the first one for a copy of the folder, e.g. a backup of `Photos` on a second disk: that needs a name of its
+own. Otherwise, hashtrail would forget the first one. (It warns you if the folder is still in its old place.)
+
+Both ways, the root keeps its name and its history, and only new and changed files are read. (On the command line, both are
+`hashtrail scan FOLDER --root NAME --moved`.) If a root is extended, its files get longer paths, also in the history:
+`pool:2019/a.jpg` becomes `pool:Photos/2019/a.jpg`.
+
+A folder on another machine can be added, too: "Add remote folder…", see [Folders on other machines](other-machines.md).
+
+## Automatic scans
+
+Right-click a root, "Scan automatically": every day, every week, every month, or off (as at the beginning). The column
+"Schedule" shows it.
+
+- **While the window is open**, hashtrail looks every minute what is due. What was missed is made up when you open it again.
+- **While it is closed**, macOS can do that: click "Also while it is closed…" below the roots (or `hashtrail background
+  on`). It then starts hashtrail every hour, or when the Mac wakes up. The line below the roots says when it looked last,
+  and what didn't work, e.g. that a NAS could not be reached. On other systems, let cron or the like run
+  `hashtrail scan --due`.
+
+What you should know about them:
+
+- **macOS asks for permission**, usually right after you have switched on scans with a closed window: whether "hashtrail"
+  (or "Python", if you have installed it with pip) may read your folders. If you don't allow it, they can't be scanned with
+  a closed window. See [What macOS asks](installation.md#what-macos-asks).
+- **There is one background job, for one catalog:** `~/Library/LaunchAgents/hashtrail.automatic-scans.plist`. If you want to
+  get rid of hashtrail, switch it off first.
+- **Days on the calendar count:** "every day" means once on each day, no matter who started the scan.
+- **A root whose disk isn't connected** is scanned as soon as it is. A machine that can't be reached over SSH is tried again
+  after an hour. A scan that failed or was stopped is tried again on the next day. If several are due, the one that was tried
+  the longest time ago comes first.
+- **If you stop a scan**, the window starts no other one by itself on that day (or until you open it again). If scans also
+  run with a closed window, macOS goes on with the others within the next hour.
+- **Nobody watches these scans.** So they stop and change nothing if more than half of the files are missing, however few
+  there are: another USB stick can have the same name. The window then says what to do.
+- **They only keep the Mac awake** while it is plugged in.
+- **A Mac waits for a network disk that is gone** as long as it takes, e.g. if a laptop has left home while a share of the
+  NAS was mounted. After 20 seconds, hashtrail treats such a disk as not connected, so the other roots are scanned
+  nevertheless. If it disappears during a scan with a closed window, that is given up after an hour without progress,
+  because nothing else can be scanned meanwhile. In the window, you see that yourself: just close it.
+- **They only happen in the catalog that the window was opened with**, not in one that you open with "Open other catalog…",
+  e.g. to look at an old copy. (That isn't possible during a scan.)
+
+## Handy
+
+- Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
+- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘8 switch between the pages, and ⌘L shows below every
+  page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
+- Which files could a scan not read, and why? On the page "History", right-click it: "Show this scan in the log".
+- Scans can be stopped at any time. The next scan continues from there. (To stop one that runs with a closed window, click
+  "Only while it is open".)

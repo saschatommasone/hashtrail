@@ -1,0 +1,163 @@
+"""Helpers for tests: building folder trees, scanning them and reading back the catalog."""
+
+import hashlib
+import os
+import shutil
+import sqlite3
+import stat
+import unicodedata
+from collections.abc import Callable
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from hashtrail.analysis import disk_check
+from hashtrail.paths import catalog_name, join
+from hashtrail.remote import helper
+from hashtrail.remote.helper import InodeNumbers
+from hashtrail.scan import walker
+from hashtrail.scan.results import ScanResult
+from hashtrail.scan.scanner import scan_address
+
+FIXED_MTIME = 1_700_000_000  # seconds; tests set it so they don't depend on the clock
+
+
+def write_files(folder: Path, files: dict[str, str | bytes]) -> None:
+    """Create files below `folder`, e.g. {"photos/a.jpg": "content"}, with a fixed mtime."""
+    for relative_path, content in files.items():
+        path = folder / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content.encode() if isinstance(content, str) else content)
+        set_mtime(path, FIXED_MTIME)
+
+
+def set_mtime(path: Path, seconds: int) -> None:
+    os.utime(path, ns=(seconds * 10**9, seconds * 10**9))
+
+
+def give_own_times(folder: Path) -> None:
+    """Let every file have a time of its own, as if they had been saved one after the other.
+
+    `write_files` gives all files the same rounded time. That happens in reality, too (e.g. for unpacked
+    files), but then a scan can't recognise moved files by it (see scan/known_files.py).
+    """
+    files = sorted(path for path in folder.rglob("*") if path.is_file())
+    for seconds, path in enumerate(files, start=FIXED_MTIME):
+        os.utime(path, ns=(seconds * 10**9 + 123_456_789,) * 2)
+
+
+def sha256(content: str | bytes) -> bytes:
+    return hashlib.sha256(content.encode() if isinstance(content, str) else content).digest()
+
+
+class OddStat:
+    """What os.stat says about a file, but with some details as an odd disk would report them."""
+
+    def __init__(self, stat, **odd_details):
+        self._stat = stat
+        self.__dict__.update(odd_details)
+
+    def __getattr__(self, name):
+        return getattr(self._stat, name)
+
+
+def simulate_inodes(monkeypatch, number_of: Callable[[int], int]) -> None:
+    """Let scans see other inode numbers than the real ones: `number_of(real inode)`."""
+    unique = InodeNumbers.unique
+    monkeypatch.setattr(
+        InodeNumbers,
+        "unique",
+        lambda self, info, folder: unique(self, OddStat(info, st_ino=number_of(info.st_ino)), folder),
+    )
+
+
+def simulate_cloud(monkeypatch) -> None:
+    """Let hashtrail take hidden files for files that are only in the cloud. (Only macOS can set the real flag.)"""
+    for module in (walker, helper, disk_check):
+        monkeypatch.setattr(module, "SF_DATALESS", stat.UF_HIDDEN)
+
+
+def move_to_cloud(*files: Path) -> None:
+    """Only a Mac can do that, and only after `simulate_cloud` it means something."""
+    for file in files:
+        os.chflags(file, stat.UF_HIDDEN)
+
+
+def download_from_cloud(*files: Path) -> None:
+    for file in files:
+        os.chflags(file, 0)
+
+
+def scan_tree(db: sqlite3.Connection, folder: Path, root_name: str = "test", **options) -> ScanResult:
+    """Scan `folder` as the root `root_name`, which is created on first use."""
+    return scan_address(db, str(folder), root_name=root_name, **options)
+
+
+def disk_state(folder: Path) -> dict[str, bytes]:
+    """{path: sha256} of the files that are in a folder right now, as a catalog should list them."""
+    return {
+        catalog_name(path.relative_to(folder).as_posix()): sha256(path.read_bytes())
+        for path in folder.rglob("*")
+        if path.is_file() and not path.is_symlink()
+    }
+
+
+def catalog_state(db: sqlite3.Connection, root_name: str, after_scan: int | None = None) -> dict[str, bytes]:
+    """{path: sha256} of a root's files: now, or as they were right after scan `after_scan`."""
+    if after_scan is None:
+        condition, params = "v.removed_in_scan_id IS NULL", ()
+    else:
+        condition = (
+            "v.added_in_scan_id <= ? AND (v.removed_in_scan_id IS NULL OR v.removed_in_scan_id > ?)"
+        )
+        params = (after_scan, after_scan)
+    rows = db.execute(
+        f"""
+        SELECT f.path AS folder, v.name, c.sha256
+        FROM file_version AS v
+        JOIN folder  AS f ON f.id = v.folder_id
+        JOIN root    AS r ON r.id = f.root_id
+        JOIN content AS c ON c.id = v.content_id
+        WHERE r.name = ? AND {condition}
+        """,
+        (root_name, *params),
+    )
+    return {join(row["folder"], row["name"]): row["sha256"] for row in rows}
+
+
+def version_count(db: sqlite3.Connection) -> int:
+    """Number of file versions stored, current and past."""
+    return db.execute("SELECT COUNT(*) FROM file_version").fetchone()[0]
+
+
+def copy_folder(source: Path, target: Path) -> None:
+    """Copy like a backup tool: new files with the same modification times."""
+    shutil.copytree(source, target, copy_function=shutil.copy2)
+
+
+def unplug(disk: Path) -> None:
+    """Let a folder disappear like a disk: the folder above, where it was mounted, is still there, but empty."""
+    disk.rename(disk.parent.with_name(f"unplugged {disk.name}"))
+    assert not list(disk.parent.iterdir()), "only an empty folder looks like a place where a disk was mounted"
+
+
+def let_days_pass(db: sqlite3.Connection, days: int) -> None:
+    """Move all scans into the past, as if that many days had passed since."""
+    for row in db.execute("SELECT id, started_at, finished_at FROM scan").fetchall():
+        times = [text and (datetime.fromisoformat(text) - timedelta(days=days)).isoformat() for text in row[1:]]
+        db.execute("UPDATE scan SET started_at = ?, finished_at = ? WHERE id = ?", (*times, row[0]))
+    db.commit()
+
+
+def two_ways_to_write(name: str) -> tuple[str, str]:
+    """A name with umlauts, as the Finder writes it ("u" and two dots), and as the keyboard does ("ü")."""
+    return unicodedata.normalize("NFD", name), unicodedata.normalize("NFC", name)
+
+
+def ignores_case(folder: Path) -> bool:
+    """True if the disk doesn't tell upper and lower case apart, as usual on a Mac."""
+    probe = folder / "Case-Probe"
+    probe.touch()
+    try:
+        return (folder / "case-probe").exists()
+    finally:
+        probe.unlink()

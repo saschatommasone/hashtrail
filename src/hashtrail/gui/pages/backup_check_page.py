@@ -1,0 +1,272 @@
+"""Page "Backup check": is a folder backed up, which files have no backup, what got lost.
+
+Each question is a tab of its own (a small class below), and calls the same functions as
+the commands `hashtrail covered`, `unique` and `lost`.
+"""
+
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
+
+from hashtrail.analysis.backup_checks import LostContent, files_without_copy_in_other_roots, find_lost_contents
+from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
+from hashtrail.analysis.coverage import CoverageReport, check_coverage
+from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.unreadable import hints_for
+from hashtrail.gui.dialogs import add_place_actions, error_text, show_on_disk
+from hashtrail.gui.jobs import Work
+from hashtrail.gui.session import LatestSearch, Session
+from hashtrail.gui.tables import DataTable
+from hashtrail.gui.widgets import (
+    RootChoice,
+    VerdictLabel,
+    dropped_paths,
+    hint_label,
+    page_layout,
+    primary_button,
+    row_of,
+)
+from hashtrail.output import Column
+from hashtrail.scan.targets import resolve_location
+from hashtrail.timestamps import format_local
+from hashtrail.units import format_size, plural
+
+MAX_ROWS = 2000  # more files than this are counted, but not listed
+OUTDATED = "The catalog has changed since. Please check again."
+
+
+class BackupCheckPage(QWidget):
+    """The page with one tab for each of the three questions."""
+
+    def __init__(self, session: Session):
+        super().__init__()
+        layout = page_layout(
+            self,
+            "Backup check",
+            "Is your data safe? Check a folder before you delete it, look for files without a backup, and for files "
+            "that got lost.",
+        )
+        self.folder_tab = _FolderTab(session)
+        self.without_backup_tab = _WithoutBackupTab(session)
+        self.lost_tab = _LostFilesTab(session)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.folder_tab, "Can I delete a folder?")
+        self.tabs.addTab(self.without_backup_tab, "Files without backup")
+        self.tabs.addTab(self.lost_tab, "Lost files")
+        layout.addWidget(self.tabs, stretch=1)
+
+    def check_folder(self, folder: str | Path) -> None:
+        """Answer whether this folder (a path, or ROOT:PATH) can be deleted."""
+        self.tabs.setCurrentWidget(self.folder_tab)
+        self.folder_tab.folder.setText(str(folder))
+        self.folder_tab.check()
+
+
+class _CheckTab(QWidget):
+    """What the tabs share: a row of controls, the verdict, remarks, and a list of files."""
+
+    def __init__(self, session: Session, controls: QHBoxLayout, table: DataTable):
+        super().__init__()
+        self.session = session
+        self._search = LatestSearch(session)
+        self.verdict = VerdictLabel()
+        self.remarks = hint_label()
+        self.table = table
+        self.table.set_row_menu(lambda menu, place: add_place_actions(menu, self, place))
+        self.table.doubleClicked.connect(lambda: show_on_disk(self, self.table.selected_key().disk_path))
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 14, 0, 0)
+        layout.setSpacing(12)
+        layout.addLayout(controls)
+        layout.addWidget(self.verdict)
+        layout.addWidget(self.remarks)
+        layout.addWidget(self.table, stretch=1)
+        self._show("", "neutral")
+        session.catalog_changed.connect(self._drop_old_answer)
+
+    def _drop_old_answer(self) -> None:
+        """Somebody might delete a folder because of an answer that isn't true anymore."""
+        self._search.drop()
+        if self.verdict.text():
+            self._show(OUTDATED, "neutral")
+
+    def start_check(self, work: Work, on_success) -> None:
+        self._show("Checking…", "neutral")
+        self._search.start(work, on_success, on_failure=lambda error: self._show(error_text(error), "bad"))
+
+    def _show(
+        self,
+        verdict: str,
+        tone: str,
+        remarks: Sequence[str] = (),
+        rows: Sequence[dict] = (),
+        places: Sequence[Location] = (),
+    ) -> None:
+        """Show an answer. `rows` are the files to list, and `places` says where they are."""
+        self.verdict.show_verdict(verdict, tone)
+        if len(rows) > MAX_ROWS:
+            remarks = [*remarks, f"The first {MAX_ROWS:,} of {len(rows):,} files are listed."]
+        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
+        self.remarks.setVisible(bool(remarks))
+        self.table.set_rows(rows[:MAX_ROWS], keys=places[:MAX_ROWS])
+
+
+class _FolderTab(_CheckTab):
+    """Does every file in a folder also exist somewhere else? Then it could be deleted."""
+
+    def __init__(self, session: Session):
+        self.folder = QLineEdit()
+        self.folder.setPlaceholderText("A scanned folder: choose it, drag it here, or type e.g. pool:old/2015")
+        self.folder.setClearButtonEnabled(True)
+        choose_button = QPushButton("Choose folder…")
+        self.copies_in = RootChoice(session, first_choice="anywhere", entry="in {}")
+        self.copies_in.setToolTip("Which copies count.")
+        self.check_button = primary_button("Check")
+        controls = row_of(self.folder, choose_button, QLabel("with copies"), self.copies_in, self.check_button)
+        controls.setStretch(0, 1)
+        columns = [
+            Column("location", "Without a copy"),
+            Column("size", "Size", format_size, align_right=True),
+            Column("note", "Why"),
+        ]
+        super().__init__(session, controls, DataTable(columns, stretch=["location", "note"]))
+        self.setAcceptDrops(True)
+
+        choose_button.clicked.connect(self._choose_folder)
+        self.check_button.clicked.connect(self.check)
+        self.folder.returnPressed.connect(self.check)
+
+    def check(self) -> None:
+        # As it is, with spaces at the end: "Old " and "Old" can be two folders, and the answer must be about
+        # the one that was asked about.
+        text = self.folder.text()
+        if not text.strip():
+            return
+        copy_root = self.copies_in.value()
+
+        def work(db, report_progress, should_stop) -> CoverageReport:  # runs in the background
+            root, folder = resolve_location(db, text)
+            return check_coverage(db, root, folder, [copy_root] if copy_root else [], should_stop=should_stop)
+
+        self.start_check(work, self._show_report)
+
+    def _show_report(self, report: CoverageReport) -> None:
+        self._show(
+            report.verdict,
+            report.tone,
+            report.remarks + hints_for(report.unreadable),
+            [{"location": file.location.label, "size": file.size, "note": file.note} for file in report.uncovered],
+            [file.location for file in report.uncovered],
+        )
+
+    def _choose_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Choose a folder to check")
+        if chosen:
+            self.folder.setText(chosen)
+            self.check()
+
+    # Folders dropped here are checked. Anything else is left to the window (see MainWindow.receive).
+
+    def dragEnterEvent(self, event) -> None:
+        if any(path.is_dir() for path in dropped_paths(event)):
+            event.acceptProposedAction()
+
+    def dropEvent(self, event) -> None:
+        folder = next(path for path in dropped_paths(event) if path.is_dir())
+        self.folder.setText(str(folder))
+        self.check()
+
+
+class _WithoutBackupTab(_CheckTab):
+    """Which files of a root exist in no other root?"""
+
+    def __init__(self, session: Session):
+        self.root_choice = RootChoice(session)
+        self.backups_in = RootChoice(session, first_choice="in any other root", entry="in {}")
+        self.check_button = primary_button("Check")
+        controls = row_of(
+            QLabel("Files of"), self.root_choice, QLabel("without a copy"), self.backups_in, None, self.check_button
+        )
+        columns = [Column("location", "Without backup"), Column("size", "Size", format_size, align_right=True)]
+        super().__init__(session, controls, DataTable(columns, stretch=["location"]))
+        self.check_button.clicked.connect(self.check)
+
+    def check(self) -> None:
+        root_name = self.root_choice.value()
+        backup_root = self.backups_in.value()
+        if not root_name:
+            return
+
+        def work(db, report_progress, should_stop) -> tuple[list[FileInfo], list[str]]:  # runs in the background
+            root = require_root(db, root_name)
+            others = [backup_root] if backup_root else []
+            return files_without_copy_in_other_roots(db, root, others), doubts_about_backups(db, root, others)
+
+        def show(result: tuple[list[FileInfo], list[str]]) -> None:
+            files, doubts = result
+            where = backup_root or "another root"
+            if files:
+                total = format_size(sum(file.size or 0 for file in files))
+                verdict = f"{plural(len(files), 'file')} of {root_name} ({total}) without a copy in {where}."
+            else:
+                verdict = f"Every file of {root_name} also exists in {where}."
+            rows = [{"location": file.location.label, "size": file.size} for file in files]
+            tone = "bad" if files else "neutral" if doubts else "good"
+            self._show(verdict, tone, doubts, rows, places=[file.location for file in files])
+
+        self.start_check(work, show)
+
+
+class _LostFilesTab(_CheckTab):
+    """Which contents existed before, but exist nowhere now?"""
+
+    def __init__(self, session: Session):
+        self.root_choice = RootChoice(session, first_choice="all roots")
+        self.include_changed = QCheckBox("also old contents of changed files")
+        self.check_button = primary_button("Check")
+        controls = row_of(QLabel("Files lost from"), self.root_choice, self.include_changed, None, self.check_button)
+        columns = [
+            Column("location", "Last seen at"),
+            Column("size", "Size", format_size, align_right=True),
+            Column("gone_since", "Gone since", format_local),
+            Column("how", "How"),
+        ]
+        super().__init__(session, controls, DataTable(columns, stretch=["location"]))
+        self.check_button.clicked.connect(self.check)
+
+    def check(self) -> None:
+        root_name = self.root_choice.value()
+        include_changed = self.include_changed.isChecked()
+
+        def work(db, report_progress, should_stop) -> tuple[list[LostContent], list[str]]:  # runs in the background
+            root_names = [root_name] if root_name else []
+            return find_lost_contents(db, root_names, include_changed), doubts_about_losses(db, root_names)
+
+        def show(result: tuple[list[LostContent], list[str]]) -> None:
+            all_contents, doubts = result
+            contents = [content for content in all_contents if not content.may_be_skipped]
+            if len(contents) < len(all_contents):
+                doubts.append(
+                    f"Not listed: {plural(len(all_contents) - len(contents), 'content')} of files that scans skip now, "
+                    "because of the names a root skips. Whether they still exist is unknown."
+                )
+            if contents:
+                verdict = f"{plural(len(contents), 'content exists', 'contents exist')} nowhere anymore, the last one lost first."
+            else:
+                verdict = "Nothing is lost: everything the catalog ever saw still exists."
+            rows: list[dict[str, Any]] = [
+                {
+                    "location": content.last_location.label,
+                    "size": content.size,
+                    "gone_since": content.gone_since,
+                    "how": "changed" if content.changed else "deleted",
+                }
+                for content in contents
+            ]
+            places = [content.last_location for content in contents]
+            self._show(verdict, "bad" if contents else "neutral" if doubts else "good", doubts, rows, places)
+
+        self.start_check(work, show)

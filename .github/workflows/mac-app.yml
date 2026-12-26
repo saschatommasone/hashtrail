@@ -1,0 +1,43 @@
+# Builds the app for the Mac, after a tag such as v1.1.0 was pushed. Then there is a draft of a release with the app. Only
+# you can see it, until you publish it. (See docs/development.md, "Releasing a new version".)
+name: Mac app
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch: # the button "Run workflow": only builds the app, to try it
+
+permissions:
+  contents: write # to prepare the release
+
+jobs:
+  build:
+    runs-on: macos-15 # the app runs on this version of macOS, and on newer ones
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+      - name: Is the tag the version of the code?
+        if: github.ref_type == 'tag'
+        run: grep "__version__ = \"${GITHUB_REF_NAME#v}\"" src/hashtrail/__init__.py
+      - name: Build the app
+        run: PYTHON=python packaging/build_mac_app.sh
+      - name: Does the app work?
+        run: |
+          codesign --verify --deep --strict dist/hashtrail.app
+          hashtrail=dist/hashtrail.app/Contents/MacOS/hashtrail
+          $hashtrail --version
+          $hashtrail --catalog "$RUNNER_TEMP/catalog.db" scan docs
+          $hashtrail --catalog "$RUNNER_TEMP/catalog.db" roots
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hashtrail
+          path: dist/*.dmg
+      - name: Prepare the release
+        if: github.ref_type == 'tag'
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/*.dmg --draft --title "hashtrail ${GITHUB_REF_NAME#v}" \
+            --notes "What is new: [changelog](https://github.com/$GITHUB_REPOSITORY/blob/$GITHUB_REF_NAME/CHANGELOG.md)"
+        env:
+          GH_TOKEN: ${{ github.token }}

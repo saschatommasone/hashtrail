@@ -1,0 +1,301 @@
+"""Building blocks of the pages: page header, buttons, drop-down lists, cards and progress."""
+
+from collections.abc import Callable, Sequence
+from pathlib import Path
+from typing import Any
+
+from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtGui import QDropEvent, QPainter
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QProgressBar,
+    QPushButton,
+    QSizePolicy,
+    QVBoxLayout,
+    QWidget,
+)
+
+from hashtrail.catalog.roots import list_roots
+from hashtrail.gui.session import Session
+from hashtrail.scan.progress import ScanProgress
+
+PROGRESS_STEPS = 1000  # how finely the progress bar moves
+
+
+def page_layout(page: QWidget, title: str, subtitle: str) -> QVBoxLayout:
+    """Give a page its standard look (margins, title, subtitle).
+
+    Returns the layout to which the page adds its own widgets.
+    """
+    page.setObjectName("Page")
+    layout = QVBoxLayout(page)
+    layout.setContentsMargins(32, 28, 32, 16)
+    layout.setSpacing(14)
+    title_label = QLabel(title)
+    title_label.setObjectName("PageTitle")
+    layout.addWidget(title_label)
+    layout.addWidget(hint_label(subtitle))
+    layout.addSpacing(4)
+    return layout
+
+
+def hint_label(text: str = "") -> QLabel:
+    """Explaining text in a quiet color. Long text is broken into lines."""
+    label = QLabel(text)
+    label.setObjectName("Hint")
+    label.setWordWrap(True)
+    label.setTextFormat(Qt.TextFormat.PlainText)  # a file name can look like HTML
+    return label
+
+
+def primary_button(text: str) -> QPushButton:
+    """The main action of a page, drawn in the accent color."""
+    button = QPushButton(text)
+    button.setObjectName("Primary")
+    button.setCursor(Qt.CursorShape.PointingHandCursor)
+    return button
+
+
+def button_text(text: str) -> str:
+    """A text with a name in it, for a button or a check box: there, "&" would mark a shortcut key."""
+    return text.replace("&", "&&")
+
+
+def exclude_each_other(one: QCheckBox, other: QCheckBox) -> None:
+    """Ticking one of the boxes unticks the other. Both can be off."""
+    for box, opposite in ((one, other), (other, one)):
+        box.toggled.connect(
+            lambda is_ticked, opposite=opposite: opposite.setChecked(opposite.isChecked() and not is_ticked)
+        )
+
+
+def row_of(*widgets: QWidget | None, spacing: int = 8) -> QHBoxLayout:
+    """Widgets next to each other. None is a gap that takes the space left over."""
+    row = QHBoxLayout()
+    row.setSpacing(spacing)
+    for widget in widgets:
+        if widget is None:
+            row.addStretch()
+        else:
+            row.addWidget(widget)
+    return row
+
+
+def dropped_paths(event: QDropEvent) -> list[Path]:
+    """The files and folders that are dragged into the window, or dropped there."""
+    return [Path(url.toLocalFile()) for url in event.mimeData().urls() if url.isLocalFile()]
+
+
+class Choice(QComboBox):
+    """A drop-down list of (text, value) pairs."""
+
+    def __init__(self, items: Sequence[tuple[str, Any]] = ()):
+        super().__init__()
+        self.set_items(items)
+
+    def set_items(self, items: Sequence[tuple[str, Any]]) -> None:
+        """Replace all entries. The chosen value stays chosen, if it still exists."""
+        chosen = self.value()
+        self.blockSignals(True)  # refilling isn't the same as the user choosing something
+        self.clear()
+        for text, value in items:
+            self.addItem(text, value)
+        self.setCurrentIndex(max(self.findData(chosen), 0) if items else -1)
+        self.blockSignals(False)
+
+    def value(self) -> Any:
+        return self.currentData()
+
+    def choose(self, value: Any) -> None:
+        self.setCurrentIndex(self.findData(value))
+
+
+class RootChoice(Choice):
+    """A drop-down list of the roots in the catalog, which keeps itself up to date.
+
+    first_choice  an entry that stands for no root in particular, e.g. "All roots" (value "")
+    entry         how the other entries are worded, e.g. "in {}"
+    """
+
+    def __init__(self, session: Session, first_choice: str = "", entry: str = "{}"):
+        super().__init__()
+        self._session = session
+        self._first_items = [(first_choice, "")] if first_choice else []
+        self._entry = entry
+        session.catalog_changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self) -> None:
+        with self._session.catalog() as db:
+            names = [root.name for root in list_roots(db)]
+        self.set_items(self._first_items + [(self._entry.format(name), name) for name in names])
+
+    def has_roots(self) -> bool:
+        return self.count() > len(self._first_items)
+
+
+class VerdictLabel(QLabel):
+    """A short, bold answer to a question, colored by whether the answer is good news."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("Verdict")
+        self.setWordWrap(True)
+        self.setTextFormat(Qt.TextFormat.PlainText)
+        self.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+
+    def show_verdict(self, text: str, tone: str = "neutral") -> None:
+        """tone: "good", "bad" or "neutral" (see the style sheet)."""
+        self.setText(text)
+        set_tone(self, tone)
+
+
+def set_tone(widget: QWidget, tone: str) -> None:
+    """Color a widget by good or bad news (see the style sheet)."""
+    widget.setProperty("tone", tone)
+    # Qt only applies style rules for a changed property after re-polishing.
+    widget.style().unpolish(widget)
+    widget.style().polish(widget)
+
+
+class StatCard(QFrame):
+    """A rounded box with a big value and a caption below it."""
+
+    def __init__(self, caption: str):
+        super().__init__()
+        self.setObjectName("Card")
+        self.setMinimumWidth(200)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 12, 18, 12)
+        layout.setSpacing(2)
+        self._value = QLabel("–")
+        self._value.setObjectName("CardValue")
+        self._caption = QLabel(caption)
+        self._caption.setObjectName("CardCaption")
+        layout.addWidget(self._value)
+        layout.addWidget(self._caption)
+
+    def set_value(self, text: str) -> None:
+        self._value.setText(text)
+
+    def value(self) -> str:
+        return self._value.text()
+
+
+class PathLabel(QLabel):
+    """One line of text that is shortened in the middle if there isn't enough space."""
+
+    def __init__(self, text: str = ""):
+        super().__init__(text)
+        self.setObjectName("Hint")
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+
+    def minimumSizeHint(self) -> QSize:
+        return QSize(0, super().minimumSizeHint().height())
+
+    def paintEvent(self, event) -> None:
+        painter = QPainter(self)
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        shortened = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())
+        painter.drawText(self.rect(), int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter), shortened)
+
+
+class TaskCard(QFrame):
+    """Shows how far a scan or import is, with a Cancel button; afterwards, its result."""
+
+    cancel_requested = pyqtSignal()
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("Card")
+        self._title = QLabel()
+        self._title.setObjectName("CardTitle")
+        self._percent = QLabel()
+        self._percent.setObjectName("CardTitle")
+        self._details = hint_label()
+        self._current_file = PathLabel()
+        self._bar = QProgressBar()
+        self._bar.setTextVisible(False)
+        self._cancel_button = QPushButton("Cancel")
+        self._cancel_button.clicked.connect(self.cancel_requested)
+        self._action_button = QPushButton()  # e.g. to look at the problems of a scan
+        self._action_button.clicked.connect(lambda: self._action())
+        self._action: Callable[[], None] = lambda: None
+        self._close_button = QPushButton("Close")
+        self._close_button.clicked.connect(self.hide)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 14, 18, 14)
+        layout.setSpacing(8)
+        layout.addLayout(
+            row_of(self._title, None, self._percent, self._cancel_button, self._action_button, self._close_button)
+        )
+        layout.addWidget(self._bar)
+        layout.addWidget(self._details)
+        layout.addWidget(self._current_file)
+        self.hide()
+
+    def set_title(self, title: str) -> None:
+        self._title.setText(title)
+
+    def start(self, title: str, can_be_cancelled: bool = True) -> None:
+        self._title.setText(title)
+        set_tone(self._title, "neutral")
+        self._percent.clear()
+        self._details.setText("Starting…")
+        self._current_file.clear()
+        self._bar.setRange(0, 0)  # a bar that just moves, as long as nobody knows how much there is
+        self._show_parts(running=True)
+        self._cancel_button.setVisible(can_be_cancelled)
+        self._cancel_button.setEnabled(True)
+        self.show()
+
+    def show_progress(self, progress: ScanProgress) -> None:
+        if not self._cancel_button.isEnabled():
+            return  # it is stopping already
+        fraction = progress.fraction
+        self._bar.setRange(0, 0 if fraction is None else PROGRESS_STEPS)
+        if fraction is not None:
+            self._bar.setValue(int(fraction * PROGRESS_STEPS))
+        self._percent.setText("" if fraction is None else f"{int(fraction * 100)}%")
+        self._details.setText(f"{progress.step}: {progress.details}")
+        self._current_file.setText(progress.current_file or "")
+
+    def show_stopping(self) -> None:
+        self._cancel_button.setEnabled(False)
+        self._details.setText("Stopping…")
+        self._current_file.clear()
+
+    def show_result(
+        self,
+        title: str,
+        details: str,
+        tone: str = "neutral",
+        action: tuple[str, Callable[[], None]] | None = None,
+    ) -> None:
+        """`action` is an extra button: its text, and what it does."""
+        self._title.setText(title)
+        set_tone(self._title, tone)
+        self._percent.clear()
+        self._details.setText(details)
+        self._show_parts(running=False)
+        if action is not None:
+            text, self._action = action
+            self._action_button.setText(text)
+            self._action_button.show()
+        self.show()
+
+    def text(self) -> str:
+        """Everything the card says right now."""
+        return f"{self._title.text()}\n{self._details.text()}"
+
+    def _show_parts(self, running: bool) -> None:
+        self._bar.setVisible(running)
+        self._current_file.setVisible(running)
+        self._cancel_button.setVisible(running)
+        self._close_button.setVisible(not running)
+        self._action_button.hide()

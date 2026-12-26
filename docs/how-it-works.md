@@ -1,0 +1,59 @@
+# How it works
+
+[← README](../README.md)
+
+## Roots
+
+A root is one folder with everything in it, under a short name that no other root has. Roots can't overlap, because a file in two of them would
+count as its own backup. Paths inside a root are stored relative to its folder, so it doesn't matter where a disk is mounted. Best make every disk
+or share a root of its own, not a folder with several of them such as `/Volumes`. In a name, upper and lower case matter, but not how an umlaut is
+written (the Finder and the keyboard do that differently). If a root's folder isn't there, hashtrail tells two cases apart:
+
+- "not connected": the disk is missing, too. Nothing changes until it is back. If it has another name or place now, scan the new place with
+  `--root NAME --moved` (in the window: "More → Folder is somewhere else now…").
+- "folder is gone": the folder above it is there, so this one was deleted or moved. Its files don't count as copies anymore. If you deleted it, scan
+  it again and confirm that; if you moved it, use `--moved`.
+
+A disk that is gone for good: `hashtrail unique NAME` lists the files that were only there. After that, `hashtrail forget NAME` removes it from the
+catalog. Its history is kept in a copy (see [Nothing is ever deleted](catalog-and-logs.md#nothing-is-ever-deleted)).
+
+## Scans
+
+A scan first looks at all folders, then reads what is new or changed (that is why it knows how much is left), and finally records what is gone. A file
+is new or changed if its size or modification time is different, or if another file has taken its place (then it has a new inode number, while most
+files on the disk still have theirs, or there are only a few files).
+
+A file that was moved or renamed is recognised by its inode number, size and modification time. But many disks (FAT, ext4, ZFS) give the number of a
+deleted file to a new one. So hashtrail only relies on that if no other file has the same size and time, if few files have that time, and if the time has
+fractions of a second or the file still has its name. Otherwise it reads the file. This matters e.g. for uncompressed photos of a burst: they all have
+the same size, and were taken in the same second.
+
+## Versions
+
+The catalog is a SQLite file. Every version of a file is one row, valid from the scan that first saw it until the scan that no longer saw it
+(`added_in_scan_id`, `removed_in_scan_id`). A rescan writes rows only for files that changed, and the state after any scan is a simple query. See
+[`catalog/schema.py`](../src/hashtrail/catalog/schema.py).
+
+A catalog made by an older version of hashtrail is upgraded when it is opened, after saving a copy of it. The older version can't read it anymore after
+that.
+
+## What keeps your data safe
+
+- hashtrail never changes or deletes your files; it only reads them.
+- A folder or file that can't be read is not counted as deleted. It is remembered, and shown by `hashtrail roots --unreadable`. If macOS protects a
+  folder, see [What macOS asks](installation.md#what-macos-asks).
+- If more than 10% of the files (and at least 100) are missing, or if not a single file is left, a scan stops before it changes anything, because that
+  usually means a disk isn't connected. The window asks what to do; on the command line, confirm with `--allow-mass-removal`. Moved files don't count as
+  missing. ([Automatic scans](window.md#automatic-scans) are stricter.) In a new place (`--moved`), at least half of the files must be there. Otherwise
+  it looks like a different folder, and nothing is changed.
+- A scan that was stopped keeps everything it read. After a crash or a power failure, only the last moments are missing. The next scan continues from
+  there.
+- If a disk is unplugged during a scan, the scan ends with an error. It never says that all is well after reading only a part.
+- If a file changes while it is read, or if less can be read than its size says, it gets no hash, and is listed as unreadable.
+
+## Skipped names
+
+What a NAS keeps for itself is skipped, on a network disk as well as over SSH: on a QNAP the recycle bin `@Recycle`, the snapshots in
+`@Recently-Snapshot` and the thumbnails in `.@__thumb`, on a Synology `#recycle`, `#snapshot` and `@eaDir`. hashtrail doesn't even look into these
+folders. `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini` and similar files are skipped, too. You can switch all of that off. Add your own patterns with
+`--exclude`, or later with `hashtrail excludes`. Every root remembers its patterns. See [`scan/excludes.py`](../src/hashtrail/scan/excludes.py).

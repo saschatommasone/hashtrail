@@ -1,0 +1,288 @@
+"""The main window: navigation on the left, the chosen page on the right, menus and shortcuts."""
+
+import os
+import sqlite3
+from pathlib import Path
+
+import structlog
+from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
+from PyQt6.QtWidgets import (
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QMainWindow,
+    QMessageBox,
+    QPushButton,
+    QSplitter,
+    QStackedWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from hashtrail import __version__
+from hashtrail.errors import HashtrailError
+from hashtrail.gui.dialogs import confirm, show_busy, show_error
+from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
+from hashtrail.gui.pages.backup_check_page import BackupCheckPage
+from hashtrail.gui.pages.duplicates_page import DuplicatesPage
+from hashtrail.gui.pages.find_file_page import FindFilePage
+from hashtrail.gui.pages.history_page import HistoryPage
+from hashtrail.gui.pages.import_page import ImportPage
+from hashtrail.gui.pages.logs_page import LogsPage
+from hashtrail.gui.pages.roots_page import RootsPage
+from hashtrail.gui.pages.similar_folders_page import SimilarFoldersPage
+from hashtrail.gui.session import Session
+from hashtrail.gui.widgets import dropped_paths
+from hashtrail.logging_setup import configure_logging
+from hashtrail.settings import log_file_for
+
+log = structlog.get_logger(__name__)
+
+MINIMUM_WIDTH = 1180  # in a narrower window, tables with many columns can't be read, e.g. the history
+ABOUT = f"""<b>hashtrail {__version__}</b>
+<p>Finds duplicate files and folders on all your disks, and checks whether a folder can be deleted without losing
+anything. It never changes or deletes your files.</p>
+<p>Based on an older tool. Extended and improved by Claude Code, the AI coding agent by Anthropic.</p>"""
+
+
+class MainWindow(QMainWindow):
+    """`settings` is where the window's size and place are remembered; None: they aren't."""
+
+    def __init__(self, catalog_path: Path, settings: QSettings | None = None):
+        super().__init__()
+        self.setWindowTitle("hashtrail")
+        self.resize(1240, 800)
+        self.setMinimumWidth(MINIMUM_WIDTH)
+        self.setAcceptDrops(True)
+        self._settings = settings
+
+        self.session = Session(catalog_path)
+        self._log_handler = GuiLogHandler()
+        self._start_logging()
+
+        self.roots_page = RootsPage(self.session)
+        self.duplicates_page = DuplicatesPage(self.session)
+        self.similar_folders_page = SimilarFoldersPage(self.session)
+        self.backup_check_page = BackupCheckPage(self.session)
+        self.find_file_page = FindFilePage(self.session)
+        self.history_page = HistoryPage(self.session)
+        self.logs_page = LogsPage(self.session)
+        self.import_page = ImportPage(self.session)
+        self._pages = {
+            "Roots": self.roots_page,
+            "Duplicates": self.duplicates_page,
+            "Similar folders": self.similar_folders_page,
+            "Backup check": self.backup_check_page,
+            "Find a file": self.find_file_page,
+            "History": self.history_page,
+            "Logs": self.logs_page,
+            "Import": self.import_page,
+        }
+
+        self.page_stack = QStackedWidget()
+        self.navigation = QListWidget()
+        self.navigation.setObjectName("Navigation")
+        for title, page in self._pages.items():
+            self.page_stack.addWidget(page)
+            self.navigation.addItem(title)
+        self.navigation.currentRowChanged.connect(self.page_stack.setCurrentIndex)
+        self.navigation.setCurrentRow(0)
+        self.similar_folders_page.check_wanted.connect(self.check_folder)
+        self.duplicates_page.details_wanted.connect(self.look_up_file)
+        self.history_page.log_wanted.connect(self.show_scan_in_log)
+
+        # The activity log sits below the pages; the splitter lets the user resize it.
+        self.activity_panel = self._make_activity_panel()
+        self.activity_panel.hide()
+        content = QSplitter(Qt.Orientation.Vertical)
+        content.addWidget(self.page_stack)
+        content.addWidget(self.activity_panel)
+        content.setStretchFactor(0, 4)
+        content.setStretchFactor(1, 1)
+
+        central = QWidget()
+        central.setObjectName("Content")
+        layout = QHBoxLayout(central)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self._make_sidebar())
+        layout.addWidget(content, stretch=1)
+        self.setCentralWidget(central)
+        self._make_menus()
+        self._restore_window()
+
+    # --- parts of the window -----------------------------------------------------------------
+
+    def _make_sidebar(self) -> QWidget:
+        sidebar = QWidget()
+        sidebar.setObjectName("Sidebar")
+        sidebar.setFixedWidth(210)
+        title = QLabel("hashtrail")
+        title.setObjectName("AppTitle")
+        self._catalog_label = QLabel()
+        self._catalog_label.setObjectName("SidebarFooter")
+        self._catalog_label.setWordWrap(True)
+        other_catalog_button = QPushButton("Open other catalog…")
+        other_catalog_button.setObjectName("SidebarButton")
+        other_catalog_button.clicked.connect(self.choose_catalog)
+
+        layout = QVBoxLayout(sidebar)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(4)
+        layout.addWidget(title)
+        layout.addWidget(self.navigation, stretch=1)
+        layout.addWidget(self._catalog_label)
+        layout.addWidget(other_catalog_button)
+        self._show_catalog_name()
+        return sidebar
+
+    def _make_activity_panel(self) -> QWidget:
+        panel = QWidget()
+        panel.setObjectName("Page")
+        title = QLabel("Activity")
+        title.setObjectName("SectionTitle")
+        self.activity_log = ActivityLog(self._log_handler)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(32, 4, 32, 16)
+        layout.addWidget(title)
+        layout.addWidget(self.activity_log)
+        return panel
+
+    def _make_menus(self) -> None:
+        def add(menu, text: str, action, shortcut: str) -> QAction:
+            entry = menu.addAction(text, action)
+            entry.setShortcut(QKeySequence(shortcut))  # "Ctrl" is the Command key on a Mac
+            return entry
+
+        roots_menu = self.menuBar().addMenu("Roots")
+        add(roots_menu, "Add folder…", self._on_roots_page(self.roots_page.add_folder), "Ctrl+N")
+        add(roots_menu, "Scan again", self._on_roots_page(self.roots_page.scan_selected_root), "Ctrl+R")
+        add(roots_menu, "Scan all", self._on_roots_page(self.roots_page.scan_all_roots), "Ctrl+Shift+R")
+        roots_menu.addSeparator()
+        add(roots_menu, "Open other catalog…", self.choose_catalog, "Ctrl+O")
+
+        view_menu = self.menuBar().addMenu("View")
+        for number, (title, page) in enumerate(self._pages.items(), start=1):
+            add(view_menu, title, lambda page=page: self.show_page(page), f"Ctrl+{number}")
+        view_menu.addSeparator()
+        self.activity_action = add(view_menu, "Activity log", self._toggle_activity, "Ctrl+L")
+        self.activity_action.setCheckable(True)
+        about_action = view_menu.addAction("About hashtrail", lambda: QMessageBox.about(self, "About hashtrail", ABOUT))
+        about_action.setMenuRole(QAction.MenuRole.AboutRole)  # a Mac shows it in the menu with the name of the app
+
+    def _on_roots_page(self, action):
+        """The same action, but the page "Roots" is shown first: that is where its results appear."""
+
+        def show_page_and_act() -> None:
+            self.show_page(self.roots_page)
+            action()
+
+        return show_page_and_act
+
+    def _toggle_activity(self) -> None:
+        self.activity_panel.setVisible(self.activity_action.isChecked())
+
+    # --- going to a page ---------------------------------------------------------------------
+
+    def show_page(self, page: QWidget) -> None:
+        self.navigation.setCurrentRow(self.page_stack.indexOf(page))
+
+    def check_folder(self, folder: str) -> None:
+        """Answer on the page "Backup check" whether a folder can be deleted."""
+        self.show_page(self.backup_check_page)
+        self.backup_check_page.check_folder(folder)
+
+    def look_up_file(self, file: str) -> None:
+        """Show on the page "Find a file" where else a file is."""
+        self.show_page(self.find_file_page)
+        self.find_file_page.look_up(file)
+
+    def show_scan_in_log(self, scan_id: int) -> None:
+        """Show on the page "Logs" what was logged during a scan, e.g. which files could not be read."""
+        self.show_page(self.logs_page)
+        self.logs_page.look_up(f"scan_id={scan_id}")
+
+    # --- dropping files and folders ----------------------------------------------------------
+
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
+        if event.mimeData().hasUrls():
+            event.acceptProposedAction()
+
+    def dropEvent(self, event: QDropEvent) -> None:
+        self.receive(dropped_paths(event))
+
+    def receive(self, paths: list[Path]) -> None:
+        """Dropped folders are scanned, a dropped file is looked up. (Some pages have another use for them.)"""
+        folders = [path for path in paths if path.is_dir()]
+        if folders:
+            self._on_roots_page(lambda: self.roots_page.add_folders(folders))()
+        elif paths:
+            self.look_up_file(str(paths[0]))
+
+    # --- catalog -----------------------------------------------------------------------------
+
+    def choose_catalog(self) -> None:
+        """Open another catalog file, or create a new one."""
+        if self.session.is_collecting():
+            show_busy(self)
+            return
+        chosen, _ = QFileDialog.getSaveFileName(
+            self,
+            "Open or create a catalog",
+            str(self.session.catalog_path),
+            "Catalogs (*.db);;All files (*)",
+            options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is opened, not replaced
+        )
+        if not chosen:
+            return
+        try:
+            self.session.open_other_catalog(Path(chosen))
+        except (HashtrailError, sqlite3.Error) as error:
+            show_error(self, error)
+            return
+        self._start_logging()
+        self._show_catalog_name()
+
+    def _start_logging(self) -> None:
+        """Log to the terminal, to the JSON file next to the catalog, and to the activity panel."""
+        configure_logging(log_file_for(self.session.catalog_path), extra_handlers=[self._log_handler])
+
+    def _show_catalog_name(self) -> None:
+        path = self.session.catalog_path
+        self._catalog_label.setText(f"Catalog\n{path.name}")
+        self._catalog_label.setToolTip(str(path))
+
+    # --- opening and closing the window ------------------------------------------------------
+
+    def _restore_window(self) -> None:
+        """Open the window where and how it was closed the last time."""
+        if self._settings is None:
+            return
+        geometry = self._settings.value("geometry")
+        if geometry is not None:
+            self.restoreGeometry(geometry)
+        if self._settings.value("activity_visible", False, type=bool):
+            self.activity_action.setChecked(True)
+            self._toggle_activity()
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.session.is_collecting() and not confirm(
+            self,
+            "Stop and quit?",
+            "A scan or import is still running. Everything read so far is kept, and the next scan continues from "
+            "there.",
+            "Stop and quit",
+        ):
+            event.ignore()
+            return
+        self.roots_page.automatic_scans.stop()
+        if self._settings is not None:
+            self._settings.setValue("geometry", self.saveGeometry())
+            self._settings.setValue("activity_visible", self.activity_action.isChecked())
+            self._settings.sync()
+        if not self.session.stop_all_jobs():
+            log.warning("gui.job_hangs")
+            os._exit(1)  # the catalog doesn't mind: it is as after a crash, so the next scan goes on from there
+        event.accept()

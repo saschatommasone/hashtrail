@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- The icon of hashtrail: a hash sign that leaves a trail. After a change, run make_icon.py. -->
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#5f8bff"/>
+      <stop offset="1" stop-color="#2144bd"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#background)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="66" stroke-linecap="round">
+    <path d="M 552 306 L 496 718"/>
+    <path d="M 716 306 L 660 718"/>
+    <path d="M 452 430 L 786 430"/>
+    <path d="M 426 594 L 760 594"/>
+  </g>
+  <g fill="#ffffff">
+    <circle cx="334" cy="594" r="29" opacity="0.85"/>
+    <circle cx="258" cy="594" r="23" opacity="0.6"/>
+    <circle cx="194" cy="594" r="17" opacity="0.38"/>
+  </g>
+</svg>
