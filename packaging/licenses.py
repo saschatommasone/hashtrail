@@ -18,11 +18,15 @@ _LICENSE_FILE = re.compile(
 def license_files(modules: Iterable[str]) -> dict[str, Path]:
     """{place in the app: license text} for Python, and for every package that one of these modules belongs to."""
     files = {"licenses/Python/LICENSE.txt": Path(sysconfig.get_path("stdlib")) / "LICENSE.txt"}
-    packages_by_module = metadata.packages_distributions()  # "PyQt6" also belongs to a package with Qt itself
-    packages = {package for module in modules for package in packages_by_module.get(module.split(".")[0], ())}
-    for package in sorted(packages):
-        for file in metadata.files(package) or ():
+    wanted = {module.split(".")[0] for module in modules}
+    for package in metadata.distributions():
+        package_files = package.files or ()
+        # (metadata.packages_distributions() could tell this, too. But up to Python 3.11, it overlooks packages without
+        # any .py file, and the one with Qt itself is such a package.)
+        if wanted.isdisjoint(file.parts[0].split(".")[0] for file in package_files):
+            continue
+        for file in package_files:
             match = _LICENSE_FILE.fullmatch(file.as_posix())
             if match:
-                files[f"licenses/{package}/{match['path'] or match['name']}"] = Path(file.locate())
+                files[f"licenses/{package.name}/{match['path'] or match['name']}"] = Path(file.locate())
     return files
