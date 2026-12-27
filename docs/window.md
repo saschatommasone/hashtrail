@@ -84,6 +84,19 @@ What you should know about them:
 - **They only happen in the catalog that the window was opened with**, not in one that you open with "Open other catalog…",
   e.g. to look at an old copy. (That isn't possible during a scan.)
 
+## In the menu of the Finder
+
+A Mac can show entries for hashtrail when you right-click something in the Finder, under "Quick Actions". Switch them on in the menu "Roots", "Entries in
+the menu of the Finder", or with `hashtrail finder on`:
+
+- **Where else is this file?** Every place where it is, or was, under any name.
+- **Can this folder be deleted?** The answer of the page "Backup check".
+- **Compare folders in hashtrail:** select two folders before. With one, you choose the other one in the window.
+- **Add to hashtrail:** scans the folder.
+
+The answer comes in the window that is open, or in a new one. If the entries aren't there, look in System Settings > Keyboard > Keyboard Shortcuts >
+Services > Files and Folders. They are four small folders in `~/Library/Services`; `hashtrail finder off` removes them.
+
 ## Notifications about problems
 
 If nobody is looking at the window, or if it is closed, a Mac tells you when something is wrong: when a scan failed, when files are damaged (found by

@@ -76,7 +76,8 @@ hashtrail saves a copy of it first, and then upgrades it. After that, an older v
 ## Getting rid of it
 
 1. If automatic scans also run with a closed window, switch that off first: "Only while it is open", below the roots,
-   or `hashtrail background off`.
+   or `hashtrail background off`. If you have switched on the entries in the menu of the Finder, switch them off, too: in the menu "Roots", or
+   `hashtrail finder off`.
 2. Move the app to the trash.
 3. If you have created the [link for the terminal](#the-command-line-of-the-app), delete it: `sudo rm /usr/local/bin/hashtrail`
 

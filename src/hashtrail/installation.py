@@ -22,6 +22,17 @@ def own_command() -> list[str]:
     return [str(python if python.exists() else sys.executable), "-m", "hashtrail"]
 
 
+def command_for_window() -> list[str]:
+    """How another program on a Mac can start this hashtrail so that it opens a window. Options and commands come after it.
+
+    For the app, macOS does that itself: only then it knows that this is hashtrail, and which folders it may read.
+    """
+    if is_mac_app():
+        app = Path(own_command()[0]).parents[2]  # hashtrail.app/Contents/MacOS/hashtrail
+        return ["/usr/bin/open", "-n", "-a", str(app), "--args"]
+    return own_command()
+
+
 def name_for_macos() -> str:
     """The name in the questions and settings of macOS that are about reading folders."""
     return "hashtrail" if is_mac_app() else "Python"

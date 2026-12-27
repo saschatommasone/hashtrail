@@ -88,6 +88,14 @@ class ComparePage(QWidget):
         self.kind.choose("")
         self.compare()
 
+    def wait_for_second_folder(self, folder_a: str) -> None:
+        """Only the first one is known. The user chooses the other one."""
+        self.folder_a.setText(folder_a)
+        self.folder_b.clear()
+        self.folder_b.setFocus()
+        self._search.drop()
+        self._show_message("Which folder should it be compared with?")
+
     def compare(self) -> None:
         # As they are, with spaces at the end: "Old " and "Old" can be two folders.
         text_a, text_b = self.folder_a.text(), self.folder_b.text()
@@ -158,9 +166,8 @@ class ComparePage(QWidget):
         if len(folders) > 1:
             self.look_up(folders[0], folders[1])
             return
-        is_a_free = not self.folder_a.text().strip() or bool(self.folder_b.text().strip())
-        (self.folder_a if is_a_free else self.folder_b).setText(folders[0])
-        if is_a_free:
-            self.folder_b.clear()
-            self._show_message("")
-        self.compare()
+        if not self.folder_a.text().strip() or self.folder_b.text().strip():
+            self.wait_for_second_folder(folders[0])
+        else:
+            self.folder_b.setText(folders[0])
+            self.compare()

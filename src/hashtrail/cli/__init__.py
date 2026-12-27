@@ -14,7 +14,7 @@ command-line layer.
     find_commands.py       find, where: files by name, size or date, and every place of a file
     history_commands.py    diff, history: what changed, and when
     catalog_commands.py    roots, scans, export, excludes, schedule, rename, forget, backup: manage the catalog
-    gui_command.py         gui: start the desktop GUI
+    gui_command.py         gui, finder: start the desktop GUI, also from the menu of the Finder
 """
 
 from hashtrail.cli.app import app, run

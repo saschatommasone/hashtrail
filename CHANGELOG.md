@@ -5,6 +5,8 @@
 - **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the
   copy that stays, and writes a script that you look through and run yourself. hashtrail still deletes nothing. The script compares each file with its
   copy, byte by byte, right before it moves it to the Trash. See [Many files at once](docs/cleaning-up.md#many-files-at-once).
+- **In the menu of the Finder:** "Where else is this file?", "Can this folder be deleted?", "Compare folders in hashtrail" and "Add to hashtrail", after a
+  right-click on a file or folder. See [In the menu of the Finder](docs/window.md#in-the-menu-of-the-finder).
 - **Go back to a backup of the catalog** in the window ("Go back to it…" in the list of backups), or with `hashtrail backup --restore`. What is in the
   catalog now is saved before. If the catalog is damaged or gone, the window offers the newest backup when it is opened.
 - **Notifications:** a Mac tells you if a scan fails, if files are damaged or can't be read anymore, and if there was no backup of the catalog for a week. Only

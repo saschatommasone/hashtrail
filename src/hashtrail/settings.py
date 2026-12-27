@@ -45,6 +45,16 @@ def notification_file_for(catalog_path: Path) -> Path:
     return catalog_path.with_name(f"{catalog_path.name}.notifications.json")
 
 
+def request_file_for(catalog_path: Path) -> Path:
+    """What an open window should do, for a moment (see gui/requests.py)."""
+    return catalog_path.with_name(f"{catalog_path.name}.request.json")
+
+
+def window_lock_file_for(catalog_path: Path) -> Path:
+    """Locked by the window that takes such requests."""
+    return catalog_path.with_name(f"{catalog_path.name}.window")
+
+
 def is_backup_folder_name(name: str) -> bool:
     """True for the name of a folder that only hashtrail's backups are in: "hashtrail.backups", or "hashtrail.backups-2"."""
     return re.fullmatch(rf"{re.escape(BACKUP_FOLDER_NAME)}(-\d+)?", name) is not None

@@ -32,6 +32,8 @@ PROBLEM_EVENTS = frozenset(
         "background.folder_not_readable",
         "background.status_not_written",
         "backup.failed",
+        "finder.macos_not_told",
+        "gui.request_not_understood",
         "notification.failed",
         "notifications.not_remembered",
     }

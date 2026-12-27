@@ -14,6 +14,7 @@ from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.dialogs import error_text
 from hashtrail.gui.main_window import MainWindow
+from hashtrail.gui.requests import Request, hand_over
 from hashtrail.gui.style import follow_system_style
 from hashtrail.restoring import restore
 from hashtrail.settings import default_catalog_path
@@ -21,20 +22,27 @@ from hashtrail.settings import default_catalog_path
 log = structlog.get_logger(__name__)
 
 
-def main(catalog_path: Path | None = None) -> int:
-    """Open the main window and run until it is closed. Returns the exit code."""
+def main(catalog_path: Path | None = None, request: Request | None = None) -> int:
+    """Open the main window and run until it is closed. Returns the exit code.
+
+    A `request` is done by a window that is open already, if there is one.
+    """
     app = QApplication.instance() or QApplication(sys.argv)
     app.setApplicationName("hashtrail")
     follow_system_style(app)
     sys.excepthook = _show_unexpected_error
 
     catalog_path = catalog_path or default_catalog_path()
+    if request is not None and hand_over(catalog_path, request):
+        return 0
     if not _prepare_catalog(catalog_path):
         return 1
 
     window = MainWindow(catalog_path, QSettings("hashtrail", "hashtrail"))
     window.show()
     _close_on_ctrl_c(window)
+    if request is not None:
+        QTimer.singleShot(0, lambda: window.carry_out(request))  # when the window is there
     return app.exec()
 
 

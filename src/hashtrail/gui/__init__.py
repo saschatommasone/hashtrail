@@ -16,6 +16,7 @@ Install it with `pip install -e '.[gui]'` and start it with `hashtrail gui` or `
     automatic_backups.py  makes a backup of the catalog and the log when it is time for one
     backups_dialog.py   the dialog about these backups
     copy_dialog.py      the dialog about what has to be copied before a folder can go
+    requests.py         asking an open window to do something, e.g. from the menu of the Finder
     widgets.py          building blocks of the pages (choices, cards, progress)
     tables.py           lists that can be sorted, with menus for their rows
     dialogs.py          message boxes and dialogs used by several pages

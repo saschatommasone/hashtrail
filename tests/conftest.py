@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import structlog
 
-from hashtrail import launch_agent, notifications
+from hashtrail import finder_actions, launch_agent, notifications
 from hashtrail.catalog.database import open_catalog
 
 
@@ -54,6 +54,16 @@ def launchctl(monkeypatch, tmp_path_factory) -> FakeLaunchctl:
 
 
 @pytest.fixture(autouse=True)
+def services(monkeypatch, tmp_path_factory) -> Path:
+    """The folder for entries in the menu of the Finder. No test may touch the real one."""
+    folder = tmp_path_factory.mktemp("home") / "Services"
+    monkeypatch.setattr(finder_actions, "SERVICES_FOLDER", folder)
+    monkeypatch.setattr(finder_actions, "is_possible", lambda: True)  # these tests make sense on every system
+    monkeypatch.setattr(finder_actions, "_tell_macos", lambda: None)
+    return folder
+
+
+@pytest.fixture(autouse=True)
 def notified(monkeypatch) -> list[tuple[str, str]]:
     """What the user is told by notifications: (title, text). No test may show a real one."""
     shown = []
@@ -72,6 +82,12 @@ def qt_app():
     """
     from PyQt6.QtWidgets import QApplication
 
+    from hashtrail.gui import app
+
+    def refuse(*names: str) -> None:
+        raise AssertionError("no test may use the settings of the real window: replace `app.QSettings`")
+
+    app.QSettings = refuse
     return QApplication.instance() or QApplication([])
 
 

@@ -48,6 +48,8 @@ hashtrail backup --restore last                 # go back to the last one, e.g. 
 
 hashtrail scan old-copy --allow-mass-removal    # you have deleted this whole folder: record that
 hashtrail gui                                   # open the window
+hashtrail gui --do compare pool-copy pool       # let the window do something: where, check, compare or add
+hashtrail finder on                             # entries in the menu that the Finder shows after a right-click
 ```
 
 A *root* is a folder that you have scanned, with everything in it, under a short name. Files and folders in the catalog are

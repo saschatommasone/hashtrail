@@ -5,9 +5,10 @@ import sqlite3
 from pathlib import Path
 
 import structlog
-from PyQt6.QtCore import QSettings, Qt
+from PyQt6.QtCore import QSettings, Qt, QTimer
 from PyQt6.QtGui import QAction, QCloseEvent, QDragEnterEvent, QDropEvent, QKeySequence
 from PyQt6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QHBoxLayout,
     QLabel,
@@ -21,7 +22,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from hashtrail import __version__, notifications
+from hashtrail import __version__, finder_actions, notifications
 from hashtrail.backups import describe_last_backup
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.automatic_backups import AutomaticBackups
@@ -39,6 +40,7 @@ from hashtrail.gui.pages.import_page import ImportPage
 from hashtrail.gui.pages.logs_page import LogsPage
 from hashtrail.gui.pages.roots_page import RootsPage
 from hashtrail.gui.pages.similar_folders_page import SimilarFoldersPage
+from hashtrail.gui.requests import ADD, CHECK, COMPARE, WHERE, Request, RequestInbox
 from hashtrail.gui.session import Session
 from hashtrail.gui.widgets import dropped_paths, set_tone
 from hashtrail.logging_setup import configure_logging
@@ -64,6 +66,7 @@ class MainWindow(QMainWindow):
         self.setAcceptDrops(True)
         self._settings = settings
 
+        self.first_catalog = catalog_path
         self.session = Session(catalog_path)
         self._log_handler = GuiLogHandler()
         self._start_logging()
@@ -134,6 +137,8 @@ class MainWindow(QMainWindow):
         self.setCentralWidget(central)
         self._make_menus()
         self._restore_window()
+        self._requests = RequestInbox(self, catalog_path)
+        self._requests.received.connect(self.carry_out)
 
     # --- parts of the window -----------------------------------------------------------------
 
@@ -197,6 +202,12 @@ class MainWindow(QMainWindow):
         self.notifications_action.setCheckable(True)
         self.notifications_action.setVisible(notifications.is_possible())
         self._show_notifications_state()
+        self.finder_action = roots_menu.addAction("Entries in the menu of the Finder", self._switch_finder_actions)
+        self.finder_action.setCheckable(True)
+        self.finder_action.setChecked(finder_actions.are_on())
+        self.finder_action.setVisible(finder_actions.is_possible())
+        if finder_actions.are_on():  # hashtrail can be somewhere else than when they were switched on
+            self._in_background(finder_actions.update_if_needed)
 
         view_menu = self.menuBar().addMenu("View")
         for number, (title, page) in enumerate(self._pages.items(), start=1):
@@ -227,6 +238,36 @@ class MainWindow(QMainWindow):
                 show_error(self, HashtrailError("macOS didn't show a notification. The reason is in the log."))
 
         self.session.run_in_background(work, on_success=finish, on_failure=fail)
+
+    def _switch_finder_actions(self) -> None:
+        catalog, is_on = self.session.catalog_path, self.finder_action.isChecked()
+
+        def show_state() -> None:
+            self.finder_action.setChecked(finder_actions.are_on())
+
+        def explain() -> None:
+            show_state()
+            if is_on:
+                titles = "\n".join(f"•  {action.title}" for action in finder_actions.ACTIONS)
+                QMessageBox.information(
+                    self,
+                    "hashtrail",
+                    f"Right-click a file or folder in the Finder, then Quick Actions:\n\n{titles}\n\nTo compare, select two folders "
+                    "first. If the entries aren't there: System Settings > Keyboard > Keyboard Shortcuts > Services > Files and Folders.",
+                )
+
+        self._in_background(lambda: finder_actions.switch_on(catalog) if is_on else finder_actions.switch_off(), explain, show_state)
+
+    def _in_background(self, action, on_success=lambda: None, on_failure=lambda: None) -> None:
+        """Do something that has nothing to do with the catalog, but can take a moment."""
+
+        def fail(error: Exception) -> None:
+            show_error(self, error)
+            on_failure()
+
+        self.session.run_in_background(
+            lambda db, report_progress, should_stop: action(), on_success=lambda result: on_success(), on_failure=fail
+        )
 
     def _on_roots_page(self, action):
         """The same action, but the page "Roots" is shown first: that is where its results appear."""
@@ -274,6 +315,35 @@ class MainWindow(QMainWindow):
         """Show on the page "Logs" which files a scan could not read, and why."""
         self.show_page(self.logs_page)
         self.logs_page.look_up_unreadable(scan_id, counts_cloud_files)
+
+    def carry_out(self, request: Request) -> None:
+        """Do what somebody has asked for outside of the window, e.g. in the menu of the Finder."""
+        if QApplication.activeModalWidget() is not None:  # a question is on the screen: first things first
+            QTimer.singleShot(500, lambda: self.carry_out(request))
+            return
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+        if self.session.shows_other_catalog():  # e.g. an old copy: nobody asks about that one from outside
+            self.open_catalog(self.first_catalog)
+        paths = list(request.paths)
+        if not paths:
+            return
+        if request.action == WHERE:
+            self.look_up_file(paths[0])
+        elif request.action == CHECK:
+            self.check_folder(paths[0])
+        elif request.action == COMPARE:
+            if len(paths) > 1:
+                self.compare_folders(paths[0], paths[1])
+            else:
+                self.show_page(self.compare_page)
+                self.compare_page.wait_for_second_folder(paths[0])
+        elif request.action == ADD:
+            self._on_roots_page(lambda: self.roots_page.add_folders([Path(path) for path in paths]))()
+        else:
+            self.receive([Path(path) for path in paths])
 
     # --- dropping files and folders ----------------------------------------------------------
 
@@ -365,6 +435,7 @@ class MainWindow(QMainWindow):
             return
         self.roots_page.automatic_scans.stop()
         self.automatic_backups.stop()
+        self._requests.close()
         if self._settings is not None:
             self._settings.setValue("geometry", self.saveGeometry())
             self._settings.setValue("activity_visible", self.activity_action.isChecked())

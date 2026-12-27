@@ -26,6 +26,8 @@ from hashtrail.settings import (
     backup_status_file_for,
     log_file_for,
     notification_file_for,
+    request_file_for,
+    window_lock_file_for,
 )
 
 DEFAULT_EXCLUDE_PATTERNS = (
@@ -120,5 +122,6 @@ def own_files(db: sqlite3.Connection) -> set[str]:
     files = [catalog, lock_file_for(catalog), log_file_for(catalog)]
     files += [background_status_file_for(catalog), background_error_file_for(catalog)]
     files += [backup_status_file_for(catalog), *backup_folders_next_to(catalog), notification_file_for(catalog)]
+    files += [request_file_for(catalog), window_lock_file_for(catalog)]
     files += [catalog.with_name(catalog.name + suffix) for suffix in ("-wal", "-shm")]  # SQLite's helpers
     return {str(file) for file in files}

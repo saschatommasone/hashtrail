@@ -53,6 +53,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `scan/scanner.py` | scanning a folder: on this computer, or over SSH; recording that a folder was deleted |
 | `scan/schedule.py` | how often a root is scanned automatically, and whether that is due |
 | `background_scans.py`, `launch_agent.py` | scanning with a closed window: what is done every hour, and letting macOS do it |
+| `finder_actions.py`, `gui/requests.py` | entries in the menu of the Finder, and the way from there to an open window |
 | `notifications.py` | telling the user about problems that nobody would notice otherwise |
 | `installation.py` | is this the app or Python, and how can it be started once more? |
 | `silent_disks.py`, `watchdog.py` | disks that don't answer anymore: asking without waiting forever, and noticing that a scan hangs |
@@ -154,6 +155,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 
 - A real NAS, over SSH, as a network disk, or as the place for backups. One that doesn't answer was only simulated.
 - Real notifications of macOS. The tests use a stand-in for them.
+- The entries in the menu of the Finder itself, and what happens after a click there in the app. Apple's program `automator` was used to run them, with a
+  stand-in for hashtrail.
 - Moving files to the real Trash with a script for cleaning up, and starting the script with a double-click. The tests use a stand-in for the Trash.
 - Clicking through the pages and dialogs that are new since version 1.0.0 in the app. There, only their commands were tested, and that the window opens.
 - Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
