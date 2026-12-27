@@ -34,9 +34,8 @@ def errors(monkeypatch) -> list[str]:
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
+def window(qt_app, tmp_path, monkeypatch):
     """The window, with a root that was scanned. It looks for a backup right after a scan, but not when it is opened."""
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(automatic_backups, "LOOK_AFTER_MS", 0)
     monkeypatch.setattr(automatic_backups, "FIRST_LOOK_AFTER_MS", 3_600_000)
     write_files(tmp_path / "data", {"a.txt": "a"})
@@ -44,7 +43,6 @@ def window(tmp_path, monkeypatch):
     scan_tree(db, tmp_path / "data", "data")
     db.close()
     window = MainWindow(tmp_path / "catalog.db")
-    window.app = app
     wait_for_quiet(window)
     yield window
     window.session.stop_all_jobs()

@@ -53,6 +53,19 @@ def launchctl(monkeypatch, tmp_path_factory) -> FakeLaunchctl:
     return fake
 
 
+@pytest.fixture(scope="session")
+def qt_app():
+    """The one QApplication of all tests, as in the real program. (PyQt6 isn't needed for the other tests.)
+
+    Never make another one. When each file with tests of the window had its own, only garbage still held the last one at
+    the end of a file. If Python happened to collect that garbage in a thread of a scan, PyQt deleted all old windows in
+    that thread, but Qt still had their timers. The next test of the window crashed (QTimerInfoList::activateTimers).
+    """
+    from PyQt6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
 @pytest.fixture(autouse=True)
 def reset_logging():
     """Undo logging set up by a test (e.g. by the CLI), so it can't affect the next test."""

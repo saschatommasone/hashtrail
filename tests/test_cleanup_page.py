@@ -40,15 +40,13 @@ def messages(monkeypatch) -> list[str]:
 
 
 @pytest.fixture
-def window(tmp_path):
-    app = QApplication.instance() or QApplication([])
+def window(qt_app, tmp_path):
     db = open_catalog(tmp_path / "catalog.db")
     for name, files in FILES.items():
         write_files(tmp_path / name, files)
         scan_tree(db, tmp_path / name, name)
     db.close()
     window = MainWindow(tmp_path / "catalog.db")
-    window.app = app
     wait_for_quiet(window)
     yield window
     window.session.stop_all_jobs()

@@ -51,9 +51,8 @@ def no_dialogs(monkeypatch):
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
+def window(qt_app, tmp_path, monkeypatch):
     """The window, with two roots that were scanned yesterday. Both have to be scanned every day."""
-    app = QApplication.instance() or QApplication([])
     monkeypatch.setattr(automatic_scans, "FIRST_LOOK_AFTER_MS", 3_600_000)  # the tests decide when
     db = open_catalog(tmp_path / "catalog.db")
     for name in ("one", "two"):
@@ -63,7 +62,6 @@ def window(tmp_path, monkeypatch):
     let_days_pass(db, 1)
     db.close()
     window = MainWindow(tmp_path / "catalog.db")
-    window.app = app
     wait_for_quiet(window)
     yield window
     window.session.stop_all_jobs()

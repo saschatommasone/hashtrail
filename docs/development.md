@@ -84,6 +84,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
   that whatever was in a backup of the catalog once is always in one of them.
 
 GitHub runs all tests after every push (see [`tests.yml`](../.github/workflows/tests.yml)). The tests of the window are skipped if PyQt6 isn't installed.
+They all use the fixture `qt_app`: with a second QApplication, other tests crash now and then (see [`conftest.py`](../tests/conftest.py)).
 
 ## The app for the Mac
 

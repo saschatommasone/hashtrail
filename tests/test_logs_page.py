@@ -27,11 +27,6 @@ from hashtrail.gui.session import Session  # noqa: E402
 from helpers import scan_tree, write_files  # noqa: E402
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture
 def log_file(tmp_path):
     return tmp_path / "hashtrail.log.jsonl"

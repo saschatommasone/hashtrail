@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -50,11 +51,6 @@ from helpers import (  # noqa: E402
     unplug,
     write_files,
 )
-
-
-@pytest.fixture(scope="module")
-def qt_app():
-    return QApplication.instance() or QApplication([])
 
 
 @pytest.fixture(autouse=True)
@@ -119,6 +115,13 @@ def scan_again(window):
     window.roots_page.scan_selected_root()
     assert window.roots_page.scans.is_running()
     wait_for_quiet(window)
+
+
+def test_all_tests_share_one_application():
+    """A second QApplication would crash other tests now and then: see `qt_app` in conftest.py."""
+    creates_one = "QApplication" + "(["
+    files = Path(__file__).parent.glob("*.py")
+    assert [file.name for file in files if creates_one in file.read_text(encoding="utf-8")] == ["conftest.py"]
 
 
 # --- roots: the list and scanning ----------------------------------------------------------

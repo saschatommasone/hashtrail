@@ -29,11 +29,6 @@ ROOTS = [
 ]
 
 
-@pytest.fixture(scope="module")
-def qt_app():
-    return QApplication.instance() or QApplication([])
-
-
 @pytest.fixture
 def open_dialog(qt_app, monkeypatch):
     """A function that opens the dialog. It looks at what is typed at once, without waiting for a pause."""
