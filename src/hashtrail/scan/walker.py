@@ -16,7 +16,7 @@ SF_DATALESS = 0x40000000
 
 
 def walk_folders(
-    top: Path, top_path: str, excludes: ExcludeRules, skip_files: Collection[str] = ()
+    top: Path, top_path: str, excludes: ExcludeRules, skip_files: Collection[str] = (), include_cloud: bool = False
 ) -> Iterator[FolderListing]:
     """Yield a listing for `top` and for every folder below it.
 
@@ -24,6 +24,8 @@ def walk_folders(
     Folders come depth-first in alphabetical order. Symbolic links, special files
     (sockets, devices, ...), excluded names and `skip_files` (full paths) are left out.
     A folder that can't be read is yielded with an `error`: its content is unknown, not gone.
+    Files that are only in the cloud count as unreadable, because reading them would download them. With
+    `include_cloud`, they are listed as files, and marked.
     """
     depth = len(top_path.split("/")) if top_path else 0
     inode_numbers = InodeNumbers(root_folder=str(top.parents[depth - 1] if depth else top))
@@ -33,7 +35,7 @@ def walk_folders(
         folder_on_disk, folder_path = folders_to_visit.pop()
         listing = FolderListing(folder_path)
         try:
-            subfolders = _list_folder(folder_on_disk, listing, excludes, skip_files, inode_numbers)
+            subfolders = _list_folder(folder_on_disk, listing, excludes, skip_files, inode_numbers, include_cloud)
         except OSError as error:
             yield FolderListing(folder_path, error=error.strerror or str(error))
             continue
@@ -48,6 +50,7 @@ def _list_folder(
     excludes: ExcludeRules,
     skip_files: Collection[str],
     inode_numbers: InodeNumbers,
+    include_cloud: bool,
 ) -> list[tuple[Path, str]]:
     """Put the files of one folder into `listing`. Returns its subfolders, to visit later."""
     subfolders = []
@@ -68,12 +71,15 @@ def _list_folder(
             except OSError as error:
                 listing.unreadable[name] = error.strerror or str(error)
                 continue
-            if getattr(stat, "st_flags", 0) & SF_DATALESS:
+            is_in_cloud = bool(getattr(stat, "st_flags", 0) & SF_DATALESS)
+            if is_in_cloud and not include_cloud:
                 listing.unreadable[name] = f"{ONLY_IN_CLOUD}, not on this Mac"
                 continue
             inode = inode_numbers.unique(stat, str(folder_on_disk))
             listing.disk = inode_numbers.place_of_disk(stat, str(folder_on_disk))
             listing.files.append(
-                file_on_disk(entry.name, folder_on_disk, stat.st_size, stat.st_mtime_ns, inode, stat.st_nlink)
+                file_on_disk(
+                    entry.name, folder_on_disk, stat.st_size, stat.st_mtime_ns, inode, stat.st_nlink, is_in_cloud
+                )
             )
     return subfolders

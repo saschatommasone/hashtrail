@@ -66,6 +66,14 @@ def scan(
             "could not be read.",
         ),
     ] = False,
+    download: Annotated[
+        bool,
+        typer.Option(
+            "--download",
+            help="Also read files that are only in the cloud (iCloud, Dropbox, ...). macOS downloads them for that, which can "
+            "take long and needs space on this Mac. Without this option, they are never downloaded.",
+        ),
+    ] = False,
     exclude: ExcludeOption = None,
     default_excludes: DefaultExcludesOption = None,
     allow_mass_removal: AllowMassRemovalOption = False,
@@ -82,6 +90,8 @@ def scan(
             "Say which folder to scan (hashtrail scan FOLDER), scan all again (hashtrail scan --all), or those that are "
             "due (hashtrail scan --due)."
         )
+    if download and folder is None:
+        raise HashtrailError("Say which folder to download files for: hashtrail scan FOLDER --download")
     options = {
         "also_exclude": exclude or [],
         "use_default_excludes": default_excludes,
@@ -89,6 +99,7 @@ def scan(
         "verify": verify,
         "allow_mass_removal": allow_mass_removal,
         "is_automatic": scan_due,
+        "download": download,
         "ssh": SshSettings(remote_python=remote_python),
     }
     if folder is not None and not ctx.obj.catalog_path.exists():

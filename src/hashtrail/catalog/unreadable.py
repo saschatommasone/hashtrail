@@ -75,7 +75,8 @@ def hints_for(problems: Iterable[UnreadablePath]) -> list[str]:
     if any(map(is_only_in_cloud, reasons)):
         hints.append(
             "Files that are only in the cloud are not read, because that would download them. To include them, "
-            "download them first (right-click them in the Finder), then scan again."
+            "download them first (right-click them in the Finder), then scan again. Or let a scan do that: hashtrail scan FOLDER "
+            "--download, or in the window: More > “Download from the cloud and scan…”."
         )
     return hints
 

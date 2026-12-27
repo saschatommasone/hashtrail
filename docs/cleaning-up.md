@@ -157,5 +157,7 @@ shows.) A verify takes as long as a first scan.
   a recycle bin such as `@Recycle`, or in snapshots such as `@Recently-Snapshot`.
 - **Files that are only in the cloud**, and not on the Mac: in iCloud, or in another cloud that shows its files in the Finder, such as
   Dropbox or OneDrive. They are not read, because that would download them. Every scan counts them. Which ones they are: right-click the
-  root, "Files that could not be read…" (or `hashtrail roots --unreadable`). To include them, download them first, then scan again. If a file
+  root, "Files that could not be read…" (or `hashtrail roots --unreadable`). To include them, download them first, then scan again. Or let a scan do
+  that: right-click the root, "Download from the cloud and scan…", or `hashtrail scan FOLDER --download`. That can take long, and the files take space on
+  the Mac after that. If there isn't enough, nothing is downloaded. (Stopping such a scan can take until the files it has begun are downloaded.) If a file
   was scanned before, and the Mac has removed it from its disk since, the catalog still has its hash.

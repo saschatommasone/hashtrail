@@ -47,6 +47,7 @@ class ScanRequest:
     excludes: ExcludeRules = ExcludeRules()  # for a new root; an existing one adds them to its own
     allow_relocation: bool = False
     verify: bool = False
+    download: bool = False  # also files that are only in the cloud
     allow_mass_removal: bool = False
     root_must_exist: bool = False
     is_automatic: bool = False  # nobody asked for it right now (see automatic_scans.py), so don't disturb anybody
@@ -125,6 +126,7 @@ class ScanRunner(QObject):
                     also_exclude=request.excludes.own_patterns,
                     use_default_excludes=None if request.excludes.use_defaults else False,
                     verify=request.verify,
+                    download=request.download,
                     allow_mass_removal=request.allow_mass_removal,
                     root_must_exist=request.root_must_exist,
                     is_automatic=request.is_automatic,

@@ -57,7 +57,8 @@ def compare_folder(
 ) -> FolderComparison:
     """Sort the files of a folder listing into unchanged, to check, and removed.
 
-    With `verify`, no file counts as unchanged: every file is checked by its hash.
+    With `verify`, no file counts as unchanged: every file is checked by its hash. So is one that is only in the cloud, if
+    the user wants to download those: that happens when it is read.
     """
     result = FolderComparison()
     not_seen_yet = dict(catalog_files)
@@ -68,7 +69,7 @@ def compare_folder(
             continue
         names_seen.add(observed.name)
         previous = not_seen_yet.pop(observed.name, None)
-        if previous is None or verify or not looks_unchanged(observed, previous):
+        if previous is None or verify or observed.is_in_cloud or not looks_unchanged(observed, previous):
             result.to_check.append(FileToCheck(observed, previous))
             continue
         result.unchanged_count += 1

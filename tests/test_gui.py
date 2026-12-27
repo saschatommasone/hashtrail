@@ -801,6 +801,28 @@ def test_find_file_page_lists_places_and_versions(window, tmp_path):
     assert "doesn't know a file" in page.verdict.text() and page.places.rowCount() == 0
 
 
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
+def test_files_in_the_cloud_are_downloaded_after_a_question(window, tmp_path, monkeypatch):
+    page, answers, asked = window.roots_page, [False, True], []
+    monkeypatch.setattr(roots_page, "confirm", lambda parent, title, text, button: asked.append(text) or answers.pop(0))
+
+    def download_action():
+        return next(action for action in page.table.row_menu(0).actions() if action.text().startswith("Download from the cloud"))
+
+    assert not download_action().isEnabled()  # there is nothing to download
+    simulate_cloud(monkeypatch)
+    write_files(tmp_path / "data", {"film.mp4": "film"})
+    move_to_cloud(tmp_path / "data/film.mp4")
+    scan_again(window)
+    assert column_titled(page.table, "Only in cloud") == ["1"]
+    download_action().trigger()
+    assert "1 file of data is only in the cloud" in asked[0] and not page.scans.is_running()
+    download_action().trigger()
+    wait_for_quiet(window)
+    assert column_titled(page.table, "Only in cloud") == ["0"] and column_titled(page.table, "Files") == ["4"]
+    assert "downloaded to be read" in page.scans.card.text()
+
+
 def test_duplicates_page_shows_folders_with_the_most_waste(window, tmp_path):
     db = open_catalog(tmp_path / "catalog.db")
     write_files(tmp_path / "usb", {"old/a.txt": "same", "old/x.txt": "x" * 90, "new/x.txt": "x" * 90, "new/y.txt": "y" * 90})

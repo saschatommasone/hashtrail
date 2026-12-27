@@ -64,6 +64,7 @@ def scan_address(
     allow_mass_removal: bool = False,
     root_must_exist: bool = False,
     is_automatic: bool = False,
+    download: bool = False,
     on_progress: ProgressCallback | None = None,
     should_stop: StopCheck | None = None,
     ssh: SshSettings = SshSettings(),
@@ -77,6 +78,7 @@ def scan_address(
     for all later scans of the root.
     `root_must_exist` is for scanning the root `root_name` again: if it was removed in the meantime, e.g. by
     another program, that is an error. Otherwise, it would come back as a new one.
+    `download` also reads files that are only in the cloud, so macOS downloads them. That is only possible on this computer.
     `is_automatic` is for a root that is due. If it isn't anymore, that is the error NoLongerDue.
     For the other options see `record_snapshot`. `ssh` is only used for ssh:// addresses.
     """
@@ -103,7 +105,7 @@ def scan_address(
                 )
             target = resolve_scan_target(db, folder, root_name, allow_relocation)
             excludes = rules_for_root(db, target.root, also_exclude, use_default_excludes)
-            listings = walk_folders(folder, target.subtree, excludes, skip_files=own_files(db))
+            listings = walk_folders(folder, target.subtree, excludes, skip_files=own_files(db), include_cloud=download)
             is_first_scan = _was_never_scanned(db, target.root)
             unreadable_before = known_but_unreadable(db, target.root.id)
             left_behind = _folder_left_behind(db, target)
@@ -118,10 +120,13 @@ def scan_address(
                 is_new_place=target.is_relocated,
                 former_folder=target.former_folder,
                 is_still_there=lambda: has_content(folder),
+                download_to=folder if download else None,
                 **record_options,
             )
             if left_behind is not None:
                 result = replace(result, notes=(*result.notes, _left_behind_note(target.root.name, left_behind)))
+        elif download:
+            raise HashtrailError("Files in the cloud can only be downloaded on this computer, not on another machine.")
         else:
             ssh_address = parse_ssh_address(address)
             with RemoteConnection(ssh_address, ssh, should_stop or (lambda: False)) as remote:

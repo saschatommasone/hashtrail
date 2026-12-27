@@ -18,8 +18,12 @@ three steps:
 With `verify`, every file goes on the to-do list. A file whose content changed although
 its size and modification time didn't is a "silent change": nobody saved it, so it may be
 damaged (bit rot, a failing disk), or a program kept the old modification time on purpose.
+
+Files that are only in the cloud are left alone, because reading them would download them. If the user wants that
+(`download_to`), all of them go on the to-do list, too.
 """
 
+import shutil
 import sqlite3
 import time
 from collections import defaultdict, deque
@@ -27,13 +31,14 @@ from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass, field, replace
 from itertools import chain
+from pathlib import Path
 
 import structlog
 
 from hashtrail.catalog import files as catalog_files
 from hashtrail.catalog import scans
 from hashtrail.catalog.roots import Root
-from hashtrail.catalog.unreadable import SAME_NAME_REASON, UnreadablePath, is_only_in_cloud, record_unreadable
+from hashtrail.catalog.unreadable import ONLY_IN_CLOUD, SAME_NAME_REASON, UnreadablePath, is_only_in_cloud, record_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join, path_inside, put_into
 from hashtrail.scan.compare import FileToCheck, compare_folder
@@ -52,7 +57,7 @@ from hashtrail.scan.results import (
     SilentChange,
 )
 from hashtrail.timestamps import utc_now
-from hashtrail.units import plural
+from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
 
@@ -67,6 +72,8 @@ QUEUED_FILES_PER_JOB = 4  # files waiting per worker thread: enough to keep each
 # a single file is left.
 MASS_REMOVAL_MIN_FILES = 100
 MASS_REMOVAL_MIN_FRACTION = 0.10  # of the files the catalog knew in the scanned folder
+
+SPACE_TO_LEAVE = 5_000_000_000  # bytes on the disk, when files are downloaded from the cloud: a Mac needs some to work
 
 ProgressCallback = Callable[[ScanProgress], None]
 StopCheck = Callable[[], bool]
@@ -93,6 +100,7 @@ def record_snapshot(
     is_new_place: bool = False,
     former_folder: str = "",
     is_still_there: Callable[[], bool] = lambda: True,
+    download_to: Path | None = None,
 ) -> ScanResult:
     """Record a snapshot of `subtree` of `root` ("" = all of it) as a new scan.
 
@@ -115,6 +123,8 @@ def record_snapshot(
     a bigger folder. Until `before_reading` is called, the catalog's paths are still relative to it.
     `is_still_there` is asked at the end if files have disappeared or couldn't be read: whether the
     folder itself still exists. If it doesn't, its disk was probably unplugged, and the scan fails.
+    `download_to` is the folder, if there can be files in the listings that are only in the cloud. Reading them
+    downloads them, so there has to be enough space.
 
     The caller must hold the catalog's lock (see catalog/lock.py).
     """
@@ -141,6 +151,8 @@ def record_snapshot(
         started = time.monotonic()
         try:
             recorder.look(folder_listings)
+            if download_to is not None:
+                recorder.refuse_full_disk(download_to)
             before_reading()
             recorder.read()
             if (recorder.stats.vanished or recorder.unreadable) and not is_still_there():
@@ -163,11 +175,13 @@ def record_snapshot(
         recorder.stats,
         tuple(recorder.unreadable),
         tuple(recorder.silent_changes),
-        notes=(_vanished_note(recorder.stats.vanished),) if recorder.stats.vanished else (),
+        notes=tuple(filter(None, (_vanished_note(recorder.stats.vanished), recorder.describe_downloads()))),
     )
 
 
 def _vanished_note(count: int) -> str:
+    if not count:
+        return ""
     return (
         f"{plural(count, 'file')} disappeared while the scan was running, so {'it was' if count == 1 else 'they were'} "
         "not read. Scan again to be up to date."
@@ -288,6 +302,8 @@ class SnapshotRecorder:
         self._other_names: dict[FileIdentity, list[_FileToStore]] = {}
         self._files_to_read = 0
         self._bytes_to_read = 0
+        self._files_to_download = self._bytes_to_download = 0  # of those that have to be read
+        self._files_downloaded = self._bytes_downloaded = 0
         self._removed_version_ids: list[int] = []
         # Of those, the ones that are no reason to worry: skipped now, or found under a new name.
         self._explained_version_ids: set[int] = set()
@@ -380,8 +396,9 @@ class SnapshotRecorder:
         for index, known_file in known_files.items():
             place = places[index]
             self._explained_version_ids.update(name.version_id for name in known_file.other_names)
-            # Verifying means reading every file, also moved ones.
-            what_for = "expected_sha256" if self._verify else "known_sha256"
+            # Verifying means reading every file, also moved ones. And only reading a file downloads it.
+            has_to_be_read = self._verify or to_check[place].check.observed.is_in_cloud
+            what_for = "expected_sha256" if has_to_be_read else "known_sha256"
             to_check[place] = replace(
                 to_check[place], other_names=known_file.other_names, **{what_for: known_file.sha256}
             )
@@ -396,9 +413,33 @@ class SnapshotRecorder:
                 self._other_names[observed.identity] = []
             self._files_to_read += 1
             self._bytes_to_read += observed.size
+            if observed.is_in_cloud:
+                self._files_to_download += 1
+                self._bytes_to_download += observed.size
         elif observed.sha256 is None:  # not from an imported manifest
             self.stats.hashes_reused += 1
         self._to_do.append(item)
+
+    def refuse_full_disk(self, folder: Path) -> None:
+        """Raise an error if the files that are only in the cloud don't fit on the disk. Then none of them is downloaded."""
+        free = shutil.disk_usage(folder).free
+        if self._files_to_download and free < self._bytes_to_download + SPACE_TO_LEAVE:
+            raise HashtrailError(
+                f"{plural(self._files_to_download, 'file that is', 'files that are')} only in the cloud "
+                f"{'needs' if self._files_to_download == 1 else 'need'} {format_size(self._bytes_to_download)}, but only "
+                f"{format_size(free)} are free on this disk ({format_size(SPACE_TO_LEAVE)} should stay free). So nothing was "
+                "downloaded. You can do it for one subfolder after the other."
+            )
+
+    def describe_downloads(self) -> str:
+        """In a sentence, or "" if there were none."""
+        if not self._files_downloaded:
+            return ""
+        count, one = self._files_downloaded, self._files_downloaded == 1
+        return (
+            f"{plural(count, 'file')} ({format_size(self._bytes_downloaded)}) {'was' if one else 'were'} only in the cloud, and "
+            f"{'was' if one else 'were'} downloaded to be read. On this Mac, {'it takes' if one else 'they take'} space now."
+        )
 
     def _note_vanished_folders(self) -> None:
         """Files in folders of the subtree that this scan didn't see (deleted, or skipped now) are gone."""
@@ -512,11 +553,15 @@ class SnapshotRecorder:
             self.stats.vanished += 1
             return
         if outcome.error is not None:
+            reason = f"{ONLY_IN_CLOUD}, and can't be downloaded: {outcome.error}" if observed.is_in_cloud else outcome.error
             for name in (item, *other_names):
-                self._note_unreadable(name.path, outcome.error)
+                self._note_unreadable(name.path, reason)
             return
         self.stats.files_hashed += 1
         self.stats.bytes_hashed += outcome.size
+        if observed.is_in_cloud:
+            self._files_downloaded += 1
+            self._bytes_downloaded += outcome.size
         self.stats.hashes_reused += len(other_names)
         for name in (item, *other_names):
             if was_saved_since:
@@ -528,7 +573,7 @@ class SnapshotRecorder:
         """Store what we learned about a file, now that its hash is known."""
         observed, previous = item.check.observed, item.check.previous
         content_id = catalog_files.get_or_create_content_id(self._db, sha256, observed.size)
-        if self._verify:
+        if self._verify or observed.is_in_cloud:
             expected_sha256 = previous.sha256 if item.check.looks_unchanged else item.expected_sha256
             if expected_sha256 not in (None, sha256):
                 self._note_silent_change(item.path, expected_sha256, sha256)

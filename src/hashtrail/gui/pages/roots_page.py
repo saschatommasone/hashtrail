@@ -174,6 +174,7 @@ class RootsPage(QWidget):
 
         add("Scan again", self.scan_selected_root, can_scan and _can_be_scanned(root))
         add("Verify every file…", self.verify_selected_root, can_scan and _can_be_scanned(root))
+        add("Download from the cloud and scan…", self.download_selected_root, can_scan and on_this_computer and root["only_in_cloud"] > 0)
         add("Folder is somewhere else now…", self.relocate_selected_root, can_scan)
         menu.addSeparator()
         schedule_menu = menu.addMenu("Scan automatically")
@@ -294,6 +295,19 @@ class RootsPage(QWidget):
             "Verify",
         ):
             self.scans.run([_scan_again(root["address"], root["name"], verify=True)])
+
+    def download_selected_root(self) -> None:
+        """Also read the files that are only in the cloud. Normal scans never do that."""
+        root = self.selected_root()
+        if confirm(
+            self,
+            "Download files from the cloud?",
+            f"{plural(root['only_in_cloud'], 'file')} of {root['name']} {'is' if root['only_in_cloud'] == 1 else 'are'} only in the "
+            "cloud, and not on this Mac. To know what is in them, hashtrail has to read them, so macOS downloads them.\n\n"
+            "That can take long, and they take space on this Mac after that. If there isn't enough, nothing is downloaded.",
+            "Download and scan",
+        ):
+            self.scans.run([_scan_again(root["address"], root["name"], download=True)])
 
     def relocate_selected_root(self) -> None:
         """The root's files are in another folder now, e.g. because the disk has another name."""

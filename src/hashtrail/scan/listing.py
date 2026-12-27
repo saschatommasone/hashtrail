@@ -23,6 +23,7 @@ class ObservedFile:
     folder_on_disk: PurePath | None = None  # where the file is; None for imported manifests
     name_on_disk: str | None = None  # only set if the name on disk is written differently
     sha256: bytes | None = None  # the hash, if it is already known (imported manifests)
+    is_in_cloud: bool = False  # it isn't on the disk yet: reading it downloads it, and the user wants that
 
     @property
     def disk_path(self) -> PurePath:
@@ -39,7 +40,7 @@ class ObservedFile:
 
 
 def file_on_disk(
-    name_on_disk: str, folder_on_disk: PurePath, size: int, mtime_ns: int, inode: int, links: int
+    name_on_disk: str, folder_on_disk: PurePath, size: int, mtime_ns: int, inode: int, links: int, is_in_cloud: bool = False
 ) -> ObservedFile:
     """A file that was seen on a disk, with all details in the form in which the catalog stores them."""
     name = catalog_name(name_on_disk)
@@ -51,6 +52,7 @@ def file_on_disk(
         links=links or None,
         folder_on_disk=folder_on_disk,
         name_on_disk=name_on_disk if name_on_disk != name else None,
+        is_in_cloud=is_in_cloud,
     )
 
 

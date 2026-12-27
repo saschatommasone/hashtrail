@@ -157,6 +157,7 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - Real notifications of macOS. The tests use a stand-in for them.
 - The entries in the menu of the Finder itself, and what happens after a click there in the app. Apple's program `automator` was used to run them, with a
   stand-in for hashtrail.
+- Downloading real files from iCloud or another cloud (`--download`). Other files stood in for them.
 - Moving files to the real Trash with a script for cleaning up, and starting the script with a double-click. The tests use a stand-in for the Trash.
 - Clicking through the pages and dialogs that are new since version 1.0.0 in the app. There, only their commands were tested, and that the window opens.
 - Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
