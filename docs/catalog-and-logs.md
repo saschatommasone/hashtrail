@@ -16,8 +16,8 @@ button "Show log file in Finder" on the page "Logs" leads there.)
 | `hashtrail.background.json` | only for scans with a closed window: when hashtrail looked last, and what didn't work |
 | `hashtrail.background-errors.txt` | the same: empty, unless something unexpected happens |
 
-If hashtrail is killed while it saves a copy or an export, a file `hashtrail-….unfinished` stays there: you can delete it. (A folder with this name
-is an unfinished backup. It is deleted with the next one, after a day.)
+If hashtrail is killed while it saves a copy, a backup or an export, something called `hashtrail-….unfinished` stays there: you can delete it. Next to
+the catalog, and among the backups, hashtrail does that itself after a day, together with the next backup.
 
 > [!IMPORTANT]
 > The catalog and the log contain the names of all files in the folders you have scanned. Don't give them to anybody, and don't attach them to

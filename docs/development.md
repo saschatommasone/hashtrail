@@ -137,12 +137,18 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   stayed open for a while.
 - The page "Logs": 27,000 random actions during scans, while the log file was deleted or damaged, compared with a simple reading of the file. A log with a
   million entries. A scan of 30,000 files that are only in the cloud. (Only macOS can really put a file there, so another mark on the files stood in for it.)
+- Backups of the catalog on real exFAT and FAT disks (images): made, looked at, and old ones deleted. (A Mac adds files such as `._catalog.db` there.) A
+  scan while that disk was gone. And 200 more random sequences of scans, removed roots, deleted logs, and catalogs that were replaced.
+- Scripts for cleaning up: on the same disks (there only in bash), and in bash, dash and zsh after 480 more random changes, and with files whose names
+  are commands.
 - The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
   through a link.
 
 **Not tested yet:**
 
-- A real NAS, over SSH or as a network disk. One that doesn't answer was only simulated.
+- A real NAS, over SSH, as a network disk, or as the place for backups. One that doesn't answer was only simulated.
+- Moving files to the real Trash with a script for cleaning up, and starting the script with a double-click. The tests use a stand-in for the Trash.
+- Clicking through the pages and dialogs that are new since version 1.0.0 in the app. There, only their commands were tested, and that the window opens.
 - Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
   it: without a terminal, and with an almost empty environment.)
 - The questions of macOS about protected folders and the local network.
