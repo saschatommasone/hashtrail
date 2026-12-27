@@ -67,9 +67,12 @@ A backup needs about 230 bytes for each file in the catalog, that is 23 MB for 1
 
 **To look at a backup,** right-click it in the list and choose "Open it to look at it", or: `hashtrail --catalog BACKUP/catalog.db scans`.
 
-**To go back to one,** close hashtrail (and if scans also run with a closed window: `hashtrail background off`, as one may be running right now). Move
-`catalog.db` together with `catalog.db-wal` and `catalog.db-shm` (if they are there) to another folder, and copy the `catalog.db` of the backup to its
-place. If the log is lost, too, copy it as well.
+**To go back to one,** select it in the list and click "Go back to it…", or: `hashtrail backup --restore 2026-01-31-154933` (or `--restore last`). The
+catalog is then as it was at that time. What hashtrail has found out since then is saved first, as one more backup, so you can come back in the same way.
+Your files are not touched. Scan again after that, so that the catalog knows how they are now. The log isn't replaced, because the current one says more.
+
+**If the catalog is damaged, or was deleted,** hashtrail offers the newest backup when you open the window. A damaged catalog isn't thrown away: it stays
+next to the new one, as `catalog-…-damaged.db`.
 
 To copy the catalog yourself, use `sqlite3 ~/.hashtrail/catalog.db ".backup copy.db"`. That works at any time, also during a scan. Don't just copy the
 file while hashtrail is running, or if there is a `catalog.db-wal` next to it: that holds changes which aren't in `catalog.db` yet.

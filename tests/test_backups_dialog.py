@@ -17,7 +17,8 @@ from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 from hashtrail import backups  # noqa: E402
 from hashtrail.backups import back_up, list_backups, read_status  # noqa: E402
 from hashtrail.catalog.database import open_catalog  # noqa: E402
-from hashtrail.gui import automatic_backups, backups_dialog  # noqa: E402
+from hashtrail.catalog.roots import list_roots  # noqa: E402
+from hashtrail.gui import app, automatic_backups, backups_dialog  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 
@@ -121,6 +122,69 @@ def test_dialog_lists_the_backups_and_makes_one(window, tmp_path, errors):
     assert "There are 2 backups" in dialog.summary.text() and "on the same disk" in dialog.summary.text()
     assert dialog.folder_label.text() == str(tmp_path / "hashtrail.backups") and dialog.problem.isHidden()
     assert window.backups_link.text() == f"Last backup: {date.today()}" and errors == []
+
+
+def test_going_back_to_a_backup(window, tmp_path, monkeypatch, errors):
+    questions, told, answers = [], [], [False, True]
+    monkeypatch.setattr(backups_dialog, "confirm", lambda parent, title, text, button: questions.append(text) or answers.pop(0))
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: told.append(text))
+    dialog = open_dialog(window)
+    assert not dialog.restore_button.isEnabled()
+    dialog.now_button.click()
+    wait_for_quiet(window)
+    write_files(tmp_path / "data", {"new.txt": "new"})
+    db = open_catalog(tmp_path / "catalog.db")
+    scan_tree(db, tmp_path / "data", "data")
+    db.close()
+    window.session.catalog_changed.emit()
+    wait_for_quiet(window)
+
+    dialog.table.selectRow(0)
+    dialog.restore_button.click()
+    assert "Your files are not touched" in questions[0] and window.roots_page.table.item(0, 2).text() == "2"  # not yet
+    dialog.restore_button.click()
+    assert not dialog.restore_button.isEnabled() and window.session.is_collecting()  # so that no scan begins now
+    wait_for_quiet(window)
+    assert window.roots_page.table.item(0, 2).text() == "1" and "is saved as" in told[0] and errors == []
+    assert len(shown_in(dialog)) == 2  # the state before is the newest one
+
+    window.session.run_in_background(lambda *arguments: time.sleep(0.05), lambda result: None, lambda error: None, collects=True)
+    dialog.table.selectRow(0)
+    dialog.restore_button.click()
+    assert len(questions) == 2 and "Please wait" in told[1]
+    wait_for_quiet(window)
+
+
+@pytest.mark.parametrize("problem", ["damaged", "gone"])
+@pytest.mark.parametrize("answer", ["Go back to it", "Quit", "Begin a new catalog"])
+def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_path, monkeypatch, errors, problem, answer):
+    if problem == "damaged" and answer == "Begin a new catalog":
+        return  # it isn't offered: the damaged one is still there
+    db = open_catalog(tmp_path / "catalog.db")
+    back_up(db)
+    db.close()
+    window.close()
+    for file in tmp_path.glob("catalog.db-*"):
+        file.unlink()
+    (tmp_path / "catalog.db").write_bytes(b"x" * 10_000)
+    if problem == "gone":
+        (tmp_path / "catalog.db").unlink()
+
+    def click(box):
+        [button] = [button for button in box.buttons() if button.text() == answer]
+        monkeypatch.setattr(QMessageBox, "clickedButton", lambda self: button)
+
+    monkeypatch.setattr(QMessageBox, "exec", click)
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: errors.append(text))
+    can_open = app._prepare_catalog(tmp_path / "catalog.db")
+    assert can_open == (answer != "Quit")
+    if can_open:
+        db = open_catalog(tmp_path / "catalog.db")
+        assert len(list_roots(db)) == (1 if answer == "Go back to it" else 0)
+        db.close()
+    else:
+        assert (tmp_path / "catalog.db").exists() == (problem == "damaged")
+    assert len(errors) == (problem == "damaged" and answer == "Go back to it")
 
 
 def test_folder_can_only_be_shown_when_it_is_known(window, monkeypatch, errors):

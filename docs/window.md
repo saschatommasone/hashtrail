@@ -97,7 +97,7 @@ Settings > Notifications > Script Editor. `hashtrail notifications test` shows o
 ## Backups of the catalog
 
 Once a day, hashtrail saves a copy of its catalog and its log. The line "Last backup: …", at the bottom left, says when it did that, and turns orange if
-it didn't work. Click it to see all backups, to make one now, or to choose a folder on another disk for them, which is better: see
+it didn't work. Click it to see all backups, to make one now, to go back to one, or to choose a folder on another disk for them, which is better: see
 [Backups](catalog-and-logs.md#backups).
 
 ## Handy

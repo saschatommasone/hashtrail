@@ -44,6 +44,7 @@ from hashtrail.scan.targets import find_root_containing, path_as_on_disk
 from hashtrail.settings import (
     BACKUP_FOLDER_NAME,
     LOG_FILE_NAME,
+    backup_folders_next_to,
     backup_status_file_for,
     is_backup_folder_name,
     log_file_for,
@@ -251,7 +252,7 @@ def _save(db: sqlite3.Connection, folder: Path) -> tuple[Backup, str]:
         unfinished.mkdir()
         with closing(sqlite3.connect(copy_here)) as copy:
             copy_into(db, copy)
-            problems = _problems_of(copy)
+            problems = problems_of(copy)
             if problems:
                 raise HashtrailError(
                     f"The catalog is damaged ({problems}), so no backup was made of it. The older ones stay as they are: go "
@@ -305,7 +306,7 @@ def _move(file: Path, target: Path) -> None:
     file.unlink()
 
 
-def _problems_of(copy: sqlite3.Connection) -> str:
+def problems_of(copy: sqlite3.Connection) -> str:
     """What is wrong with a catalog, in SQLite's words. "" if it is intact."""
     try:
         found = [row[0] for row in copy.execute("PRAGMA main.integrity_check(1)")]
@@ -406,11 +407,22 @@ def _have_scans_in_common(db: sqlite3.Connection, backup: Backup) -> bool:
     """True if this is a backup of this catalog, or if the catalog was once restored from this backup."""
     query = "SELECT id, kind, source, started_at, finished_at, stats FROM scan"
     try:
-        with closing(sqlite3.connect(_address_to_read(backup.catalog), uri=True)) as copy:
+        with closing(sqlite3.connect(address_to_read(backup.catalog), uri=True)) as copy:
             scans_there = set(copy.execute(query))
     except sqlite3.Error:  # it can't be read, so nobody knows whose it is
         return False
     return any(tuple(scan) in scans_there for scan in db.execute(query))
+
+
+def find_backups(catalog: Path) -> list[Backup]:
+    """The backups of a catalog, the newest first, without opening it: it can be damaged, or gone. Nothing if their disk isn't there."""
+    chosen = read_status(catalog).folder
+    if chosen is not None:
+        is_there = ask_disk(os.path.isdir, chosen, if_silent=False)
+        return list_backups(Path(chosen), catalog.name) if is_there else []
+    # There can also be some of a former catalog. Without the current one, nobody knows whose they are, but the newest ones win.
+    backups = [backup for folder in backup_folders_next_to(catalog) for backup in list_backups(folder, catalog.name)]
+    return sorted(backups, key=lambda backup: (backup.made_at, backup.number), reverse=True)
 
 
 def list_backups(folder: Path, catalog_name: str) -> list[Backup]:
@@ -478,8 +490,8 @@ def _has_everything(backup: Backup, other: Backup) -> bool:
             return False  # somebody uses it, or has put something there
         if other.log.exists() and not _begins_with(backup.log, other.log):
             return False
-        with closing(sqlite3.connect(_address_to_read(backup.catalog), uri=True)) as db:
-            db.execute("ATTACH DATABASE ? AS other", (_address_to_read(other.catalog),))
+        with closing(sqlite3.connect(address_to_read(backup.catalog), uri=True)) as db:
+            db.execute("ATTACH DATABASE ? AS other", (address_to_read(other.catalog),))
             for table, is_there in _IS_THERE.items():
                 missing = db.execute(
                     f"""
@@ -490,12 +502,12 @@ def _has_everything(backup: Backup, other: Backup) -> bool:
                 ).fetchone()
                 if missing is not None:
                     return False
-            return not _problems_of(db)
+            return not problems_of(db)
     except (OSError, sqlite3.Error):
         return False
 
 
-def _address_to_read(catalog: Path) -> str:
+def address_to_read(catalog: Path) -> str:
     """For SQLite, to open a backup without changing anything, not even its folder."""
     return f"file:{quote(os.fsencode(catalog))}?mode=ro&immutable=1"
 
@@ -560,7 +572,14 @@ def look_at_backups(db: sqlite3.Connection) -> BackupOverview:
     """Look which backups there are. That can take a moment, if they are on a network disk."""
     catalog = catalog_file(db)
     status = read_status(catalog)
-    folder = _own_folder_in(db, catalog.parent) if status.folder is None else Path(status.folder)
+    if status.folder is not None:
+        folder = Path(status.folder)
+    else:
+        try:
+            folder = _own_folder_in(db, catalog.parent)
+        except sqlite3.DatabaseError:  # the catalog is damaged. Then it is all the more important to see the backups
+            found = find_backups(catalog)
+            folder = found[0].folder.parent if found else catalog.with_name(BACKUP_FOLDER_NAME)
     is_there = ask_disk(os.path.isdir, str(folder), if_silent=False)
     backups = tuple(list_backups(folder, catalog.name)) if is_there else ()
     when = (

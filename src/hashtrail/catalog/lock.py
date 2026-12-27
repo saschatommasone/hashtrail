@@ -9,7 +9,7 @@ Reading the catalog needs no lock.
 import sqlite3
 import time
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
 
 import structlog
@@ -38,16 +38,21 @@ def lock_file_for(catalog_path: Path) -> Path:
     return catalog_path.with_name(catalog_path.name + ".lock")
 
 
-@contextmanager
-def catalog_lock(db: sqlite3.Connection) -> Iterator[None]:
+def catalog_lock(db: sqlite3.Connection) -> AbstractContextManager[None]:
     """Be the only one who changes the catalog during the `with` block, or raise CatalogBusy.
 
     Can't be nested: only take the lock in functions that are called from outside.
     """
+    return lock_for_file(catalog_file(db))
+
+
+@contextmanager
+def lock_for_file(catalog_path: Path) -> Iterator[None]:
+    """The same for a catalog that isn't open, e.g. because it is damaged."""
     if fcntl is None:
         yield
         return
-    with open(lock_file_for(catalog_file(db)), "w") as lock_file:
+    with open(lock_file_for(catalog_path), "w") as lock_file:
         give_up_at = time.monotonic() + SECONDS_TO_WAIT
         while True:
             try:

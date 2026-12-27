@@ -2,10 +2,21 @@
 
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QShowEvent
-from PyQt6.QtWidgets import QCheckBox, QDialog, QFileDialog, QHeaderView, QMenu, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QHeaderView,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from hashtrail.backups import (
     KEEP_MONTHS,
@@ -20,11 +31,12 @@ from hashtrail.backups import (
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.automatic_backups import AutomaticBackups
 from hashtrail.gui.desktop import file_manager_name
-from hashtrail.gui.dialogs import error_text, show_error, show_on_disk
+from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error, show_on_disk
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import PathLabel, hint_label, primary_button, row_of, set_tone
 from hashtrail.output import Column
+from hashtrail.restoring import Restored, restore
 from hashtrail.timestamps import format_local, to_utc_text
 from hashtrail.units import format_size
 
@@ -71,6 +83,10 @@ class BackupsDialog(QDialog):
         )
         self.table.set_row_menu(self._add_backup_actions)
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.restore_button = QPushButton("Go back to it…")
+        self.restore_button.setToolTip("Let the catalog be again as it was when the selected backup was made.")
+        self.restore_button.clicked.connect(lambda: self._restore(self.table.selected_key()))
+        self.table.itemSelectionChanged.connect(self._update_restore_button)
         self.now_button = primary_button("Make a backup now")
         self.now_button.clicked.connect(self._back_up_now)
         close_button = QPushButton("Close")
@@ -90,7 +106,9 @@ class BackupsDialog(QDialog):
                 "older one is only deleted if a newer one has everything that is in it: every scan, and the whole log."
             )
         )
-        layout.addLayout(row_of(None, close_button, self.now_button))
+        layout.addLayout(row_of(self.restore_button, None, close_button, self.now_button))
+        self._is_busy = False
+        self._update_restore_button()
         automatic_backups.changed.connect(self._refresh_if_visible)
 
     # --- what is shown -----------------------------------------------------------------------
@@ -128,6 +146,8 @@ class BackupsDialog(QDialog):
     def _add_backup_actions(self, menu: QMenu, backup: Backup) -> None:
         menu.addAction(f"Show in {file_manager_name()}", lambda: show_on_disk(self, backup.folder))
         menu.addAction("Open it to look at it", lambda: self._open(backup))
+        menu.addSeparator()
+        menu.addAction("Go back to it…", lambda: self._restore(backup)).setEnabled(not self._is_busy)
 
     def _open(self, backup: Backup) -> None:
         self.close()
@@ -151,24 +171,62 @@ class BackupsDialog(QDialog):
     def _back_up_now(self) -> None:
         self._carry_out(back_up)
 
-    def _carry_out(self, action: Callable) -> None:
-        """Make a backup in the background. Meanwhile, nothing else can be chosen here."""
+    def _restore(self, backup: Backup) -> None:
+        """Let the catalog be again as it was. (See restoring.py: what is in it now is saved first.)"""
+        moment = f"{backup.made_at:%Y-%m-%d %H:%M}"
+        if self.session.is_collecting():
+            show_busy(self)
+            return
+        if not confirm(
+            self,
+            "Go back to this backup?",
+            f"The catalog will be again as it was on {moment}. What was scanned, imported, renamed or removed since then isn't in "
+            "it anymore.\n\nThe catalog as it is now is saved before, so you can come back to it in the same way. Your files are "
+            "not touched. Scan again after that: then the catalog knows how they are now.",
+            "Go back",
+        ):
+            return
+        if self.session.is_collecting():  # an automatic scan can have begun while the question was on the screen
+            show_busy(self)
+            return
+        catalog = self.session.catalog_path
+
+        def finish(restored: Restored) -> None:
+            self.session.catalog_changed.emit()
+            saved = f" What was in it before is saved as {restored.saved_as}." if restored.saved_as else ""
+            QMessageBox.information(self, "hashtrail", f"The catalog is as it was on {moment}.{saved}")
+
+        self._carry_out(lambda db: restore(catalog, backup), "Going back to the backup…", finish, collects=True)
+
+    def _carry_out(
+        self,
+        action: Callable,
+        what: str = "Making a backup…",
+        on_success: Callable[[Any], None] = lambda result: None,
+        collects: bool = False,
+    ) -> None:
+        """Do something with the backups in the background. Meanwhile, nothing else can be chosen here."""
         self._enable_buttons(False)
         self.problem.hide()
-        self.summary.setText("Making a backup…")
+        self.summary.setText(what)
 
-        def finish(error: Exception | None) -> None:
+        def finish(show_result: Callable[[], None]) -> None:
             self._enable_buttons(True)
-            if error is not None:
-                show_error(self, error)
+            show_result()
             self._automatic_backups.changed.emit()
 
         self.session.run_in_background(
             lambda db, report_progress, should_stop: action(db),
-            on_success=lambda backup: finish(None),
-            on_failure=finish,
+            on_success=lambda result: finish(lambda: on_success(result)),
+            on_failure=lambda error: finish(lambda: show_error(self, error)),
+            collects=collects,
         )
 
     def _enable_buttons(self, are_enabled: bool) -> None:
+        self._is_busy = not are_enabled
         for button in (self.now_button, self.folder_button, self.is_on):
             button.setEnabled(are_enabled)
+        self._update_restore_button()
+
+    def _update_restore_button(self) -> None:
+        self.restore_button.setEnabled(not self._is_busy and self.table.selected_key() is not None)

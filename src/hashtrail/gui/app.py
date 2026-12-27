@@ -9,11 +9,13 @@ import structlog
 from PyQt6.QtCore import QSettings, QTimer
 from PyQt6.QtWidgets import QApplication, QMessageBox, QWidget
 
+from hashtrail.backups import Backup, find_backups
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.dialogs import error_text
 from hashtrail.gui.main_window import MainWindow
 from hashtrail.gui.style import follow_system_style
+from hashtrail.restoring import restore
 from hashtrail.settings import default_catalog_path
 
 log = structlog.get_logger(__name__)
@@ -27,16 +29,56 @@ def main(catalog_path: Path | None = None) -> int:
     sys.excepthook = _show_unexpected_error
 
     catalog_path = catalog_path or default_catalog_path()
-    try:
-        open_catalog(catalog_path).close()  # fail early, with a clear message
-    except (HashtrailError, OSError, sqlite3.Error) as error:
-        QMessageBox.critical(None, "hashtrail", f"The catalog {catalog_path} can't be opened:\n{error}")
+    if not _prepare_catalog(catalog_path):
         return 1
 
     window = MainWindow(catalog_path, QSettings("hashtrail", "hashtrail"))
     window.show()
     _close_on_ctrl_c(window)
     return app.exec()
+
+
+def _prepare_catalog(catalog: Path) -> bool:
+    """Look whether the catalog can be opened. If it is damaged or gone, but has backups, offer to go back to one. False: quit."""
+    if not catalog.exists():
+        backups = find_backups(catalog)
+        if backups:
+            text = f"There is no catalog at {catalog} anymore, but there are backups of it."
+            answer = _ask_about_backup(text, backups[0], other_choice="Begin a new catalog")
+            return answer is not None and (answer == "other" or _go_back(catalog, backups[0]))
+    try:
+        open_catalog(catalog).close()  # fail early, with a clear message
+    except (HashtrailError, OSError, sqlite3.Error) as error:
+        text, backups = f"The catalog {catalog} can't be opened:\n{error}", find_backups(catalog)
+        if backups:
+            return _ask_about_backup(text, backups[0]) == "back" and _go_back(catalog, backups[0])
+        QMessageBox.critical(None, "hashtrail", text)
+        return False
+    return True
+
+
+def _ask_about_backup(text: str, backup: Backup, other_choice: str = "") -> str | None:
+    """Returns "back" for going back to it, "other" for the other choice, if there is one, and None for quitting."""
+    box = QMessageBox(QMessageBox.Icon.Warning, "hashtrail", f"{text}\n\nThe newest one is from {backup.made_at:%Y-%m-%d %H:%M}.")
+    back_button = box.addButton("Go back to it", QMessageBox.ButtonRole.AcceptRole)
+    other_button = box.addButton(other_choice, QMessageBox.ButtonRole.ActionRole) if other_choice else None
+    box.addButton("Quit", QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(back_button)
+    box.exec()
+    if box.clickedButton() is back_button:
+        return "back"
+    return "other" if other_button is not None and box.clickedButton() is other_button else None
+
+
+def _go_back(catalog: Path, backup: Backup) -> bool:
+    try:
+        restored = restore(catalog, backup)
+    except HashtrailError as error:
+        QMessageBox.critical(None, "hashtrail", error.message)
+        return False
+    if restored.saved_as is not None:
+        QMessageBox.information(None, "hashtrail", f"What was left of the catalog is saved as {restored.saved_as}.")
+    return True
 
 
 def _close_on_ctrl_c(window: QWidget) -> None:

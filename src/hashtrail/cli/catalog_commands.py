@@ -30,6 +30,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.export import snapshot_files, write_manifest, write_manifest_file
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside
 from hashtrail.paths import location
+from hashtrail.restoring import find_backup, restore
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
 from hashtrail.scan.schedule import SCHEDULES, describe_schedule, is_due
 from hashtrail.scan.targets import local_path
@@ -251,15 +252,28 @@ def backup(
     folder: Annotated[
         Optional[str], typer.Option(help="Keep the backups in this folder from now on, best on another disk. It gets a subfolder.")
     ] = None,
+    restore_name: Annotated[
+        Optional[str],
+        typer.Option("--restore", help="Go back to this backup: the name of its folder, or: last. What is in the catalog now is saved before."),
+    ] = None,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
-    """List the backups of the catalog and the log, make one, or choose where they are.
+    """List the backups of the catalog and the log, make one, go back to one, or choose where they are.
 
     hashtrail makes one by itself once a day, after a scan or an import. To look at one of them:
     hashtrail --catalog BACKUP/catalog.db scans
     """
     if folder is not None and what is Backups.off:
         raise HashtrailError("Either choose a folder for the backups, or switch them off.")
+    if restore_name is not None:
+        if folder is not None or what is not None:
+            raise HashtrailError("Going back to a backup can't be combined with anything else.")
+        catalog = ctx.obj.catalog_path
+        restored = restore(catalog, find_backup(catalog, restore_name))
+        say(f"The catalog is as it was on {restored.backup.made_at:%Y-%m-%d %H:%M}. Scan again, so that it knows how your files are now.")
+        if restored.saved_as is not None:
+            say(f"What was in it before is saved as {restored.saved_as}.")
+        return
     with catalog_connection(ctx) as db:
         if folder is not None or what is Backups.now:
             made = back_up(db) if folder is None else choose_folder(db, local_path(folder))

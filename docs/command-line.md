@@ -44,6 +44,7 @@ hashtrail forget pool                           # remove a root from the catalog
 hashtrail export pool --at 2026-01-31 -o pool-then.sha256   # all hashes, as they were then
 hashtrail backup                                # the backups of the catalog and the log
 hashtrail backup --folder /Volumes/usb-disk     # keep them on another disk
+hashtrail backup --restore last                 # go back to the last one, e.g. if the catalog is damaged
 
 hashtrail scan old-copy --allow-mass-removal    # you have deleted this whole folder: record that
 hashtrail gui                                   # open the window

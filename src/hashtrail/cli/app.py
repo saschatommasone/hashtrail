@@ -106,7 +106,7 @@ def run() -> None:
         log.info("catalog.failed", exc_info=True)  # with all details, only for the log file
         message = f"The catalog can't be used right now: {error}."
         if isinstance(error, sqlite3.DatabaseError) and "malformed" in str(error):
-            message = f"The catalog is damaged ({error}). Please go back to a copy of it, or scan again into a new one."
+            message = f"The catalog is damaged ({error}). To go back to its last backup: hashtrail backup --restore last"
     except OSError as error:  # e.g. an output file in a folder that doesn't exist
         message = f"{error.filename}: {error.strerror}." if error.filename else str(error)
     else:

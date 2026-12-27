@@ -70,7 +70,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/changes.py`, `analysis/file_history.py` | diff, history and where |
 | `export.py`, `importing/manifest.py` | writing and reading lists of hashes (`sha256sum` format) |
 | `gui/` | the window; one module per page in `gui/pages/`, see [`gui/__init__.py`](../src/hashtrail/gui/__init__.py) |
-| `backups.py` | the backups of the catalog and the log: making them, and deleting old ones without losing anything |
+| `backups.py`, `restoring.py` | the backups of the catalog and the log: making them, deleting old ones without losing anything, and going back to one |
 | `settings.py`, `paths.py`, `timestamps.py` | where hashtrail's own files are; how names and times are written in the catalog |
 | `errors.py`, `output.py`, `units.py` | error messages with hints, tables/CSV/JSON, "1.2 GB" and the like |
 | `logging_setup.py`, `log_search.py` | structured logging (structlog), and searching the log file |
