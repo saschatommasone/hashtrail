@@ -190,7 +190,9 @@ class CleanupPage(QWidget):
 
         def tell_what_to_do(result: None) -> None:
             opens_in_terminal = sys.platform == "darwin" and file.suffix == ".command"
-            how = "Double-click it, and it opens in the Terminal." if opens_in_terminal else f"Run it in a terminal: sh {shlex.quote(str(file))}"
+            how = "Double-click it, and it opens in the Terminal."
+            if not opens_in_terminal:
+                how = f"Run it in a terminal: sh {shlex.quote(str(file))}"
             if confirm(
                 self,
                 "The script is saved",

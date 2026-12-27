@@ -60,20 +60,20 @@ left_alone=0
 is_stopped=no
 trap 'is_stopped=yes' INT TERM
 
-leave_alone() { # FILE REASON
+leave_alone() { # REASON
     left_alone=$((left_alone + 1))
-    printf 'Left alone: %s\n            %s\n' "$1" "$2"
+    printf 'LEFT ALONE. %s\n' "$1"
 }
 
-note_removed() { # FILE COPY
+note_removed() { # COPY
     removed=$((removed + 1))
     case $how in
-        check) printf 'Could go: %s\n' "$1" ;;
-        trash) printf 'Moved to the Trash: %s\n' "$1" ;;
-        delete) printf 'Deleted: %s\n' "$1" ;;
+        check) printf 'could go\n' ;;
+        trash) printf 'moved to the Trash\n' ;;
+        delete) printf 'deleted\n' ;;
     esac
-    if [ ! -f "$2" ]; then
-        printf '\nSTOPPED. The copy disappeared together with this file, so both were the same file:\n    %s\n' "$2"
+    if [ ! -f "$1" ]; then
+        printf '\nSTOPPED. The copy disappeared together with this file, so both were the same file:\n    %s\n' "$1"
         [ $how = trash ] && printf 'Please take the file back out of the Trash.\n'
         exit 1
     fi
@@ -97,12 +97,12 @@ move_to_trash() { # FILE
 delete_for_good() { # FILE COPY
     # First, it gets another name. If the copy is gone then, too, both are the same file, reached in two ways.
     if [ -e "$1.hashtrail-delete" ] || ! mv "$1" "$1.hashtrail-delete"; then
-        leave_alone "$1" "It can't be deleted."
+        leave_alone "It can't be deleted."
     elif cmp -s "$1.hashtrail-delete" "$2" && rm -f "$1.hashtrail-delete"; then
-        note_removed "$1" "$2"
+        note_removed "$2"
     else
         mv "$1.hashtrail-delete" "$1"
-        leave_alone "$1" "The copy is different, can't be read, or is the same file: $2"
+        leave_alone "The copy is different, can't be read, or is the same file: $2"
     fi
 }
 
@@ -114,24 +114,25 @@ remove() { # FILE COPY
     if [ ! -e "$1" ] && [ -f "$1.hashtrail-delete" ]; then
         mv "$1.hashtrail-delete" "$1" # the script was killed in the middle of this file the last time
     fi
+    printf '%s: ' "$1" # comparing big files takes a while
     if [ -L "$1" ] || [ ! -f "$1" ]; then
-        leave_alone "$1" "It isn't there anymore."
+        leave_alone "It isn't there anymore."
     elif [ -L "$2" ] || [ ! -f "$2" ]; then
-        leave_alone "$1" "The copy isn't there: $2"
+        leave_alone "The copy isn't there: $2"
     elif [ "$1" -ef "$2" ]; then
-        leave_alone "$1" "This is the same file, not a copy: $2"
+        leave_alone "This is the same file, not a copy: $2"
     elif [ $how = delete ]; then
         delete_for_good "$1" "$2"
     elif ! cmp -s "$1" "$2"; then
-        leave_alone "$1" "The copy is different, or can't be read: $2"
+        leave_alone "The copy is different, or can't be read: $2"
     elif [ $how = check ]; then
-        note_removed "$1" "$2"
+        note_removed "$2"
     else
         move_to_trash "$1"
         if [ -e "$1" ]; then
-            leave_alone "$1" "It could not be moved to the Trash. Network disks don't have one: for them, there is --delete."
+            leave_alone "It could not be moved to the Trash. Network disks don't have one: for them, there is --delete."
         else
-            note_removed "$1" "$2"
+            note_removed "$2"
         fi
     fi
 }

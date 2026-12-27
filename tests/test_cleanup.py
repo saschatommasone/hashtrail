@@ -31,7 +31,6 @@ from helpers import (
     copy_folder,
     move_to_cloud,
     scan_tree,
-    set_mtime,
     sha256,
     simulate_cloud,
     two_ways_to_write,
@@ -316,7 +315,13 @@ class Script:
         environment = {"PATH": path or f"{self._programs}:/usr/bin:/bin"}
         assert path is None or not (Path(path) / "trash").exists(), "no test may use the real Trash"
         result = subprocess.run(
-            [*shell.split(), str(self.file), *arguments], input=answer.encode(), env=environment, capture_output=True, check=False
+            [*shell.split(), str(self.file), *arguments],
+            input=answer.encode(),
+            env=environment,
+            capture_output=True,
+            check=False,
+            timeout=60,
+            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),  # it is ignored if the tests run in the background
         )
         result.stdout, result.stderr = result.stdout.decode(errors="replace"), result.stderr.decode(errors="replace")
         return result
@@ -390,6 +395,8 @@ def test_script_compares_the_files_itself(db, tmp_path, script, how):
     assert files_in(usb) == before - {"same.jpg"} and result.returncode == 0
     assert "1 deleted, 7 left alone" in result.stdout if how else "1 moved to the Trash, 7 left alone" in result.stdout
     assert (nas / "same.jpg").read_text() == "same.jpg"
+    assert "/gone.jpg: LEFT ALONE. It isn't there anymore.\n" in result.stdout
+    assert "/copy gone.jpg: LEFT ALONE. The copy isn't there: " in result.stdout
 
 
 def test_two_scripts_that_clean_up_in_both_directions(db, tmp_path):
@@ -411,7 +418,7 @@ def test_deleting_for_good_is_said_clearly_and_has_to_be_wanted(db, tmp_path, sc
     assert "This deletes 1 file (1 B) FOR GOOD." in script.run("--delete", answer="\n").stdout
     assert "Usage: sh " in script.run("--force").stderr and script.run("--force").returncode == 2
     assert files_in(tmp_path / "usb") == {"a.jpg"}
-    assert "Deleted: " in script.run("--delete", answer="yes\n").stdout and files_in(tmp_path / "usb") == set()
+    assert "/a.jpg: deleted\n" in script.run("--delete", answer="yes\n").stdout and files_in(tmp_path / "usb") == set()
     assert script.trashed() == set()
 
 
@@ -460,11 +467,12 @@ def test_script_that_was_killed_in_the_middle_of_a_file_puts_it_back(db, tmp_pat
     assert files_in(tmp_path / "usb") == {"a.jpg", "a.jpg.hashtrail-delete"}
 
 
-def test_ctrl_c_stops_the_script_after_a_file(db, tmp_path, script):
+@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM])
+def test_ctrl_c_stops_the_script_after_a_file(db, tmp_path, script, how):
     files = {f"{number}.jpg": str(number) for number in range(50)}
     scan(db, tmp_path, usb=files, nas=files)
     save_script(plan(db, "usb:"), script.file)
-    script.set_trash(f'mv "$1" {shlex.quote(str(script.trash))}/; [ "$(ls {shlex.quote(str(script.trash))} | wc -l)" -lt 3 ] || kill -{signal.SIGINT.value} $PPID')
+    script.set_trash(f'mv "$1" {shlex.quote(str(script.trash))}/; [ "$(ls {shlex.quote(str(script.trash))} | wc -l)" -lt 3 ] || kill -{how.value} $PPID')
     result = script.run()
     assert result.returncode == 130 and "3 moved to the Trash" in result.stdout
     assert len(files_in(tmp_path / "usb")) == 47 and files_in(tmp_path / "nas") == set(files)

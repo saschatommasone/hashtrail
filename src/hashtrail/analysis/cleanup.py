@@ -116,7 +116,9 @@ class CleanupPlan:
             remarks.append(f"Copies in {', '.join(self.not_connected)} don't count, because they can't be looked at right now.")
         rest = self.file_count - len(self.files) - len(self.left_alone) - self.only_inside_count - self.staying_count
         if rest:
-            remarks.append(f"{plural(rest, 'file has', 'files have')} no copy where one is needed, or {'is' if rest == 1 else 'are'} too small.")
+            remarks.append(
+                f"{plural(rest, 'file has', 'files have')} no copy where one is needed, or {'is' if rest == 1 else 'are'} too small."
+            )
         return remarks
 
     def without(self, unwanted: Iterable[SuperfluousFile]) -> "CleanupPlan":
