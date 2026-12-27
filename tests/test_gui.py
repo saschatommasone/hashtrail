@@ -681,6 +681,44 @@ def test_similar_folders_page_finds_the_copied_folder(window, tmp_path):
     assert "Everything in data:x" in window.backup_check_page.folder_tab.verdict.text()
 
 
+def test_two_folders_are_compared(window, tmp_path):
+    write_files(tmp_path / "data", {"x/1": "one", "x/2": "two", "x/3": "three", "y/1": "one", "y/2": "other", "y/4": "three", "y/5": "five"})
+    scan_again(window)
+    similar, page = window.similar_folders_page, window.compare_page
+    similar.min_overlap.choose(0.3)
+    similar.find()
+    wait_for_quiet(window)
+    row = next(row for row in range(similar.table.rowCount()) if column_texts(similar.table, 1)[row] == "data:x")
+    assert not similar.compare_button.isEnabled()
+    similar.table.selectRow(row)
+    similar.compare_button.click()
+    wait_for_quiet(window)
+    assert window.page_stack.currentWidget() is page and (page.folder_a.text(), page.folder_b.text()) == ("data:x", "data:y")
+    assert column_texts(page.table) == ["only in B", "different", "in another place"]
+    assert "A 1 content, B 2 contents" in page.verdict.text() and "Files: 1 the same" in page.remarks.text()
+    page.kind.choose("different")
+    assert column_texts(page.table, 1) == ["2"]
+    assert len([action for action in page.table.row_menu(0).actions() if action.text() == "Copy path"]) == 2
+    page.check_b_button.click()
+    wait_for_quiet(window)
+    assert "Don't delete data:y" in window.backup_check_page.folder_tab.verdict.text()
+
+    scan_again(window)
+    assert "Please compare again" in page.verdict.text() and page.table.rowCount() == 0 and not page.check_a_button.isEnabled()
+    page.look_up("data:x", "data:missing")
+    wait_for_quiet(window)
+    assert "no files in data:missing" in page.verdict.text() and page.verdict.property("tone") == "bad"
+
+    drop(page, tmp_path / "data/x", tmp_path / "data/y")  # both at once
+    wait_for_quiet(window)
+    assert page.table.rowCount() == 3
+    drop(page, tmp_path / "data/y")  # or one after the other
+    assert page.folder_b.text() == "" and page.table.rowCount() == 0
+    drop(page, tmp_path / "data/x")
+    wait_for_quiet(window)
+    assert column_texts(page.table)[0] == "only in A" and page.table.rowCount() == 3
+
+
 def test_similar_folders_in_different_roots_or_in_the_same_one(window, tmp_path):
     write_files(tmp_path / "data", {"x/1.txt": "one", "x/2.txt": "two", "y/1.txt": "one", "y/2.txt": "two"})
     scan_again(window)
@@ -1115,6 +1153,8 @@ def test_shortcuts_lead_to_the_pages(window):
     [view_menu] = [action.menu() for action in window.menuBar().actions() if action.text() == "View"]
     [duplicates] = [action for action in view_menu.actions() if action.text() == "Duplicates"]
     assert duplicates.shortcut().toString() == "Ctrl+2"
+    last_page = next(action for menu in window.menuBar().actions() for action in menu.menu().actions() if action.text() == "Import")
+    assert last_page.shortcut().toString() == "Ctrl+0"  # it is the tenth
     duplicates.trigger()
     assert window.page_stack.currentWidget() is window.duplicates_page
     wait_for_quiet(window)

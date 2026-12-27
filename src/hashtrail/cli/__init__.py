@@ -9,7 +9,7 @@ command-line layer.
     scan_progress.py       the progress bar of a scan, and stopping it with Ctrl-C
     collect_commands.py    scan, import: bring hashes into the catalog
     background_commands.py background: scan what is due while the window is closed
-    duplicate_commands.py  dupes, dirs, cleanup: files and folders that exist more than once, and what could go
+    duplicate_commands.py  dupes, dirs, compare, cleanup: files and folders that exist more than once, and what could go
     backup_commands.py     covered, rescue, unique, lost: is the data safe, and what has to be copied first?
     find_commands.py       find, where: files by name, size or date, and every place of a file
     history_commands.py    diff, history: what changed, and when

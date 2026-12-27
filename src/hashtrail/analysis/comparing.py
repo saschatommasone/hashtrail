@@ -1,0 +1,199 @@
+"""Comparing two folders, file by file: what is only in one of them, what is different, and what is in another place?
+
+similar_folders.py finds pairs of folders that have much in common, and says how much. This says what the differences are.
+Files are compared by their places in the two folders, and by their contents. A file with the same content in another place
+was moved or renamed, so it isn't missing.
+
+Both folders can be anywhere, also on disks that aren't connected: this is what the last scans have found.
+"""
+
+import sqlite3
+from collections import Counter, defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from hashtrail.analysis.blind_spots import doubts_about_places
+from hashtrail.analysis.locations import Location
+from hashtrail.catalog.roots import Root
+from hashtrail.catalog.sql import within_folder
+from hashtrail.catalog.unreadable import list_unreadable
+from hashtrail.errors import HashtrailError
+from hashtrail.paths import is_within, join, path_inside
+from hashtrail.scan.results import ScanCancelled
+from hashtrail.units import format_size, plural
+
+ROWS_BETWEEN_STOP_CHECKS = 10_000
+
+# The kinds of differences, in the order in which they are listed.
+ONLY_IN_A = "only in A"
+ONLY_IN_B = "only in B"
+DIFFERENT = "different"  # in the same place, but with another content
+MOVED = "in another place"  # the same content is in both, but not in the same place
+KINDS = (ONLY_IN_A, ONLY_IN_B, DIFFERENT, MOVED)
+
+
+@dataclass(frozen=True)
+class Difference:
+    """A file that isn't the same in both folders."""
+
+    kind: str  # one of KINDS
+    path_a: str | None  # where it is in A, relative to that folder; None if it isn't there
+    path_b: str | None
+    size_a: int | None  # None if it isn't there, or if the size is unknown (imported manifests)
+    size_b: int | None
+
+    @property
+    def path(self) -> str:
+        return self.path_a if self.path_a is not None else self.path_b or ""
+
+
+@dataclass(frozen=True)
+class Comparison:
+    """How two folders differ."""
+
+    folder_a: Location
+    folder_b: Location
+    differences: list[Difference]  # sorted by kind and path
+    same_count: int  # files that have the same content in the same place
+    # Contents (not empty ones) that the other folder has nowhere: that is what counts before one of them is deleted.
+    contents_only_in_a: int
+    contents_only_in_b: int
+    doubts: list[str]
+
+    def count(self, kind: str) -> int:
+        return sum(difference.kind == kind for difference in self.differences)
+
+    @property
+    def are_same(self) -> bool:
+        """True if there is the same in the same places."""
+        return not self.differences
+
+    @property
+    def verdict(self) -> str:
+        """The answer in one sentence."""
+        if self.are_same:
+            return f"A and B are the same: {plural(self.same_count, 'file')}, all in the same places."
+        if not self.contents_only_in_a and not self.contents_only_in_b:
+            return "A and B have the same contents, but not everything is in the same place."
+        if not self.contents_only_in_a:
+            return f"All of A is also in B. B has {plural(self.contents_only_in_b, 'content')} more."
+        if not self.contents_only_in_b:
+            return f"All of B is also in A. A has {plural(self.contents_only_in_a, 'content')} more."
+        return (
+            f"Both have something that the other one doesn't have: A {plural(self.contents_only_in_a, 'content')}, "
+            f"B {plural(self.contents_only_in_b, 'content')}."
+        )
+
+    def describe(self) -> str:
+        """The numbers behind it, in one sentence."""
+        counts = Counter(difference.kind for difference in self.differences)
+        sizes = {ONLY_IN_A: "size_a", ONLY_IN_B: "size_b"}
+        parts = [f"{self.same_count:,} the same"]
+        for kind in KINDS:
+            if counts[kind]:
+                size = sum(getattr(it, sizes[kind]) or 0 for it in self.differences if it.kind == kind) if kind in sizes else 0
+                parts.append(f"{counts[kind]:,} {kind}{f' ({format_size(size)})' if size else ''}")
+        return f"Files: {', '.join(parts)}."
+
+
+def compare_folders(
+    db: sqlite3.Connection,
+    root_a: Root,
+    path_a: str,
+    root_b: Root,
+    path_b: str,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> Comparison:
+    """Compare what the catalog knows about two folders. If `should_stop` returns True, ScanCancelled is raised."""
+    folder_a, folder_b = Location(root_a.name, root_a.path, path_a), Location(root_b.name, root_b.path, path_b)
+    if root_a.id == root_b.id and (is_within(path_a, path_b) or is_within(path_b, path_a)):
+        raise HashtrailError(f"{folder_a.label} and {folder_b.label} can't be compared, because one of them is in the other one.")
+    in_a, in_b = _files_in(db, root_a, path_a, should_stop), _files_in(db, root_b, path_b, should_stop)
+    for folder, files in ((folder_a, in_a), (folder_b, in_b)):
+        if not files:
+            raise HashtrailError(f"The catalog has no files in {folder.label}. Is it spelled right, a folder, and was it scanned?")
+
+    differences = []
+    same = {path for path in in_a.keys() & in_b.keys() if in_a[path].content_id == in_b[path].content_id}
+    for path in in_a.keys() & in_b.keys() - same:
+        differences.append(Difference(DIFFERENT, path, path, in_a[path].size, in_b[path].size))
+    places_a, places_b = _places_of_contents(in_a), _places_of_contents(in_b)
+    # Files that are only in one of the folders in this place. Those with the same content belong together.
+    left_a, left_b = _places_of_contents(in_a, without=in_b), _places_of_contents(in_b, without=in_a)
+    for content, paths in left_a.items():
+        for number, path in enumerate(paths):
+            if content not in places_b:
+                differences.append(Difference(ONLY_IN_A, path, None, in_a[path].size, None))
+                continue
+            free = left_b.get(content, [])
+            other = free[number] if number < len(free) else places_b[content][0]
+            differences.append(Difference(MOVED, path, other, in_a[path].size, in_b[other].size))
+    for content, paths in left_b.items():
+        for path in paths[len(left_a.get(content, [])) :]:
+            if content not in places_a:
+                differences.append(Difference(ONLY_IN_B, None, path, None, in_b[path].size))
+            else:
+                other = places_a[content][0]
+                differences.append(Difference(MOVED, other, path, in_a[other].size, in_b[path].size))
+    differences.sort(key=lambda it: (KINDS.index(it.kind), it.path, it.path_b or ""))
+
+    def count_missing(places: dict[int, list[str]], files: dict[str, _File], elsewhere: dict[int, list[str]]) -> int:
+        return sum(content not in elsewhere and files[paths[0]].size != 0 for content, paths in places.items())
+
+    return Comparison(
+        folder_a,
+        folder_b,
+        differences,
+        len(same),
+        count_missing(places_a, in_a, places_b),
+        count_missing(places_b, in_b, places_a),
+        _doubts(db, (root_a, path_a, folder_a), (root_b, path_b, folder_b)),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _File:
+    content_id: int
+    size: int | None
+
+
+def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Callable[[], bool]) -> dict[str, _File]:
+    """{path relative to the folder: file} for all current files in it and below it."""
+    rows = db.execute(
+        f"""
+        SELECT f.path AS folder, v.name, v.content_id, c.size
+        FROM file_version AS v
+        JOIN folder  AS f ON f.id = v.folder_id
+        JOIN content AS c ON c.id = v.content_id
+        WHERE f.root_id = :root_id AND v.removed_in_scan_id IS NULL AND {within_folder("f.path")}
+        """,
+        {"root_id": root.id, "folder": folder},
+    )
+    files = {}
+    for number, row in enumerate(rows):
+        if number % ROWS_BETWEEN_STOP_CHECKS == 0 and should_stop():
+            raise ScanCancelled("The comparison was cancelled.")
+        files[path_inside(folder, join(row["folder"], row["name"])) or ""] = _File(row["content_id"], row["size"])
+    return files
+
+
+def _places_of_contents(files: dict[str, _File], without: dict[str, _File] | None = None) -> dict[int, list[str]]:
+    """{content: its places}, sorted. Places that are also in `without` are left out."""
+    places = defaultdict(list)
+    for path in sorted(files):
+        if without is None or path not in without:
+            places[files[path].content_id].append(path)
+    return dict(places)
+
+
+def _doubts(db: sqlite3.Connection, *folders: tuple[Root, str, Location]) -> list[str]:
+    """Why something can be different by now."""
+    doubts = doubts_about_places(db, list(dict.fromkeys(root.name for root, _, _ in folders)))
+    for root, path, place in folders:
+        unreadable = list_unreadable(db, root.id, path)
+        if unreadable:
+            doubts.append(
+                f"{plural(len(unreadable), 'file or folder', 'files or folders')} in {place.label} could not be read, so what is "
+                f"in there is unknown, e.g. {unreadable[0].path} ({unreadable[0].reason})."
+            )
+    return doubts

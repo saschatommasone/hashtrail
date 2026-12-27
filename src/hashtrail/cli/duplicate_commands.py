@@ -1,4 +1,4 @@
-"""Commands about contents that exist more than once: dupes (files), dirs (folders), and cleanup (what could go)."""
+"""Commands about contents that exist more than once: dupes (files), dirs and compare (folders), and cleanup (what could go)."""
 
 import shlex
 from enum import Enum
@@ -9,6 +9,7 @@ import typer
 
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.cleanup import plan_cleanup
+from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, compare_folders
 from hashtrail.analysis.duplicates import DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
@@ -211,6 +212,66 @@ def dirs(
         say(f"{plural(len(pairs), 'pair')} of similar folders{shown_text}.")
         say("Before you delete one of them, check it with: hashtrail covered FOLDER", style="dim")
     say_doubts(doubts, output_format)
+
+
+class Differences(str, Enum):
+    """Which kind of difference `compare` lists."""
+
+    a = "a"
+    b = "b"
+    different = "different"
+    moved = "moved"
+
+
+_KINDS = {Differences.a: ONLY_IN_A, Differences.b: ONLY_IN_B, Differences.different: DIFFERENT, Differences.moved: MOVED}
+
+
+@app.command(rich_help_panel=DUPLICATES)
+def compare(
+    ctx: typer.Context,
+    text_a: Annotated[str, typer.Argument(metavar="FOLDER_A", help="A folder in the catalog: ROOT:PATH, or a normal path.")],
+    text_b: Annotated[str, typer.Argument(metavar="FOLDER_B", help="The other one.")],
+    only: Annotated[
+        Optional[Differences],
+        typer.Option(
+            help="List only one kind: files that are only in A or in B, that are different (another content in the same place), "
+            "or that were moved (the same content in another place)."
+        ),
+    ] = None,
+    limit: LimitOption = 200,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """Compare two folders, file by file. They can be on disks that aren't connected.
+
+    Shows what the last scans have found. Exit code 0: both have the same files in the same places. 1: there are differences.
+    """
+    with catalog_connection(ctx) as db:
+        comparison = compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b))
+    wanted = [it for it in comparison.differences if only is None or it.kind == _KINDS[only]]
+    is_table = output_format is OutputFormat.table
+    shown = wanted[:limit] if limit and is_table else wanted  # programs get everything
+    rows = [
+        {"kind": it.kind, "path_a": it.path_a, "path_b": it.path_b, "size_a": it.size_a, "size_b": it.size_b} for it in shown
+    ]
+    columns = [
+        Column("kind", "What"),
+        Column("path_a", "In A"),
+        Column("path_b", "In B"),
+        Column("size_a", "Size in A", format_size, align_right=True),
+        Column("size_b", "Size in B", format_size, align_right=True),
+    ]
+    if is_table:
+        say(f"A is {comparison.folder_a.label}, B is {comparison.folder_b.label}.")
+        say(comparison.verdict, style="green" if comparison.are_same else "")
+    if rows or not is_table:
+        print_rows(rows, columns, output_format)
+    if is_table and not comparison.are_same:
+        if len(shown) < len(wanted):
+            say(f"The first {len(shown):,} of {len(wanted):,} are shown (--limit 0 shows all).")
+        say(comparison.describe())
+    say_doubts(comparison.doubts, output_format)
+    if not comparison.are_same:
+        raise typer.Exit(1)
 
 
 @app.command(rich_help_panel=DUPLICATES)

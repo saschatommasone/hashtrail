@@ -1,0 +1,134 @@
+"""Tests of comparing two folders."""
+
+import json
+import os
+import random
+
+import pytest
+from typer.testing import CliRunner
+
+from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, Comparison, compare_folders
+from hashtrail.cli import app
+from hashtrail.errors import HashtrailError
+from hashtrail.scan.results import ScanCancelled
+from hashtrail.scan.targets import resolve_location
+
+from helpers import scan_tree, unplug, write_files
+
+
+def scan(db, tmp_path, **roots: dict[str, str]) -> None:
+    for name, files in roots.items():
+        write_files(tmp_path / name, files)
+        scan_tree(db, tmp_path / name, name)
+
+
+def compare(db, a: str, b: str, **options) -> Comparison:
+    return compare_folders(db, *resolve_location(db, a), *resolve_location(db, b), **options)
+
+
+def listed(comparison: Comparison) -> list[tuple]:
+    return [(it.kind, it.path_a, it.path_b) for it in comparison.differences]
+
+
+def test_every_kind_of_difference(db, tmp_path):
+    scan(
+        db,
+        tmp_path,
+        nas={"P/same": "s", "P/x/old name": "moved", "P/edited": "before", "P/mine": "a" * 10, "outside": "no matter"},
+        usb={"same": "s", "new name": "moved", "edited": "after!", "yours": "b"},
+    )
+    result = compare(db, "nas:P", "usb:")
+    assert listed(result) == [
+        (ONLY_IN_A, "mine", None),
+        (ONLY_IN_B, None, "yours"),
+        (DIFFERENT, "edited", "edited"),
+        (MOVED, "x/old name", "new name"),
+    ]
+    assert result.verdict == "Both have something that the other one doesn't have: A 2 contents, B 2 contents."
+    assert result.describe() == "Files: 1 the same, 1 only in A (10 B), 1 only in B (1 B), 1 different, 1 in another place."
+
+
+def test_verdicts(db, tmp_path):
+    scan(db, tmp_path, a={"x": "x", "y": "y"}, b={"x": "x", "y": "y"}, c={"x": "x", "sub/y": "y"}, d={"x": "x"}, e={"x": "x", "y": "y", "empty": ""})
+    assert compare(db, "a:", "b:").verdict == "A and B are the same: 2 files, all in the same places." and compare(db, "a:", "b:").are_same
+    assert "the same contents, but not everything is in the same place" in compare(db, "a:", "c:").verdict
+    assert compare(db, "d:", "a:").verdict == "All of A is also in B. B has 1 content more."
+    assert compare(db, "a:", "d:").verdict == "All of B is also in A. A has 1 content more."
+    with_empty = compare(db, "a:", "e:")
+    assert listed(with_empty) == [(ONLY_IN_B, None, "empty")] and not with_empty.are_same and not with_empty.contents_only_in_b
+
+
+def test_several_copies_of_one_content(db, tmp_path):
+    scan(db, tmp_path, a={"1": "x", "2": "x", "3": "x"}, b={"3": "x", "4": "x"})
+    assert listed(compare(db, "a:", "b:")) == [(MOVED, "1", "4"), (MOVED, "2", "3")]  # nothing is missing
+    assert listed(compare(db, "b:", "a:")) == [(MOVED, "3", "2"), (MOVED, "4", "1")]
+
+
+def test_folders_that_cannot_be_compared(db, tmp_path):
+    scan(db, tmp_path, a={"x/y/1": "1", "z/1": "1"})
+    for one, other in (("a:", "a:x"), ("a:x/y", "a:x"), ("a:x", "a:x")):
+        with pytest.raises(HashtrailError, match="one of them is in the other one"):
+            compare(db, one, other)
+    with pytest.raises(HashtrailError, match="has no files in a:missing"):
+        compare(db, "a:x", "a:missing")
+    assert compare(db, "a:x/y", "a:z").are_same
+    with pytest.raises(ScanCancelled):
+        compare(db, "a:x", "a:z", should_stop=lambda: True)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_disks_that_are_not_connected_and_files_that_are_not_readable(db, tmp_path):
+    scan(db, tmp_path, a={"1": "1"})
+    write_files(tmp_path / "disks/usb", {"1": "1", "secret": "s"})
+    (tmp_path / "disks/usb/secret").chmod(0)
+    scan_tree(db, tmp_path / "disks/usb", "usb")
+    unplug(tmp_path / "disks/usb")
+    result = compare(db, "a:", "usb:")
+    assert result.are_same and "secret" in result.doubts[0]
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_against_the_files_themselves(db, tmp_path, seed):
+    """Whatever is in two folders: each file is mentioned exactly as it is."""
+    rng = random.Random(seed)
+    for root in ("a", "b"):
+        scan(db, tmp_path, **{root: {f"{rng.choice(['', 'x/', 'x/y/'])}{rng.randrange(9)}": f"content {rng.randrange(8)}" for _ in range(12)}})
+    files = {root: {p.relative_to(tmp_path / root).as_posix(): p.read_text() for p in (tmp_path / root).rglob("*") if p.is_file()} for root in "ab"}
+    result = compare(db, "a:", "b:")
+    mentioned = {"a": set(), "b": set()}
+    for it in result.differences:
+        for root, path in (("a", it.path_a), ("b", it.path_b)):
+            mentioned[root] |= {path} - {None}
+        if it.kind == ONLY_IN_A:
+            assert it.path_b is None and files["a"][it.path_a] not in files["b"].values()
+        elif it.kind == ONLY_IN_B:
+            assert it.path_a is None and files["b"][it.path_b] not in files["a"].values()
+        elif it.kind == DIFFERENT:
+            assert it.path_a == it.path_b and files["a"][it.path_a] != files["b"][it.path_b]
+        else:
+            assert it.path_a != it.path_b and files["a"][it.path_a] == files["b"][it.path_b]
+    same = {path for path in files["a"].keys() & files["b"].keys() if files["a"][path] == files["b"][path]}
+    assert result.same_count == len(same)
+    for root in "ab":  # nothing is left out
+        assert mentioned[root] | same == files[root].keys()
+    assert result.contents_only_in_a == len(set(files["a"].values()) - set(files["b"].values()))
+    assert result.contents_only_in_b == len(set(files["b"].values()) - set(files["a"].values()))
+
+
+def test_command(tmp_path):
+    def run(*arguments, exit_code=0):
+        result = CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), *arguments])
+        assert result.exit_code == exit_code, result.output
+        return result.stdout
+
+    for name, files in {"a": {"x": "x", "y": "y", "z": "1"}, "b": {"x": "x", "sub/y": "y", "z": "2"}, "c": {"x": "x"}, "d": {"x": "x"}}.items():
+        write_files(tmp_path / name, files)
+        run("scan", str(tmp_path / name))
+    assert "A and B are the same" in run("compare", "c", str(tmp_path / "d"))
+    answer = run("compare", "a", "b", exit_code=1)
+    assert "A is a:/" in answer and "sub/y" in answer and "1 different" in answer
+    assert "sub/y" not in run("compare", "a", "b", "--only", "different", exit_code=1)
+    assert json.loads(run("compare", "a", "b", "-f", "json", "--only", "moved", exit_code=1)) == [
+        {"kind": "in another place", "path_a": "y", "path_b": "sub/y", "size_a": 1, "size_b": 1}
+    ]
+    assert "The first 1 of 2 are shown" in run("compare", "a", "b", "--limit", "1", exit_code=1)

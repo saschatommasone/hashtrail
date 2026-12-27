@@ -18,6 +18,7 @@ hashtrail scan pool --verify                    # read everything again, find da
 hashtrail dupes --across-roots --min-size 1MB   # duplicate files
 hashtrail dupes --by-folder                     # which folders waste the most space
 hashtrail dirs                                  # similar folders
+hashtrail compare pool:Photos usb:Photos        # what is different in two folders
 hashtrail covered pool:old-backups/2015         # can this folder be deleted?
 hashtrail cleanup usb:old                       # which of its files could go, because a copy stays elsewhere
 hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which you run yourself
@@ -60,6 +61,7 @@ Ctrl-C stops a scan in good order; everything read so far is kept. `-v` shows ev
 |---|---|---|---|
 | all | done | an error, explained on stderr | 2: wrong options |
 | `covered` | every file has a copy that is there right now | a file has no copy, or nothing can be said about it | 3: every file has a copy, but only according to the last scans |
+| `compare` | the same files in the same places | there are differences | |
 | `scan --verify` | every file was read and is unchanged, or was saved normally | a file is damaged, could not be read (also because it is only in the cloud), or disappeared during the scan | |
 | `scan`, `import` | done, also if some files could not be read (they are listed) | | 130: stopped with Ctrl-C |
 

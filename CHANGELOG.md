@@ -5,6 +5,8 @@
 - **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the
   copy that stays, and writes a script that you look through and run yourself. hashtrail still deletes nothing. The script compares each file with its
   copy, byte by byte, right before it moves it to the Trash. See [Many files at once](docs/cleaning-up.md#many-files-at-once).
+- **Compare two folders:** the new page "Compare folders" (and `hashtrail compare FOLDER_A FOLDER_B`) lists what is only in one of them, what is
+  different, and what is in another place. The disks don't have to be connected.
 - **Which folders waste the most space?** The page "Duplicates" can show that now ("by folder", or `hashtrail dupes --by-folder`), so you know where to
   begin cleaning up.
 - **Copy the last few files first:** if a folder can't be deleted because of some files that exist nowhere else, "Copy these first…" on the page "Backup

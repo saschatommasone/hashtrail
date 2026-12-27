@@ -22,6 +22,7 @@ NO_PAIR_SELECTED = "Select a pair to compare its folders A and B."
 class SimilarFoldersPage(SearchPage):
     """The page that lists pairs of folders with the same files."""
 
+    comparison_wanted = pyqtSignal(str, str)  # what is different in these two folders?
     check_wanted = pyqtSignal(str)  # the user wants to know whether this folder (ROOT:PATH) can be deleted
     cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
     copying_wanted = pyqtSignal(str, object)  # what has to be copied from this folder to the other one (its path on the disk)?
@@ -69,14 +70,16 @@ class SimilarFoldersPage(SearchPage):
         layout.addWidget(self.table, stretch=1)
 
         self.pair_label = hint_label(NO_PAIR_SELECTED)
+        self.compare_button = QPushButton("Compare…")
         self.check_a_button = QPushButton("Can A be deleted?")
         self.check_b_button = QPushButton("Can B be deleted?")
-        pair_row = row_of(self.pair_label, self.check_a_button, self.check_b_button)
+        pair_row = row_of(self.pair_label, self.compare_button, self.check_a_button, self.check_b_button)
         pair_row.setStretch(0, 1)
         layout.addLayout(pair_row)
 
         self.watch_filters(self.across_roots, self.within_roots, self.min_overlap, self.by_size, self.include_nested)
         self.table.itemSelectionChanged.connect(self._describe_selected_pair)
+        self.compare_button.clicked.connect(lambda: self._compare(self.table.selected_key()))
         self.check_a_button.clicked.connect(lambda: self._check(self.table.selected_key().folder_a))
         self.check_b_button.clicked.connect(lambda: self._check(self.table.selected_key().folder_b))
         self._describe_selected_pair()
@@ -131,8 +134,8 @@ class SimilarFoldersPage(SearchPage):
 
     def _describe_selected_pair(self) -> None:
         pair: SimilarFolders | None = self.table.selected_key()
-        self.check_a_button.setEnabled(pair is not None)
-        self.check_b_button.setEnabled(pair is not None)
+        for button in (self.compare_button, self.check_a_button, self.check_b_button):
+            button.setEnabled(pair is not None)
         if pair is None:
             self.pair_label.setText(NO_PAIR_SELECTED)
         else:
@@ -142,6 +145,7 @@ class SimilarFoldersPage(SearchPage):
             )
 
     def _add_pair_actions(self, menu: QMenu, pair: SimilarFolders) -> None:
+        menu.addAction("Compare A and B…", lambda: self._compare(pair))
         for name, folder, other_name, other in (("A", pair.folder_a, "B", pair.folder_b), ("B", pair.folder_b, "A", pair.folder_a)):
             menu.addSection(f"Folder {name}")
             menu.addAction(f"Can {name} be deleted?", lambda folder=folder: self._check(folder))
@@ -154,6 +158,9 @@ class SimilarFoldersPage(SearchPage):
                 lambda folder=folder, other=other: self.copying_wanted.emit(folder.label, other.disk_path),
             )
             add_place_actions(menu, self, folder)
+
+    def _compare(self, pair: SimilarFolders) -> None:
+        self.comparison_wanted.emit(pair.folder_a.label, pair.folder_b.label)
 
     def _check(self, folder) -> None:
         self.check_wanted.emit(folder.label)

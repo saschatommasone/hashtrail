@@ -13,7 +13,8 @@ Open the app, or start the window with `hashtrail gui`.
 |---|---|
 | **Roots** | The scanned folders. Add folders (or drag them into the window), scan them again (also automatically), verify, rename or remove them. Scans show percent, speed and time left. Folders added during a scan wait in line. The column "Only in cloud" counts files that aren't on this Mac, so they were not read. "State" shows what is not connected, gone, could not be read, or was not scanned to the end, and disks that don't answer. |
 | **Duplicates** | Files with the same content, the ones that waste the most space first. Or, with "by folder", the folders where cleaning up is worth the most. |
-| **Similar folders** | Folders that are copies of each other, or lie inside another one. "Can A be deleted?" leads to the next page. |
+| **Similar folders** | Folders that are copies of each other, or lie inside another one. "Compare…" and "Can A be deleted?" lead to the next two pages. |
+| **Compare folders** | Two folders, file by file: what is only in one of them, what is different, and what is in another place. Also on disks that aren't connected. You can drag both folders into the window. |
 | **Backup check** | Can I delete a folder? If only a few files are in the way: "Copy these first…" makes [a script for that](cleaning-up.md#when-a-few-files-have-to-be-copied-first). Which files have no backup? Which files got lost? |
 | **Clean up** | Which files of a folder could go, because a copy of them stays somewhere else? hashtrail writes a script that you look through and run yourself. See [Many files at once](cleaning-up.md#many-files-at-once). |
 | **Find a file** | By name, size or date: files on all disks, also on those that aren't connected, and files that are gone. And: where else is this file? Drag a file into the window to see every place where it is, or was, under any name. Connected disks are looked at right now. |
@@ -92,7 +93,7 @@ it didn't work. Click it to see all backups, to make one now, or to choose a fol
 ## Handy
 
 - Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
-- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘9 switch between the pages, ⌘B shows the backups of the
+- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘9 and ⌘0 switch between the pages, ⌘B shows the backups of the
   catalog, and ⌘L shows below every page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
 - When you look for a file, every word you type has to be in its name or in the names of the folders above it: `norway jpg` finds
   `Photos/Norway/IMG 1.jpg`. With `*` or `?`, a word stands for the whole name: `*.jpg`, `IMG_202?.*`. ⌘F leads to the search field.

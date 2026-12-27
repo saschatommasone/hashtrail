@@ -31,6 +31,7 @@ from hashtrail.gui.dialogs import confirm, show_busy, show_error
 from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
 from hashtrail.gui.pages.backup_check_page import BackupCheckPage
 from hashtrail.gui.pages.cleanup_page import CleanupPage
+from hashtrail.gui.pages.compare_page import ComparePage
 from hashtrail.gui.pages.duplicates_page import DuplicatesPage
 from hashtrail.gui.pages.find_file_page import FindFilePage
 from hashtrail.gui.pages.history_page import HistoryPage
@@ -74,6 +75,7 @@ class MainWindow(QMainWindow):
         self.roots_page = RootsPage(self.session)
         self.duplicates_page = DuplicatesPage(self.session)
         self.similar_folders_page = SimilarFoldersPage(self.session)
+        self.compare_page = ComparePage(self.session)
         self.backup_check_page = BackupCheckPage(self.session)
         self.cleanup_page = CleanupPage(self.session)
         self.find_file_page = FindFilePage(self.session)
@@ -84,6 +86,7 @@ class MainWindow(QMainWindow):
             "Roots": self.roots_page,
             "Duplicates": self.duplicates_page,
             "Similar folders": self.similar_folders_page,
+            "Compare folders": self.compare_page,
             "Backup check": self.backup_check_page,
             "Clean up": self.cleanup_page,
             "Find a file": self.find_file_page,
@@ -102,6 +105,8 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentRow(0)
         self.similar_folders_page.check_wanted.connect(self.check_folder)
         self.duplicates_page.check_wanted.connect(self.check_folder)
+        self.compare_page.check_wanted.connect(self.check_folder)
+        self.similar_folders_page.comparison_wanted.connect(self.compare_folders)
         self.duplicates_page.details_wanted.connect(self.look_up_file)
         for page in (self.duplicates_page, self.similar_folders_page, self.backup_check_page.folder_tab):
             page.cleanup_wanted.connect(self.clean_up_folder)
@@ -191,7 +196,7 @@ class MainWindow(QMainWindow):
 
         view_menu = self.menuBar().addMenu("View")
         for number, (title, page) in enumerate(self._pages.items(), start=1):
-            add(view_menu, title, lambda page=page: self.show_page(page), f"Ctrl+{number}")
+            add(view_menu, title, lambda page=page: self.show_page(page), f"Ctrl+{number % 10}")  # the tenth has a 0
         view_menu.addSeparator()
         self.activity_action = add(view_menu, "Activity log", self._toggle_activity, "Ctrl+L")
         self.activity_action.setCheckable(True)
@@ -219,6 +224,11 @@ class MainWindow(QMainWindow):
         """Answer on the page "Backup check" whether a folder can be deleted."""
         self.show_page(self.backup_check_page)
         self.backup_check_page.check_folder(folder)
+
+    def compare_folders(self, folder_a: str, folder_b: str) -> None:
+        """Show on the page "Compare folders" what is different in these two."""
+        self.show_page(self.compare_page)
+        self.compare_page.look_up(folder_a, folder_b)
 
     def clean_up_folder(self, folder: str, keep: str) -> None:
         """Show on the page "Clean up" what could go from a folder, if there is a copy in `keep` ("": anywhere else)."""

@@ -4,8 +4,8 @@ Install it with `pip install -e '.[gui]'` and start it with `hashtrail gui` or `
 
     app.py              starts the application
     main_window.py      the window: navigation, pages, menus, activity log, choice of catalog
-    pages/              one module per page: roots, duplicates, similar folders, backup check,
-                        clean up, find a file, history, logs, import. search_page.py is what the
+    pages/              one module per page: roots, duplicates, similar folders, compare folders,
+                        backup check, clean up, find a file, history, logs, import. search_page.py is what the
                         pages share that search the catalog again whenever a filter is changed.
                         file_search_tab.py is a part of the page for finding files.
     session.py          what the pages share: the catalog file and background jobs
