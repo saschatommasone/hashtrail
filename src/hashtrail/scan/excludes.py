@@ -19,7 +19,13 @@ from hashtrail.catalog.database import catalog_file
 from hashtrail.catalog.lock import lock_file_for
 from hashtrail.catalog.roots import Root, set_root_excludes
 from hashtrail.scan.targets import path_as_on_disk
-from hashtrail.settings import background_error_file_for, background_status_file_for, log_file_for
+from hashtrail.settings import (
+    background_error_file_for,
+    background_status_file_for,
+    backup_folders_next_to,
+    backup_status_file_for,
+    log_file_for,
+)
 
 DEFAULT_EXCLUDE_PATTERNS = (
     # NAS housekeeping: thumbnails, recycle bins, snapshots
@@ -108,9 +114,10 @@ def rules_for_root(
 
 
 def own_files(db: sqlite3.Connection) -> set[str]:
-    """The paths of hashtrail's own files. They change during a scan, so scans skip them."""
+    """The paths of hashtrail's own files, and of its folders with backups. They change by themselves, so scans skip them."""
     catalog = path_as_on_disk(catalog_file(db))
     files = [catalog, lock_file_for(catalog), log_file_for(catalog)]
     files += [background_status_file_for(catalog), background_error_file_for(catalog)]
+    files += [backup_status_file_for(catalog), *backup_folders_next_to(catalog)]
     files += [catalog.with_name(catalog.name + suffix) for suffix in ("-wal", "-shm")]  # SQLite's helpers
     return {str(file) for file in files}

@@ -36,6 +36,7 @@ class Colors:
     sidebar: str
     sidebar_text: str
     sidebar_selected: str
+    sidebar_bad: str  # the sidebar is always dark, so this is a lighter one
 
     def muted_text_color(self) -> QColor:
         """For text that is painted by hand, where the style sheet has no influence."""
@@ -57,6 +58,7 @@ LIGHT = Colors(
     sidebar="#1c2130",
     sidebar_text="#b4bccb",
     sidebar_selected="#2c3446",
+    sidebar_bad="#fb923c",
 )
 
 DARK = Colors(
@@ -74,6 +76,7 @@ DARK = Colors(
     sidebar="#0f1115",
     sidebar_text="#a2aaba",
     sidebar_selected="#252a35",
+    sidebar_bad="#fb923c",
 )
 
 
@@ -118,6 +121,12 @@ def style_sheet(c: Colors) -> str:
         margin: 6px 18px 18px 18px;
     }}
     QPushButton#SidebarButton:hover {{ color: #ffffff; }}
+    QPushButton#SidebarLink {{
+        background: transparent; color: {c.sidebar_text}; border: none; border-radius: 0; font-size: 11px;
+        padding: 0 25px; text-align: left; text-decoration: underline;
+    }}
+    QPushButton#SidebarLink:hover {{ color: #ffffff; }}
+    QPushButton#SidebarLink[tone="bad"] {{ color: {c.sidebar_bad}; }}
 
     QLabel#PageTitle {{ font-size: 24px; font-weight: 600; }}
     QLabel#Hint {{ color: {c.muted_text}; }}

@@ -31,6 +31,7 @@ PROBLEM_EVENTS = frozenset(
         "background.failed",
         "background.folder_not_readable",
         "background.status_not_written",
+        "backup.failed",
     }
 )
 BROKEN_LINE = "broken line"  # the event of a line that can't be understood, e.g. after a power failure

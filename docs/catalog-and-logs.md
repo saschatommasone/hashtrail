@@ -11,10 +11,13 @@ button "Show log file in Finder" on the page "Logs" leads there.)
 | `hashtrail.log.jsonl` | the log: what hashtrail has done |
 | `catalog.db.lock` | takes care that only one scan or import at a time writes to the catalog. Reading always works. |
 | `catalog-….db` | copies of the catalog, see below |
+| `hashtrail.backups` | a folder with the [backups](#backups) of the catalog and the log |
+| `catalog.db.backups.json` | where the backups are, and when the last one was made |
 | `hashtrail.background.json` | only for scans with a closed window: when hashtrail looked last, and what didn't work |
 | `hashtrail.background-errors.txt` | the same: empty, unless something unexpected happens |
 
-If hashtrail is killed while it saves a copy or an export, a file `hashtrail-….unfinished` stays there: you can delete it.
+If hashtrail is killed while it saves a copy or an export, a file `hashtrail-….unfinished` stays there: you can delete it. (A folder with this name
+is an unfinished backup. It is deleted with the next one, after a day.)
 
 > [!IMPORTANT]
 > The catalog and the log contain the names of all files in the folders you have scanned. Don't give them to anybody, and don't attach them to
@@ -34,20 +37,40 @@ hashtrail never deletes history or logs. There is no time limit, and nothing get
 - Before the format of the catalog changes in a new version of hashtrail, it is copied in the same way.
 - Which files could not be read, the catalog only knows for the last scan. For earlier ones, it is in the log.
 
-## Backing it up
+## Backups
 
-A disk can break, and the history can't be rebuilt. So back up both files from time to time:
+hashtrail makes a backup of the catalog and the log by itself: once a day, if something was scanned or imported since the last one. Each one is a
+folder with both files, e.g. `hashtrail.backups/2026-01-31-154933`.
+
+**Choose a folder on another disk for them.** At first, they are next to the catalog. That helps if something goes wrong with it, but not if the disk
+breaks, and the history can't be rebuilt. In the window: click "Last backup: …" below the pages, then "Choose another folder…". On the command line:
 
 ```bash
-sqlite3 ~/.hashtrail/catalog.db ".backup catalog-backup.db"
-cp ~/.hashtrail/hashtrail.log.jsonl log-backup.jsonl
+hashtrail backup --folder /Volumes/usb-disk     # from now on, keep them in /Volumes/usb-disk/hashtrail.backups
+hashtrail backup                                # list them, and say if something is wrong
+hashtrail backup now                            # make one right now
+hashtrail backup off                            # don't make any by itself
 ```
 
-That works at any time, also during a scan. Don't just copy `catalog.db` like the log while hashtrail is running, or if there is a
-`catalog.db-wal` next to it: that holds changes which aren't in `catalog.db` yet.
+- **They can't be in a folder that you have scanned**, because hashtrail never writes there. If you have scanned a whole disk, choose another one.
+- If the disk isn't connected when it is time for a backup, the window says so, and hashtrail tries again later. A scan never fails because of that.
+- Every backup is checked before it counts: if the catalog is damaged, no backup is made of it, and the older ones stay.
+- Several computers can use the same folder, e.g. on a NAS. Each gets a subfolder of its own. (Whoever can open that folder can see the names of all
+  your files.)
 
-**To go back to a copy**, close hashtrail (and if scans also run with a closed window: `hashtrail background off`, as one may be running right
-now). Move `catalog.db` together with `catalog.db-wal` and `catalog.db-shm` (if they are there) to another folder, and put the copy in its place.
+**Which ones are kept:** the 5 newest ones, and the last one of each of the last 3 months. An older one is only deleted if a newer one has everything
+that is in it: every scan, every version of a file, and the whole log. hashtrail compares them before. So if you have removed a root, have deleted the
+log, or have begun a new catalog, the last backup from before that stays forever. Backups with something of your own in them are left alone, too.
+A backup needs about 230 bytes for each file in the catalog, that is 23 MB for 100,000 files, plus the log.
+
+**To look at a backup,** right-click it in the list and choose "Open it to look at it", or: `hashtrail --catalog BACKUP/catalog.db scans`.
+
+**To go back to one,** close hashtrail (and if scans also run with a closed window: `hashtrail background off`, as one may be running right now). Move
+`catalog.db` together with `catalog.db-wal` and `catalog.db-shm` (if they are there) to another folder, and copy the `catalog.db` of the backup to its
+place. If the log is lost, too, copy it as well.
+
+To copy the catalog yourself, use `sqlite3 ~/.hashtrail/catalog.db ".backup copy.db"`. That works at any time, also during a scan. Don't just copy the
+file while hashtrail is running, or if there is a `catalog.db-wal` next to it: that holds changes which aren't in `catalog.db` yet.
 
 If the catalog is damaged, hashtrail says so and stops. If the disk with the catalog is full, a scan stops, too; what it stored before stays.
 

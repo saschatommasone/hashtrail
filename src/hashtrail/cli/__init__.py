@@ -12,7 +12,7 @@ command-line layer.
     duplicate_commands.py  dupes, dirs: files and folders that exist more than once
     backup_commands.py     covered, unique, lost: is the data safe?
     history_commands.py    diff, history, where: what changed, and when
-    catalog_commands.py    roots, scans, export, excludes, schedule, rename, forget: manage the catalog
+    catalog_commands.py    roots, scans, export, excludes, schedule, rename, forget, backup: manage the catalog
     gui_command.py         gui: start the desktop GUI
 """
 

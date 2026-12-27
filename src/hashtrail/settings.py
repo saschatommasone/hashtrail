@@ -1,9 +1,10 @@
-"""Where the catalog and the log file are, unless the user says otherwise.
+"""Where the catalog, the log file and the backups of both are, unless the user says otherwise.
 
 Shared by the command line and the GUI.
 """
 
 import os
+import re
 from pathlib import Path
 
 DEFAULT_CATALOG = Path.home() / ".hashtrail" / "catalog.db"
@@ -11,6 +12,7 @@ CATALOG_ENVIRONMENT_VARIABLE = "HASHTRAIL_CATALOG"
 LOG_FILE_NAME = "hashtrail.log.jsonl"
 BACKGROUND_STATUS_FILE_NAME = "hashtrail.background.json"
 BACKGROUND_ERROR_FILE_NAME = "hashtrail.background-errors.txt"
+BACKUP_FOLDER_NAME = "hashtrail.backups"
 
 
 def default_catalog_path() -> Path:
@@ -31,3 +33,22 @@ def background_error_file_for(catalog_path: Path) -> Path:
 def log_file_for(catalog_path: Path) -> Path:
     """The JSON-lines log file is written next to the catalog."""
     return catalog_path.parent / LOG_FILE_NAME
+
+
+def backup_status_file_for(catalog_path: Path) -> Path:
+    """Where the backups of this catalog are, and how the last one went (see backups.py)."""
+    return catalog_path.with_name(f"{catalog_path.name}.backups.json")
+
+
+def is_backup_folder_name(name: str) -> bool:
+    """True for the name of a folder that only hashtrail's backups are in: "hashtrail.backups", or "hashtrail.backups-2"."""
+    return re.fullmatch(rf"{re.escape(BACKUP_FOLDER_NAME)}(-\d+)?", name) is not None
+
+
+def backup_folders_next_to(catalog_path: Path) -> list[Path]:
+    """The folders with backups that are in the same folder as the catalog."""
+    try:
+        names = os.listdir(catalog_path.parent)
+    except OSError:
+        return []
+    return [catalog_path.with_name(name) for name in sorted(names) if is_backup_folder_name(name)]

@@ -1,0 +1,172 @@
+"""The dialog about the backups of the catalog and the log: which there are, where they are, and making one now."""
+
+from collections.abc import Callable
+from pathlib import Path
+
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QShowEvent
+from PyQt6.QtWidgets import QCheckBox, QDialog, QFileDialog, QHeaderView, QMenu, QPushButton, QVBoxLayout, QWidget
+
+from hashtrail.backups import (
+    KEEP_MONTHS,
+    KEEP_NEWEST,
+    Backup,
+    BackupOverview,
+    back_up,
+    choose_folder,
+    look_at_backups,
+    switch,
+)
+from hashtrail.errors import HashtrailError
+from hashtrail.gui.automatic_backups import AutomaticBackups
+from hashtrail.gui.desktop import file_manager_name
+from hashtrail.gui.dialogs import error_text, show_error, show_on_disk
+from hashtrail.gui.session import LatestSearch, Session
+from hashtrail.gui.tables import DataTable
+from hashtrail.gui.widgets import PathLabel, hint_label, primary_button, row_of, set_tone
+from hashtrail.output import Column
+from hashtrail.timestamps import format_local, to_utc_text
+from hashtrail.units import format_size
+
+ON_SAME_DISK = (
+    "They are on the same disk as the catalog, so they don't help if it breaks. Better choose a folder on another disk. "
+    "hashtrail makes a subfolder in it."
+)
+
+
+class BackupsDialog(QDialog):
+    """Belongs to the window, and is only hidden when it is closed: an answer can still be on its way."""
+
+    catalog_wanted = pyqtSignal(Path)  # the user wants to look at this backup
+
+    def __init__(self, parent: QWidget, session: Session, automatic_backups: AutomaticBackups):
+        super().__init__(parent)
+        self.session = session
+        self._automatic_backups = automatic_backups
+        self._looking = LatestSearch(session)
+        self._folder: Path | None = None
+        self.setWindowTitle("Backups of the catalog and the log")
+        self.resize(760, 520)
+
+        self.is_on = QCheckBox("Make a backup once a day, if something was scanned or imported since the last one")
+        self.is_on.clicked.connect(self._switch)
+        self.summary = hint_label("Looking…")
+        self.problem = hint_label()
+        set_tone(self.problem, "bad")
+        self.folder_label = PathLabel()
+        self.folder_button = QPushButton("Choose another folder…")
+        self.folder_button.clicked.connect(self._choose_folder)
+        self.show_button = QPushButton(f"Show in {file_manager_name()}")
+        self.show_button.clicked.connect(lambda: show_on_disk(self, self._folder))
+        folder_row = row_of(self.folder_label, self.show_button, self.folder_button)
+        folder_row.setStretchFactor(self.folder_label, 1)
+        self.table = DataTable(
+            [
+                Column("made_at", "Backup of", lambda moment: format_local(moment, with_seconds=True)),
+                Column("size", "Size", format_size, align_right=True),
+                Column("name", "Folder"),
+            ],
+            stretch=["name"],
+        )
+        self.table.set_row_menu(self._add_backup_actions)
+        self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        self.now_button = primary_button("Make a backup now")
+        self.now_button.clicked.connect(self._back_up_now)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.close)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(12)
+        layout.addWidget(self.is_on)
+        layout.addWidget(self.summary)
+        layout.addWidget(self.problem)
+        layout.addLayout(folder_row)
+        layout.addWidget(self.table, stretch=1)
+        layout.addWidget(
+            hint_label(
+                f"hashtrail keeps the {KEEP_NEWEST} newest ones, and the last one of each of the last {KEEP_MONTHS} months. An "
+                "older one is only deleted if a newer one has everything that is in it: every scan, and the whole log."
+            )
+        )
+        layout.addLayout(row_of(None, close_button, self.now_button))
+        automatic_backups.changed.connect(self._refresh_if_visible)
+
+    # --- what is shown -----------------------------------------------------------------------
+
+    def showEvent(self, event: QShowEvent) -> None:
+        super().showEvent(event)
+        self.refresh()
+
+    def _refresh_if_visible(self) -> None:
+        if self.isVisible():
+            self.refresh()
+
+    def refresh(self) -> None:
+        self._looking.start(
+            lambda db, report_progress, should_stop: look_at_backups(db),  # in the background: a NAS can take long
+            self._show,
+            on_failure=lambda error: self.summary.setText(error_text(error)),
+        )
+
+    def _show(self, overview: BackupOverview) -> None:
+        self._folder = overview.folder
+        self.is_on.setChecked(overview.is_on)
+        self.summary.setText(f"{overview.what} {ON_SAME_DISK}" if overview.is_on_same_disk else overview.what)
+        self.problem.setText(overview.problem)
+        self.problem.setVisible(bool(overview.problem))
+        self.folder_label.setText(str(overview.folder))
+        self.table.set_empty_text("" if overview.problem else "There is no backup yet.")
+        rows = [
+            {"made_at": to_utc_text(backup.made_at), "size": backup.size, "name": backup.folder.name}
+            for backup in overview.backups
+        ]
+        self.table.set_rows(rows, keys=overview.backups)
+
+    def _add_backup_actions(self, menu: QMenu, backup: Backup) -> None:
+        menu.addAction(f"Show in {file_manager_name()}", lambda: show_on_disk(self, backup.folder))
+        menu.addAction("Open it to look at it", lambda: self._open(backup))
+
+    def _open(self, backup: Backup) -> None:
+        self.close()
+        self.catalog_wanted.emit(backup.catalog)
+
+    # --- changing something ------------------------------------------------------------------
+
+    def _switch(self) -> None:
+        try:
+            switch(self.session.catalog_path, self.is_on.isChecked())
+        except HashtrailError as error:
+            show_error(self, error)
+        self._automatic_backups.changed.emit()
+        self._automatic_backups.look()
+
+    def _choose_folder(self) -> None:
+        chosen = QFileDialog.getExistingDirectory(self, "Where shall the backups be?")
+        if chosen:
+            self._carry_out(lambda db: choose_folder(db, Path(chosen)))
+
+    def _back_up_now(self) -> None:
+        self._carry_out(back_up)
+
+    def _carry_out(self, action: Callable) -> None:
+        """Make a backup in the background. Meanwhile, nothing else can be chosen here."""
+        self._enable_buttons(False)
+        self.problem.hide()
+        self.summary.setText("Making a backup…")
+
+        def finish(error: Exception | None) -> None:
+            self._enable_buttons(True)
+            if error is not None:
+                show_error(self, error)
+            self._automatic_backups.changed.emit()
+
+        self.session.run_in_background(
+            lambda db, report_progress, should_stop: action(db),
+            on_success=lambda backup: finish(None),
+            on_failure=finish,
+        )
+
+    def _enable_buttons(self, are_enabled: bool) -> None:
+        for button in (self.now_button, self.folder_button, self.is_on):
+            button.setEnabled(are_enabled)

@@ -82,11 +82,17 @@ What you should know about them:
 - **They only happen in the catalog that the window was opened with**, not in one that you open with "Open other catalog…",
   e.g. to look at an old copy. (That isn't possible during a scan.)
 
+## Backups of the catalog
+
+Once a day, hashtrail saves a copy of its catalog and its log. The line "Last backup: …", at the bottom left, says when it did that, and turns orange if
+it didn't work. Click it to see all backups, to make one now, or to choose a folder on another disk for them, which is better: see
+[Backups](catalog-and-logs.md#backups).
+
 ## Handy
 
 - Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
-- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘8 switch between the pages, and ⌘L shows below every
-  page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
+- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘8 switch between the pages, ⌘B shows the backups of the
+  catalog, and ⌘L shows below every page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
 - Which files could a scan not read, and why? On the page "History", right-click it: "Show what could not be read".
 - Scans can be stopped at any time. The next scan continues from there. (To stop one that runs with a closed window, click
   "Only while it is open".)

@@ -25,6 +25,8 @@ CLAUDE.md
 *.unfinished
 hashtrail.background.json
 hashtrail.background-errors.txt
+hashtrail.backups*/
+*.db.backups.json
 *.lst
 *.sha256
 

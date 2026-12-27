@@ -12,6 +12,8 @@ Install it with `pip install -e '.[gui]'` and start it with `hashtrail gui` or `
     scan_runner.py      runs one or more scans, shows their progress and reports the result
     automatic_scans.py  scans the roots that are due, according to their schedules
     automatic_scans_bar.py  the line about that below the roots, with the switch for the closed window
+    automatic_backups.py  makes a backup of the catalog and the log when it is time for one
+    backups_dialog.py   the dialog about these backups
     widgets.py          building blocks of the pages (choices, cards, progress)
     tables.py           lists that can be sorted, with menus for their rows
     dialogs.py          message boxes and dialogs used by several pages

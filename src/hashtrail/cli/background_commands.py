@@ -15,6 +15,7 @@ from hashtrail.background_scans import (
     scan_what_is_due,
     stop_on_request,
 )
+from hashtrail.backups import back_up_if_due
 from hashtrail.cli.app import COLLECT, app, catalog_connection
 from hashtrail.errors import HashtrailError
 from hashtrail.installation import name_for_macos
@@ -91,9 +92,12 @@ def _other_catalog_of_job(catalog: Path) -> Path | None:
 
 def _run(ctx: typer.Context) -> None:
     """Nobody sees what this prints, so it doesn't print anything. Everything is in the log."""
+    should_stop = stop_on_request()
     try:
         with catalog_connection(ctx) as db:
-            scan_what_is_due(db, should_stop=stop_on_request())
+            scan_what_is_due(db, should_stop)
+            if not should_stop():
+                back_up_if_due(db)  # also if nothing was scanned now: maybe the disk for the backups is back
     except HashtrailError as error:
         log.info("background.failed", error=error.message)
     except Exception:  # not expected: with all details

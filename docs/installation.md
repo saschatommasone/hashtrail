@@ -81,5 +81,6 @@ hashtrail saves a copy of it first, and then upgrades it. After that, an older v
 3. If you have created the [link for the terminal](#the-command-line-of-the-app), delete it: `sudo rm /usr/local/bin/hashtrail`
 
 The catalog with its history and the log stay in the folder `.hashtrail` in your home folder. hashtrail never deletes them.
-If you are sure that you don't need them anymore, delete that folder yourself. A small file with the size and place of the
+If you are sure that you don't need them anymore, delete that folder yourself, and the folder `hashtrail.backups` if you
+have chosen another place for the [backups](catalog-and-logs.md#backups). A small file with the size and place of the
 window stays, too: `~/Library/Preferences/com.hashtrail.hashtrail.plist`.

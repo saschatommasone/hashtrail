@@ -84,7 +84,7 @@ hashtrail covered ~/Pictures/old     # can this folder be deleted?
 | [The command line](docs/command-line.md) | all commands, exit codes for scripts, importing lists of hashes |
 | [Cleaning up safely](docs/cleaning-up.md) | what counts as a copy, what the answers mean, and what hashtrail doesn't notice |
 | [Folders on other machines](docs/other-machines.md) | scanning a NAS or a server over SSH |
-| [The catalog and the logs](docs/catalog-and-logs.md) | where everything is stored, backups of it, searching the logs |
+| [The catalog and the logs](docs/catalog-and-logs.md) | where everything is stored, its automatic backups, searching the logs |
 | [How it works](docs/how-it-works.md) | roots, scans, versions, and what keeps your data safe |
 | [Development](docs/development.md) | a map of the code, the tests, building and releasing the app |
 
@@ -92,7 +92,7 @@ What is new in each version is in the [changelog](CHANGELOG.md).
 
 ## Status
 
-hashtrail is used and tested on a Mac with an Apple chip and macOS 27. More than 700 automatic tests check it, among
+hashtrail is used and tested on a Mac with an Apple chip and macOS 27. More than 800 automatic tests check it, among
 them random changes to files that are compared with a simple calculation of the right answer. Besides, it was tested
 with real disks in five formats, with disks that were unplugged in the middle of a scan, and with programs that were
 killed at random moments.

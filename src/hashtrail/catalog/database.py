@@ -82,12 +82,7 @@ def save_copy(db: sqlite3.Connection, occasion: str) -> Path:
     # Half a copy must not look like a whole one, nor get mixed up with one that another program is saving.
     unfinished = catalog.with_name(f"hashtrail-{uuid.uuid4().hex}.unfinished")
     try:
-        target = sqlite3.connect(unfinished)
-        try:
-            db.backup(target)
-            target.execute("PRAGMA journal_mode = DELETE")  # so that the copy is a single file
-        finally:
-            target.close()
+        write_copy(db, unfinished).close()
         copy = _give_free_name(unfinished, map(catalog.with_name, names))
     except BaseException as error:  # also Ctrl-C
         for file in (unfinished, unfinished.with_name(f"{unfinished.name}-journal")):  # SQLite's helper stays on a full disk
@@ -97,6 +92,21 @@ def save_copy(db: sqlite3.Connection, occasion: str) -> Path:
             raise HashtrailError(f"A copy of the catalog could not be saved in {catalog.parent}: {reason}.") from error
         raise
     log.info("catalog.copied", copy=str(copy))
+    return copy
+
+
+def write_copy(db: sqlite3.Connection, file: Path) -> sqlite3.Connection:
+    """Write the whole catalog as it is now to a new file. Returns the copy, still open: it has to be closed.
+
+    That works at any time, also while another program is scanning. The copy is a single file.
+    """
+    copy = sqlite3.connect(file)
+    try:
+        db.backup(copy)
+        copy.execute("PRAGMA journal_mode = DELETE")  # else, it would need SQLite's helper files next to it
+    except BaseException:
+        copy.close()
+        raise
     return copy
 
 

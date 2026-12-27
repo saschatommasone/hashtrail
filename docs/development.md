@@ -26,7 +26,7 @@ People delete folders because of what hashtrail says. So:
 
 - hashtrail never writes to scanned folders.
 - When in doubt, a check says "Don't delete".
-- History and logs are never deleted or shortened.
+- History and logs are never deleted or shortened. A backup of them is only deleted if a newer one has everything that is in it.
 - Every fixed bug gets a test that fails without the fix.
 - Code should be easy to read and to change: small modules, clear names, comments that say why.
 - The documentation is kept up to date, in plain words. If the window looks different after a change, run
@@ -64,6 +64,8 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/changes.py`, `analysis/file_history.py` | diff, history and where |
 | `export.py`, `importing/manifest.py` | writing and reading lists of hashes (`sha256sum` format) |
 | `gui/` | the window; one module per page in `gui/pages/`, see [`gui/__init__.py`](../src/hashtrail/gui/__init__.py) |
+| `backups.py` | the backups of the catalog and the log: making them, and deleting old ones without losing anything |
+| `settings.py`, `paths.py`, `timestamps.py` | where hashtrail's own files are; how names and times are written in the catalog |
 | `errors.py`, `output.py`, `units.py` | error messages with hints, tables/CSV/JSON, "1.2 GB" and the like |
 | `logging_setup.py`, `log_search.py` | structured logging (structlog), and searching the log file |
 | `keep_awake.py` | no falling asleep during a scan |
@@ -74,6 +76,8 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
   also if the root is extended or moved, if scans are stopped, and on disks that give the inode numbers of deleted files to new ones.
 - [`test_against_brute_force.py`](../tests/test_against_brute_force.py) compares every analysis with a simple and slow calculation from the files themselves,
   after random changes.
+- [`test_backups.py`](../tests/test_backups.py) removes roots, deletes the log, begins new catalogs and goes back to old ones, all at random, and checks
+  that whatever was in a backup of the catalog once is always in one of them.
 
 GitHub runs all tests after every push (see [`tests.yml`](../.github/workflows/tests.yml)). The tests of the window are skipped if PyQt6 isn't installed.
 

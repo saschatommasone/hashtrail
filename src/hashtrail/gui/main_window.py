@@ -22,7 +22,10 @@ from PyQt6.QtWidgets import (
 )
 
 from hashtrail import __version__
+from hashtrail.backups import describe_last_backup
 from hashtrail.errors import HashtrailError
+from hashtrail.gui.automatic_backups import AutomaticBackups
+from hashtrail.gui.backups_dialog import BackupsDialog
 from hashtrail.gui.dialogs import confirm, show_busy, show_error
 from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
 from hashtrail.gui.pages.backup_check_page import BackupCheckPage
@@ -34,7 +37,7 @@ from hashtrail.gui.pages.logs_page import LogsPage
 from hashtrail.gui.pages.roots_page import RootsPage
 from hashtrail.gui.pages.similar_folders_page import SimilarFoldersPage
 from hashtrail.gui.session import Session
-from hashtrail.gui.widgets import dropped_paths
+from hashtrail.gui.widgets import dropped_paths, set_tone
 from hashtrail.logging_setup import configure_logging
 from hashtrail.settings import log_file_for
 
@@ -61,6 +64,9 @@ class MainWindow(QMainWindow):
         self.session = Session(catalog_path)
         self._log_handler = GuiLogHandler()
         self._start_logging()
+        self.automatic_backups = AutomaticBackups(self.session)
+        self.backups_dialog = BackupsDialog(self, self.session, self.automatic_backups)
+        self.backups_dialog.catalog_wanted.connect(self.open_catalog)
 
         self.roots_page = RootsPage(self.session)
         self.duplicates_page = DuplicatesPage(self.session)
@@ -125,6 +131,11 @@ class MainWindow(QMainWindow):
         self._catalog_label = QLabel()
         self._catalog_label.setObjectName("SidebarFooter")
         self._catalog_label.setWordWrap(True)
+        self.backups_link = QPushButton()
+        self.backups_link.setObjectName("SidebarLink")
+        self.backups_link.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.backups_link.setToolTip("Backups of the catalog and the log")
+        self.backups_link.clicked.connect(self.backups_dialog.open)
         other_catalog_button = QPushButton("Open other catalog…")
         other_catalog_button.setObjectName("SidebarButton")
         other_catalog_button.clicked.connect(self.choose_catalog)
@@ -135,8 +146,11 @@ class MainWindow(QMainWindow):
         layout.addWidget(title)
         layout.addWidget(self.navigation, stretch=1)
         layout.addWidget(self._catalog_label)
+        layout.addWidget(self.backups_link)
         layout.addWidget(other_catalog_button)
         self._show_catalog_name()
+        self._show_last_backup()
+        self.automatic_backups.changed.connect(self._show_last_backup)
         return sidebar
 
     def _make_activity_panel(self) -> QWidget:
@@ -163,6 +177,7 @@ class MainWindow(QMainWindow):
         add(roots_menu, "Scan all", self._on_roots_page(self.roots_page.scan_all_roots), "Ctrl+Shift+R")
         roots_menu.addSeparator()
         add(roots_menu, "Open other catalog…", self.choose_catalog, "Ctrl+O")
+        self.backups_action = add(roots_menu, "Backups of the catalog…", self.backups_dialog.open, "Ctrl+B")
 
         view_menu = self.menuBar().addMenu("View")
         for number, (title, page) in enumerate(self._pages.items(), start=1):
@@ -241,24 +256,38 @@ class MainWindow(QMainWindow):
             "Catalogs (*.db);;All files (*)",
             options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is opened, not replaced
         )
-        if not chosen:
-            return
+        if chosen:
+            self.open_catalog(Path(chosen))
+
+    def open_catalog(self, path: Path) -> None:
+        """Show another catalog. If that isn't possible, say why, and stay with this one."""
         try:
-            self.session.open_other_catalog(Path(chosen))
+            self.session.open_other_catalog(path)
         except (HashtrailError, sqlite3.Error) as error:
             show_error(self, error)
             return
         self._start_logging()
         self._show_catalog_name()
+        self._show_last_backup()
+        self.backups_action.setEnabled(not self.session.shows_other_catalog())
 
     def _start_logging(self) -> None:
         """Log to the terminal, to the JSON file next to the catalog, and to the activity panel."""
         configure_logging(log_file_for(self.session.catalog_path), extra_handlers=[self._log_handler])
 
     def _show_catalog_name(self) -> None:
+        """A backup has the same name as the catalog itself, but it is in another folder. So that is shown, too."""
         path = self.session.catalog_path
-        self._catalog_label.setText(f"Catalog\n{path.name}")
+        is_other = self.session.shows_other_catalog()
+        self._catalog_label.setText(f"Other catalog\n{path.parent.name}/{path.name}" if is_other else f"Catalog\n{path.name}")
         self._catalog_label.setToolTip(str(path))
+
+    def _show_last_backup(self) -> None:
+        """There are no backups of a catalog that is only opened to look at it."""
+        text, has_problem = describe_last_backup(self.session.catalog_path)
+        self.backups_link.setText(text)
+        set_tone(self.backups_link, "bad" if has_problem else "neutral")
+        self.backups_link.setVisible(not self.session.shows_other_catalog())
 
     # --- opening and closing the window ------------------------------------------------------
 
@@ -284,6 +313,7 @@ class MainWindow(QMainWindow):
             event.ignore()
             return
         self.roots_page.automatic_scans.stop()
+        self.automatic_backups.stop()
         if self._settings is not None:
             self._settings.setValue("geometry", self.saveGeometry())
             self._settings.setValue("activity_visible", self.activity_action.isChecked())

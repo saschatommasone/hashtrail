@@ -1,4 +1,4 @@
-"""Commands that show and manage what the catalog holds: roots, scans, export, excludes, schedule, rename, forget."""
+"""Commands that show and manage what the catalog holds: roots, scans, export, excludes, schedule, rename, forget, backup."""
 
 import shlex
 import sqlite3
@@ -10,6 +10,7 @@ from typing import Annotated, Optional
 import structlog
 import typer
 
+from hashtrail.backups import back_up, back_up_if_due, choose_folder, look_at_backups, switch
 from hashtrail.catalog.lock import catalog_lock
 from hashtrail.catalog.roots import (
     describe_state,
@@ -25,12 +26,14 @@ from hashtrail.catalog.scans import list_scans, resolve_scan_reference
 from hashtrail.catalog.unreadable import list_unreadable, problems_first
 from hashtrail.cli.app import CATALOG, app, catalog_connection
 from hashtrail.cli.options import FormatOption
+from hashtrail.errors import HashtrailError
 from hashtrail.export import snapshot_files, write_manifest, write_manifest_file
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside
 from hashtrail.paths import location
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
 from hashtrail.scan.schedule import SCHEDULES, describe_schedule, is_due
-from hashtrail.timestamps import format_local
+from hashtrail.scan.targets import local_path
+from hashtrail.timestamps import format_local, to_utc_text
 from hashtrail.units import format_count, format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -40,6 +43,14 @@ RootArgument = Annotated[str, typer.Argument(metavar="ROOT", help="Name of the r
 NOTHING_SCANNED = "The catalog is empty. Scan a folder first, e.g.: hashtrail scan ~/Pictures"
 
 Schedule = Enum("Schedule", {name: name for name in (*SCHEDULES, "off")}, type=str)  # what can be typed
+
+
+class Backups(str, Enum):
+    """What `hashtrail backup` can be told to do."""
+
+    now = "now"
+    on = "on"
+    off = "off"
 
 
 @app.command(rich_help_panel=CATALOG)
@@ -228,3 +239,50 @@ def forget(
     say(f"{root.name} is no longer in the catalog. Its files were not touched.")
     if copy is not None:
         say(f"Its history is in {copy}. To see it: hashtrail --catalog {shlex.quote(str(copy))} scans", style="dim")
+
+
+@app.command(rich_help_panel=CATALOG)
+def backup(
+    ctx: typer.Context,
+    what: Annotated[
+        Optional[Backups],
+        typer.Argument(metavar="[now|on|off]", help="Make a backup now, or switch the automatic ones on or off. Else, list them."),
+    ] = None,
+    folder: Annotated[
+        Optional[str], typer.Option(help="Keep the backups in this folder from now on, best on another disk. It gets a subfolder.")
+    ] = None,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """List the backups of the catalog and the log, make one, or choose where they are.
+
+    hashtrail makes one by itself once a day, after a scan or an import. To look at one of them:
+    hashtrail --catalog BACKUP/catalog.db scans
+    """
+    if folder is not None and what is Backups.off:
+        raise HashtrailError("Either choose a folder for the backups, or switch them off.")
+    with catalog_connection(ctx) as db:
+        if folder is not None or what is Backups.now:
+            made = back_up(db) if folder is None else choose_folder(db, local_path(folder))
+            say(f"The catalog and the log are saved in {made.folder} ({format_size(made.size)}).")
+            return
+        if what is not None:
+            switch(ctx.obj.catalog_path, is_on=what is Backups.on)
+            back_up_if_due(db)  # a problem is shown below
+        overview = look_at_backups(db)
+    rows = [{"made_at": to_utc_text(it.made_at), "size": it.size, "folder": str(it.folder)} for it in overview.backups]
+    columns = [
+        Column("made_at", "Backup of", format_local),
+        Column("size", "Size", format_size, align_right=True),
+        Column("folder", "Folder"),
+    ]
+    if rows or output_format is not OutputFormat.table:
+        print_rows(rows, columns, output_format)
+    if output_format is OutputFormat.table:
+        say(f"{overview.when} {overview.what}")
+        if overview.problem:
+            say(f"- {overview.problem}", style="yellow")
+        if overview.is_on_same_disk:
+            say(
+                "- They are on the same disk as the catalog, so they don't help if it breaks. To keep them on another one: "
+                "hashtrail backup --folder FOLDER"
+            )

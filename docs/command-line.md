@@ -32,6 +32,8 @@ hashtrail excludes pool --add '*.tmp'           # names that scans skip
 hashtrail rename pool nas                       # give a root another name
 hashtrail forget pool                           # remove a root from the catalog (not its files; its history is kept)
 hashtrail export pool --at 2026-01-31 -o pool-then.sha256   # all hashes, as they were then
+hashtrail backup                                # the backups of the catalog and the log
+hashtrail backup --folder /Volumes/usb-disk     # keep them on another disk
 
 hashtrail scan old-copy --allow-mass-removal    # you have deleted this whole folder: record that
 hashtrail gui                                   # open the window

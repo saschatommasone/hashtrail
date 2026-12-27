@@ -39,7 +39,8 @@ that.
 
 ## What keeps your data safe
 
-- hashtrail never changes or deletes your files; it only reads them.
+- hashtrail never changes or deletes your files; it only reads them. It also doesn't write anything else to the folders that you scan.
+- It makes [backups](catalog-and-logs.md#backups) of its own catalog and log, once a day.
 - A folder or file that can't be read is not counted as deleted. It is remembered, and shown by `hashtrail roots --unreadable`. If macOS protects a
   folder, see [What macOS asks](installation.md#what-macos-asks).
 - If more than 10% of the files (and at least 100) are missing, or if not a single file is left, a scan stops before it changes anything, because that

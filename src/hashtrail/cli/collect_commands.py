@@ -10,6 +10,7 @@ import structlog
 import typer
 
 from hashtrail.analysis.file_history import describe_copies
+from hashtrail.backups import back_up_if_due
 from hashtrail.catalog.roots import get_root, root_summaries
 from hashtrail.catalog.unreadable import describe_unreadable, hints_for, problems_first
 from hashtrail.cli.app import COLLECT, app, catalog_connection
@@ -100,8 +101,16 @@ def scan(
         else:
             address = address_to_scan(db, folder)
             all_is_well = _scan_and_report(ctx, db, address, {**options, "root_name": root, "allow_relocation": moved})
+        _back_up(db)
     if not all_is_well:
         raise typer.Exit(1)
+
+
+def _back_up(db: sqlite3.Connection) -> None:
+    """Make a backup of the catalog, if it is time for one. Only a problem is worth mentioning."""
+    problem = back_up_if_due(db)
+    if problem:
+        say_aside(f"{problem} (See: hashtrail backup)", style="yellow")
 
 
 def _refuse_missing_folder(folder: str) -> None:
@@ -236,6 +245,7 @@ def import_command(
             use_default_excludes=default_excludes,
             allow_mass_removal=allow_mass_removal,
         )
+        _back_up(db)
     for result in results:
         say(f"{Path(result.source).name}: {result.stats.describe()}, imported into {result.root_name}.")
         for note in result.notes:

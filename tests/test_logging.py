@@ -66,6 +66,7 @@ def test_changes_of_a_root_are_logged_once_wherever_they_come_from(tmp_path, log
         "root.created",
         "scan.started",
         "scan.finished",
+        "backup.finished",
         "root.excludes_changed",
         "root.renamed",
         "export.finished",
@@ -73,8 +74,8 @@ def test_changes_of_a_root_are_logged_once_wherever_they_come_from(tmp_path, log
         "catalog.copied",
         "root.removed",
     ]
-    assert (logged[4]["root"], logged[4]["new_name"]) == ("data", "laptop")
-    assert logged[5]["output"] == "stdout" and logged[6]["output"].endswith("list.sha256")
+    assert (logged[5]["root"], logged[5]["new_name"]) == ("data", "laptop")
+    assert logged[6]["output"] == "stdout" and logged[7]["output"].endswith("list.sha256")
     removed = logged[-1]  # says what is gone, and where its history is now
     assert (removed["root"], removed["folder"], removed["files"], removed["scans"]) == ("laptop", str((tmp_path / "data").resolve()), 1, 1)
     assert Path(removed["history"]).is_file()
