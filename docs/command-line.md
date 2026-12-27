@@ -23,9 +23,13 @@ hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
 
+hashtrail find invoice 2024                      # files by name, on all disks, also on those that aren't connected
+hashtrail find '*.mov' --min-size 1GB --until 2020   # or by size and date
+hashtrail find letter --gone                    # also files that are gone
+hashtrail where ~/Downloads/a.jpg               # every place this content is, or was
+
 hashtrail diff pool                             # what the latest scan changed
 hashtrail history pool:Photos/2019/a.jpg        # every version of a file
-hashtrail where ~/Downloads/a.jpg               # every place this content is, or was
 
 hashtrail roots                                 # what is in the catalog
 hashtrail roots --unreadable                    # files that couldn't be read

@@ -58,6 +58,11 @@ def parse_location(text: str) -> tuple[str, str]:
     return root_name, catalog_name(path.strip("/"))
 
 
+def comparable(text: str) -> str:
+    """For searching: the same text for "Übung", however its umlaut is written, "übung" and "ÜBUNG"."""
+    return unicodedata.normalize("NFC", text).casefold()
+
+
 def catalog_name(name: str) -> str:
     """The form in which a file name (or a whole path) is stored in the catalog.
 

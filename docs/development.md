@@ -63,6 +63,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/disk_check.py` | looks at the disks right now, for the backup check, for cleaning up, and for the places of a file: are the copies still there, and still the same? |
 | `analysis/backup_checks.py` | files without a backup, and lost files |
 | `analysis/blind_spots.py` | what the catalog can't know: reasons to doubt an answer |
+| `analysis/file_search.py` | finding files by name, size or date |
 | `analysis/changes.py`, `analysis/file_history.py` | diff, history and where |
 | `export.py`, `importing/manifest.py` | writing and reading lists of hashes (`sha256sum` format) |
 | `gui/` | the window; one module per page in `gui/pages/`, see [`gui/__init__.py`](../src/hashtrail/gui/__init__.py) |

@@ -182,10 +182,10 @@ def style_sheet(c: Colors) -> str:
     QMenu::item:disabled {{ color: {c.muted_text}; }}
 
     QDialogButtonBox {{ button-layout: {BUTTON_LAYOUT}; }}
-    QLineEdit, QComboBox {{
+    QLineEdit, QComboBox, QDateEdit {{
         background: {c.surface}; border: 1px solid {c.border}; border-radius: 7px; padding: 5px 8px;
     }}
-    QLineEdit:focus, QComboBox:focus {{ border-color: {c.accent}; }}
+    QLineEdit:focus, QComboBox:focus, QDateEdit:focus {{ border-color: {c.accent}; }}
     QCheckBox {{ spacing: 7px; }}
     QCheckBox::indicator {{
         width: 14px; height: 14px; background: {c.surface}; border: 1px solid {c.muted_text}; border-radius: 4px;
@@ -197,8 +197,8 @@ def style_sheet(c: Colors) -> str:
     QCheckBox::indicator:disabled {{ background: {c.border}; border-color: {c.border}; }}
     QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled {{ background: {c.window}; }}
     QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled, QCheckBox:disabled {{ color: {c.muted_text}; }}
-    QComboBox::drop-down {{ border: none; width: 22px; }}
-    QComboBox::down-arrow {{ image: url("{ICONS}/chevron-down.svg"); width: 10px; height: 6px; }}
+    QComboBox::drop-down, QDateEdit::drop-down {{ border: none; width: 22px; }}
+    QComboBox::down-arrow, QDateEdit::down-arrow {{ image: url("{ICONS}/chevron-down.svg"); width: 10px; height: 6px; }}
     QComboBox QAbstractItemView {{
         background: {c.surface}; border: 1px solid {c.border};
         selection-background-color: {c.selection}; selection-color: {c.text};

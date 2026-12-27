@@ -6,13 +6,13 @@ big, so it is read from its end, and only until enough entries are found.
 
 import json
 import os
-import unicodedata
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
 from hashtrail.catalog.unreadable import is_only_in_cloud
+from hashtrail.paths import comparable
 from hashtrail.timestamps import format_local
 
 BLOCK_SIZE = 256 * 1024  # how many bytes are read at once
@@ -132,7 +132,7 @@ class LogEntry:
         """True if every word occurs in the entry: in its (local) time, or in the name or the value of a field.
 
         A word can also be about one field: "path=2019" finds "Photos/2019/a.jpg". If its value is a number, it
-        has to be the same: "scan_id=7" doesn't find scan 71. For the words, see `_comparable`.
+        has to be the same: "scan_id=7" doesn't find scan 71. For the words, see `comparable`.
         "error" also finds everything that went wrong (see WORDS_FOR_PROBLEMS).
         """
         if not words:
@@ -141,7 +141,7 @@ class LogEntry:
         fields.pop("timestamp", None)  # it is in UTC, which would only confuse
         named_values = " ".join(f"{name}={text}" for name, text in fields.items())
         about_problems = WORDS_FOR_PROBLEMS if self.is_problem else ""
-        text = _comparable(f"{local_time(self.timestamp)} {named_values} {about_problems}")
+        text = comparable(f"{local_time(self.timestamp)} {named_values} {about_problems}")
         return all(self._mentions(word, text) for word in words)
 
     def _mentions(self, word: str, text: str) -> bool:
@@ -151,7 +151,7 @@ class LogEntry:
         value = self.fields[name]
         if isinstance(value, (int, float)):
             return wanted in ("", _as_text(value))
-        return wanted in _comparable(_as_text(value))
+        return wanted in comparable(_as_text(value))
 
 
 # What a search can be narrowed to, apart from words and a root.
@@ -188,7 +188,7 @@ def search_log(
 
     Nothing if there is no log file (yet). If `should_stop` returns True, only what was found until then.
     """
-    words = _comparable(query.text).split()
+    words = comparable(query.text).split()
     is_wanted_kind = KINDS[query.kind] if query.kind else lambda entry: True
     found: list[LogEntry] = []
     try:
@@ -219,11 +219,6 @@ def local_time(timestamp: str) -> str:
 
 def _as_text(value: Any) -> str:
     return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
-
-
-def _comparable(text: str) -> str:
-    """The same text for "Übung", however its umlaut is written, "übung" and "ÜBUNG"."""
-    return unicodedata.normalize("NFC", text).casefold()
 
 
 def _lines_from_the_end(file: BinaryIO) -> Iterator[tuple[int, bytes]]:

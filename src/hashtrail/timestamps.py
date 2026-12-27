@@ -4,7 +4,9 @@ The catalog stores points in time as ISO 8601 text in UTC, e.g. "2026-12-05T14:0
 Text in this format sorts in time order, so SQL can compare it directly.
 """
 
-from datetime import date, datetime, time, timezone
+import calendar
+import re
+from datetime import date, datetime, time, timedelta, timezone
 
 from hashtrail.errors import HashtrailError
 
@@ -36,6 +38,49 @@ def parse_moment(text: str) -> datetime:
         raise HashtrailError(
             f"Not a date or time: {text!r}. Use for example 2026-01-31 or 2026-01-31T14:30."
         ) from None
+
+
+def parse_period(text: str) -> tuple[datetime, datetime]:
+    """The first and the last moment of a time given on the command line: a day, "2026-01" for a month, "2026" for a year.
+
+    Also a moment, as for `parse_moment`: then both are the same.
+    """
+    match = re.fullmatch(r"(\d{4})(?:-(\d\d))?(?:-(\d\d))?", text)
+    if match is None:
+        moment = parse_moment(text)
+        return moment, moment
+    year, month, day = (part and int(part) for part in match.groups())
+    try:
+        first = date(year, month or 1, day or 1)
+        last = date(year, month or 12, day or calendar.monthrange(year, month or 12)[1])
+        period = datetime.combine(first, time.min), datetime.combine(last, time.max)
+        for moment in period:
+            to_utc_text(moment)
+        return period
+    except (ValueError, OverflowError, calendar.IllegalMonthError):
+        raise HashtrailError(f"Not a date: {text!r}. Use for example 2026, 2026-01 or 2026-01-31.") from None
+
+
+# --- modification times of files: nanoseconds since 1970 ----------------------------------------
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
+
+def to_nanoseconds(moment: datetime) -> int:
+    """Without a time zone, it is taken as local time."""
+    return (moment.astimezone(timezone.utc) - _EPOCH) // timedelta(microseconds=1) * 1000
+
+
+def from_nanoseconds(number: int | None) -> str | None:
+    """As catalog text. None if it is unknown, or a time that no calendar here knows (some disks have such ones)."""
+    if number is None:
+        return None
+    try:
+        text = to_utc_text(_EPOCH + timedelta(microseconds=number // 1000))
+        format_local(text)
+    except (ValueError, OverflowError):
+        return None
+    return text
 
 
 def format_local(text: str | None, with_seconds: bool = False) -> str:

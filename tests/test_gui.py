@@ -357,7 +357,7 @@ def test_dropped_folders_are_scanned_and_dropped_files_looked_up(window, tmp_pat
     window.receive([tmp_path / "data/a.txt"])
     wait_for_quiet(window)
     assert window.page_stack.currentWidget() is window.find_file_page
-    assert window.find_file_page.places.rowCount() == 2
+    assert window.find_file_page.places_tab.places.rowCount() == 2
 
 
 def drop(widget, *paths):
@@ -382,7 +382,7 @@ def test_pages_pass_on_what_they_cannot_use(window, tmp_path):
     assert "Everything in data:b" in window.backup_check_page.folder_tab.verdict.text()
     drop(window.backup_check_page.folder_tab, tmp_path / "data/a.txt")
     wait_for_quiet(window)
-    assert window.find_file_page.places.rowCount() == 2
+    assert window.find_file_page.places_tab.places.rowCount() == 2
 
 
 def test_folders_with_the_same_name_can_be_told_apart(window, tmp_path, monkeypatch):
@@ -608,7 +608,7 @@ def test_duplicates_page_shows_groups_with_their_files(window):
     window.duplicates_page.details_wanted.emit("data:a.txt")  # from the menu of a file
     wait_for_quiet(window)
     assert window.page_stack.currentWidget() is window.find_file_page
-    assert window.find_file_page.places.rowCount() == 2
+    assert window.find_file_page.places_tab.places.rowCount() == 2
 
 
 def test_doubts_about_the_results_are_shown(window, tmp_path):
@@ -750,7 +750,7 @@ def test_history_page_says_which_part_was_scanned_and_if_it_was_stopped(window, 
 
 
 def test_find_file_page_lists_places_and_versions(window, tmp_path):
-    page = window.find_file_page
+    page = window.find_file_page.places_tab
     page.look_up("data:a.txt")
     wait_for_quiet(window)
     assert page.places.rowCount() == 2  # a.txt and b/c.txt have the same content
@@ -761,6 +761,46 @@ def test_find_file_page_lists_places_and_versions(window, tmp_path):
     page.look_up("data:missing.txt")
     wait_for_quiet(window)
     assert "doesn't know a file" in page.verdict.text() and page.places.rowCount() == 0
+
+
+def test_files_are_found_by_name_size_and_date(window, tmp_path):
+    page = window.find_file_page
+    tab = page.search_tab
+    window.show()
+    window.show_page(page)
+    assert "Type a part of the name" in tab.table.empty_text() and not tab.is_searching()  # not everything at once
+    tab.words.setText("B TXT")
+    wait_until(lambda: tab.table.rowCount() == 1)  # without pressing Enter
+    assert column_texts(tab.table) == ["c.txt"] and column_texts(tab.table, 1) == ["data:b"]
+    tab.words.setText("nothing like that")
+    wait_until(lambda: tab.table.empty_text() == "No file in the catalog matches.")
+    tab.words.setText("a.txt")
+    tab.changed.choose("between")
+    assert tab.first_day.isVisible()
+    tab.first_day.setDate(tab.first_day.date().addYears(-30))
+    tab.last_day.setDate(tab.last_day.date().addYears(-31))  # the wrong way round
+    tab.find()
+    wait_for_quiet(window)
+    assert tab.table.rowCount() == 0
+    tab.changed.choose(None)
+    tab.find()
+    wait_for_quiet(window)
+    assert column_texts(tab.table) == ["a.txt"] and tab.count_label.text().startswith("1 file (")
+
+    actions = {action.text(): action for action in tab.table.row_menu(0).actions()}
+    actions["Every place and version of this file"].trigger()
+    wait_for_quiet(window)
+    assert page.tabs.currentWidget() is page.places_tab and page.places_tab.places.rowCount() == 2
+
+    page.tabs.setCurrentWidget(tab)
+    (tmp_path / "data/a.txt").unlink()
+    scan_again(window)
+    window.show_page(page)
+    wait_for_quiet(window)
+    assert tab.table.rowCount() == 0  # it searches again by itself
+    tab.also_gone.setChecked(True)
+    wait_until(lambda: tab.table.rowCount() == 1)
+    assert tab.table.item(0, 4).text().startswith("gone since ")
 
 
 def test_backup_check_page_answers_all_three_questions(window, tmp_path):
@@ -799,7 +839,7 @@ def test_answers_are_about_exactly_the_folder_or_file_that_was_asked_about(windo
         assert column_texts(page.folder_tab.table) == [f"pool:{name}/a.txt"]
     window.look_up_file(f"pool:{name}/a.txt")
     wait_for_quiet(window)
-    assert column_texts(window.find_file_page.places) == [f"pool:{name}/a.txt"]
+    assert column_texts(window.find_file_page.places_tab.places) == [f"pool:{name}/a.txt"]
 
 
 def test_answer_from_the_last_scan_is_not_shown_as_certain(window, tmp_path):
@@ -837,7 +877,7 @@ def test_files_without_backup_mentions_what_could_not_be_read(window, tmp_path):
 
 def test_answers_disappear_when_the_catalog_changes(window, tmp_path):
     """Nobody should delete a folder because of an answer from before the latest scan."""
-    check, finding = window.backup_check_page.folder_tab, window.find_file_page
+    check, finding = window.backup_check_page.folder_tab, window.find_file_page.places_tab
     window.check_folder("data:b")
     window.look_up_file("data:a.txt")
     wait_for_quiet(window)

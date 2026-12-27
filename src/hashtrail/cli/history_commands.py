@@ -1,25 +1,18 @@
-"""Commands about the past: diff (changes between scans), history (of a file), where (a content is)."""
+"""Commands about the past: diff (changes between scans), and history (of a file)."""
 
 from collections import Counter
 from typing import Annotated, Optional
 
 import typer
 
-from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.changes import ADDED, MODIFIED, MOVED, REMOVED, changes_between
-from hashtrail.analysis.file_history import (
-    LAST_SEEN,
-    describe_sightings,
-    resolve_content_hash,
-    sightings_of_content,
-    versions_of_file,
-)
+from hashtrail.analysis.file_history import versions_of_file
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.scans import latest_scan_id, previous_scan_id, resolve_scan_reference
 from hashtrail.cli.app import PAST, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption
 from hashtrail.errors import HashtrailError
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
+from hashtrail.output import Column, OutputFormat, print_rows, say
 from hashtrail.paths import location
 from hashtrail.scan.targets import resolve_location
 from hashtrail.timestamps import format_local
@@ -116,47 +109,3 @@ def history(
         Column("removed_in_scan", "(scan)", align_right=True),
     ]
     print_rows(rows, columns, output_format)
-
-
-@app.command(rich_help_panel=PAST)
-def where(
-    ctx: typer.Context,
-    what: Annotated[
-        str,
-        typer.Argument(
-            metavar="FILE",
-            help="A file on this computer, a file in the catalog (ROOT:PATH, it may be gone by now), or a SHA-256 hash.",
-        ),
-    ],
-    output_format: FormatOption = OutputFormat.table,
-) -> None:
-    """Show every place where a file's content is now, or was before, under any name.
-
-    Places on connected disks are looked at right now ("there"). The others are only known from the last
-    scan ("there at the last scan").
-    """
-    with catalog_connection(ctx) as db:
-        sha256 = resolve_content_hash(db, what)
-        sightings = sightings_of_content(db, sha256)
-        not_seen_now = {sighting.location.root_name for sighting in sightings if sighting.state == LAST_SEEN}
-        doubts = doubts_about_places(db, sorted(not_seen_now)) if not_seen_now else []
-
-    rows = [
-        {
-            "location": sighting.location.label,
-            "state": sighting.state,
-            "since": sighting.added_at,
-            "until": sighting.removed_at,
-        }
-        for sighting in sightings
-    ]
-    columns = [
-        Column("location", "Where"),
-        Column("state", "State"),
-        Column("since", "Since", format_local),
-        Column("until", "Until", format_local),
-    ]
-    print_rows(rows, columns, output_format, if_empty=describe_sightings(sightings))
-    if output_format is OutputFormat.table and sightings:
-        say(describe_sightings(sightings))
-    say_doubts(doubts, output_format)

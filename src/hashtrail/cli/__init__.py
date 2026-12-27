@@ -11,7 +11,8 @@ command-line layer.
     background_commands.py background: scan what is due while the window is closed
     duplicate_commands.py  dupes, dirs, cleanup: files and folders that exist more than once, and what could go
     backup_commands.py     covered, unique, lost: is the data safe?
-    history_commands.py    diff, history, where: what changed, and when
+    find_commands.py       find, where: files by name, size or date, and every place of a file
+    history_commands.py    diff, history: what changed, and when
     catalog_commands.py    roots, scans, export, excludes, schedule, rename, forget, backup: manage the catalog
     gui_command.py         gui: start the desktop GUI
 """
@@ -25,6 +26,7 @@ from hashtrail.cli import (  # noqa: E402, F401
     background_commands,
     duplicate_commands,
     backup_commands,
+    find_commands,
     history_commands,
     catalog_commands,
 )

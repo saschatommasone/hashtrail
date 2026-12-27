@@ -35,6 +35,7 @@ WINDOW = "In a window"
 COLLECT = "Bring files into the catalog"
 DUPLICATES = "Find duplicates"
 BACKUPS = "Check backups"
+FIND = "Find files"
 PAST = "Look back"
 CATALOG = "Manage the catalog"
 

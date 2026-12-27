@@ -1,9 +1,19 @@
-"""Page "Find a file": every place where a content is or was, and the versions of a file."""
+"""Page "Find a file": by its name, size or date (see file_search_tab.py), or every place where a content is or was."""
 
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QSplitter, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import (
+    QFileDialog,
+    QLabel,
+    QLineEdit,
+    QMenu,
+    QPushButton,
+    QSplitter,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
 
 from hashtrail.analysis.file_history import (
     CHANGED,
@@ -18,9 +28,10 @@ from hashtrail.analysis.file_history import (
 )
 from hashtrail.catalog.roots import require_root
 from hashtrail.gui.dialogs import add_place_actions, error_text, show_on_disk
+from hashtrail.gui.pages.file_search_tab import FileSearchTab
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import VerdictLabel, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import VerdictLabel, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size
@@ -34,7 +45,32 @@ def _until(moment: str | None) -> str:
 
 
 class FindFilePage(QWidget):
-    """The page that shows every place and every version of a file."""
+    """The page with one tab for looking for files, and one that shows where else a file is."""
+
+    def __init__(self, session: Session):
+        super().__init__()
+        layout = page_layout(
+            self,
+            "Find a file",
+            "Look for files on all your disks, also on those that aren't connected. Or drag a file into this window, to "
+            "see where else it is.",
+        )
+        self.search_tab = FileSearchTab(session)
+        self.places_tab = FilePlacesTab(session)
+        self.tabs = QTabWidget()
+        self.tabs.addTab(self.search_tab, "By name, size or date")
+        self.tabs.addTab(self.places_tab, "Where else is this file?")
+        layout.addWidget(self.tabs, stretch=1)
+        self.search_tab.details_wanted.connect(self.look_up)
+
+    def look_up(self, what: str | Path) -> None:
+        """Find every place of this file (e.g. one that was dropped onto the window)."""
+        self.tabs.setCurrentWidget(self.places_tab)
+        self.places_tab.look_up(what)
+
+
+class FilePlacesTab(QWidget):
+    """Shows every place and every version of a file."""
 
     def __init__(self, session: Session):
         super().__init__()
@@ -42,12 +78,14 @@ class FindFilePage(QWidget):
         self._search = LatestSearch(session)
         self._version_search = LatestSearch(session)
 
-        layout = page_layout(
-            self,
-            "Find a file",
-            "Where is this file, and where was it before? Drag a file into this window, choose one, or type where it "
-            "is. It is found under any name, and even if it has been deleted by now. Places on connected disks are "
-            "looked at right now.",
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 14, 0, 0)
+        layout.setSpacing(12)
+        layout.addWidget(
+            hint_label(
+                "It is found under any name, and even if it has been deleted by now. Places on connected disks are looked at "
+                "right now."
+            )
         )
         self.query = QLineEdit()
         self.query.setPlaceholderText("A path, a file in the catalog such as pool:Photos/a.jpg, or a SHA-256 hash")
@@ -100,7 +138,7 @@ class FindFilePage(QWidget):
         session.catalog_changed.connect(self._drop_old_answer)
 
     def look_up(self, what: str | Path) -> None:
-        """Find this file (e.g. one that was dropped onto the window)."""
+        """Find this file."""
         self.query.setText(str(what))
         self.find()
 
