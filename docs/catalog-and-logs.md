@@ -54,7 +54,8 @@ hashtrail backup off                            # don't make any by itself
 
 - **They can't be in a folder that you have scanned**, because hashtrail never writes there. If you have scanned a whole disk, choose another one.
 - If the disk isn't connected when it is time for a backup, the window says so, and hashtrail tries again later. A scan never fails because of that.
-- Every backup is checked before it counts: if the catalog is damaged, no backup is made of it, and the older ones stay.
+- Every backup is checked before it counts: if the catalog is damaged, no backup is made of it, and the older ones stay. On another disk, it is read
+  again after it was written.
 - Several computers can use the same folder, e.g. on a NAS. Each gets a subfolder of its own. (Whoever can open that folder can see the names of all
   your files.)
 

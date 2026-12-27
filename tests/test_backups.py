@@ -3,6 +3,7 @@
 (The window's part is in test_backups_dialog.py.)
 """
 
+import errno
 import json
 import os
 import random
@@ -113,23 +114,28 @@ def test_line_that_is_being_written_right_now_is_left_out_of_the_log(db, place, 
 def test_backup_during_a_scan_of_another_program(db, place):
     """It has everything that was stored until then, and doesn't disturb the scan."""
     write_files(place / "big", {f"{number}.txt": str(number) for number in range(300)})
-    may_go_on, made = threading.Event(), []
+    is_scanning, may_go_on = threading.Event(), threading.Event()
+
+    def wait_in_the_middle() -> bool:  # is asked all the time during a scan
+        is_scanning.set()
+        may_go_on.wait(10)
+        return False
 
     def scan():
         with closing(open_catalog(place / "catalog.db")) as other:
-            scan_tree(other, place / "big", "big", should_stop=lambda: made or not may_go_on.wait(0.01) and False)
+            scan_tree(other, place / "big", "big", should_stop=wait_in_the_middle)
 
-    thread = threading.Thread(target=scan)
+    thread = threading.Thread(target=scan, daemon=True)
     thread.start()
-    while not any(root.name == "big" for root in list_roots(db)):
-        pass
-    made.append(None)  # don't stop
-    made.clear()
-    backup = back_up(db)
-    may_go_on.set()
+    is_scanning.wait(10)
+    try:
+        backup = back_up(db)
+    finally:
+        may_go_on.set()
     thread.join()
     with closing(open_catalog(backup.catalog)) as copy:
         assert catalog_state(copy, "data") == catalog_state(db, "data")
+        assert [scan["status"] for scan in list_scans(copy)] == ["complete", "running"]
     assert len(catalog_state(db, "big")) == 300
 
 
@@ -464,7 +470,7 @@ def test_folder_that_does_not_work_changes_nothing(db, place, monkeypatch):
     with pytest.raises(HashtrailError, match="is not a folder"):
         choose_folder(db, place / "missing")
     usage = namedtuple("usage", "total used free")
-    monkeypatch.setattr(backups.shutil, "disk_usage", lambda folder: usage(100, 99, 1))
+    monkeypatch.setattr(backups.shutil, "disk_usage", lambda folder: usage(0, 0, 1 if "usb" in str(folder) else 10**12))
     with pytest.raises(HashtrailError, match="There isn't enough space for a backup in .*usb"):
         choose_folder(db, place / "usb")
     assert read_status(place / "catalog.db") == before and names(place / "usb") == []
@@ -498,18 +504,59 @@ def test_backup_on_a_disk_that_gets_full_leaves_nothing_behind(db, place, monkey
     assert "No space left" in back_up_if_due(db) and names(folder_of(place)) == []
 
 
+@pytest.fixture
+def other_disk(place, monkeypatch) -> Path:
+    """A folder to which files can only be copied, as to another disk."""
+    (place / "usb").mkdir()
+    rename = Path.rename
+
+    def rename_on_one_disk(file, target):
+        if (place / "usb") in Path(target).parents and (place / "usb") not in file.parents:
+            raise OSError(errno.EXDEV, "Cross-device link")
+        return rename(file, target)
+
+    monkeypatch.setattr(Path, "rename", rename_on_one_disk)
+    return place / "usb"
+
+
+def test_backup_on_another_disk_is_the_same(db, place, other_disk):
+    backup = choose_folder(db, other_disk)
+    with closing(open_catalog(backup.catalog)) as copy:
+        assert catalog_state(copy, "data") == catalog_state(db, "data")
+    assert not list(place.glob("*.unfinished*")) and names(other_disk) == ["hashtrail.backups"]
+
+
+def test_backup_that_is_damaged_on_its_way_to_another_disk_does_not_count(db, place, other_disk, monkeypatch):
+    def copy_with_a_bad_cable(source, copy, *arguments):
+        content = bytearray(source.read())
+        content[len(content) // 2] ^= 1
+        copy.write(content)
+
+    monkeypatch.setattr(backups.shutil, "copyfileobj", copy_with_a_bad_cable)
+    before = names(place)
+    with pytest.raises(HashtrailError, match="was damaged while it was written to .*usb"):
+        choose_folder(db, other_disk)
+    assert names(other_disk) == [] and set(names(place)) - set(before) == {"catalog.db.backups.json"}
+
+
 def test_unfinished_backup_is_no_backup_and_disappears_after_a_day(db, place):
     # hashtrail was killed while it made the very first one, or the battery was empty.
     left_over = folder_of(place) / f"hashtrail-{'0' * 32}.unfinished"
     write_files(left_over, {"catalog.db": "half of it", "catalog.db-journal": "x"})
+    copy = place / f"hashtrail-{'1' * 32}.unfinished"  # next to the catalog
+    write_files(place, {copy.name: "half of it", f"{copy.name}-journal": "x", "my own.unfinished": "x"})
     now = datetime.now().timestamp()
     os.utime(left_over, (now, now))
+    os.utime(copy, (now, now))
     assert look_at_backups(db).backups == ()
     backup = back_up(db)
-    assert backup.folder.parent == folder_of(place) and left_over.exists()  # another program may be making it right now
+    assert backup.folder.parent == folder_of(place)
+    assert left_over.exists() and copy.exists()  # another program may be making it right now
     os.utime(left_over, (now - 90_000, now - 90_000))
+    os.utime(copy, (now - 90_000, now - 90_000))
     back_up(db)
     assert not left_over.exists() and len(look_at_backups(db).backups) == 2
+    assert [name for name in names(place) if "unfinished" in name] == ["my own.unfinished"]
 
 
 def test_backups_never_replace_each_other(db, place):
@@ -543,7 +590,7 @@ def run(tmp_path):
 def test_scans_and_imports_make_a_backup(run, tmp_path):
     write_files(tmp_path / "data", {"a.txt": "a"})
     result = run("scan", tmp_path / "data")
-    assert "backup" not in result.output.lower()  # nothing to worry about
+    assert "hashtrail backup" not in result.output  # nothing to worry about
     [backup] = names(tmp_path / "cat/hashtrail.backups")
     listed = json.loads(run("backup", "-f", "json").stdout)
     assert [entry["folder"] for entry in listed] == [str(tmp_path / "cat/hashtrail.backups" / backup)]

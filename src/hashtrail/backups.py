@@ -10,7 +10,8 @@ place of the current ones. The backups are next to the catalog until the user ch
 
 What can be relied on:
 
-- A backup only gets its name when it is complete, and the copy of the catalog has turned out to be intact.
+- A backup only gets its name when it is complete, and the copy of the catalog has turned out to be intact. On another disk,
+  it is read once more after it was written.
 - hashtrail never writes to folders that it scans. (Only its own folder, the one of the catalog, can lie in one. Scans skip
   what is hashtrail's there, see `own_files` in scan/excludes.py.)
 - History and logs are never lost: an old backup is only deleted if a newer one has everything that is in it, see
@@ -18,6 +19,7 @@ What can be relied on:
 - If a backup isn't possible, no scan fails because of that. The window and the command line say what is wrong.
 """
 
+import errno
 import hashlib
 import itertools
 import json
@@ -36,7 +38,7 @@ from urllib.parse import quote
 
 import structlog
 
-from hashtrail.catalog.database import catalog_file, write_copy
+from hashtrail.catalog.database import catalog_file, copy_into
 from hashtrail.errors import HashtrailError
 from hashtrail.scan.targets import find_root_containing, path_as_on_disk
 from hashtrail.settings import (
@@ -173,7 +175,7 @@ def back_up(db: sqlite3.Connection) -> Backup:
         raise HashtrailError(f"There was no backup, because of this problem: {_reason_of(error)}.") from error
     _try_to_remember(catalog, made_at=utc_now(), content=content, problem="")
     try:
-        deleted = _delete_superfluous(folder, catalog.name)
+        deleted = _delete_superfluous(folder, catalog)
     except (OSError, sqlite3.Error) as error:  # e.g. the disk was unplugged right now. But the new backup is complete
         log.warning("backup.not_deleted", folder=str(folder), reason=_reason_of(error))
         deleted = 0
@@ -239,10 +241,15 @@ def _save(db: sqlite3.Connection, folder: Path) -> tuple[Backup, str]:
     """Make a new backup in the folder. Also returns what is in it (see `_describe_content`)."""
     catalog, log_file = catalog_file(db), log_file_for(catalog_file(db))
     unfinished = folder / f"hashtrail-{uuid.uuid4().hex}.unfinished"
+    # SQLite needs locks to write a file, and they don't work on every network disk. Next to the catalog, they do.
+    copy_here = catalog.with_name(unfinished.name)
     try:
-        _refuse_full_disk(folder, [catalog, catalog.with_name(f"{catalog.name}-wal"), log_file])
+        catalog_files = [catalog, catalog.with_name(f"{catalog.name}-wal")]
+        _refuse_full_disk(catalog.parent, catalog_files)
+        _refuse_full_disk(folder, [*catalog_files, log_file])
         unfinished.mkdir()
-        with closing(write_copy(db, unfinished / catalog.name)) as copy:
+        with closing(sqlite3.connect(copy_here)) as copy:
+            copy_into(db, copy)
             problems = _problems_of(copy)
             if problems:
                 raise HashtrailError(
@@ -250,9 +257,12 @@ def _save(db: sqlite3.Connection, folder: Path) -> tuple[Backup, str]:
                     "back to one of them."
                 )
             content = _describe_content(copy)
+        _move(copy_here, unfinished / catalog.name)
         _copy_log(log_file, unfinished / LOG_FILE_NAME)
         return _give_name(unfinished, catalog.name), content
     except BaseException as error:  # also Ctrl-C
+        for file in (copy_here, copy_here.with_name(f"{copy_here.name}-journal")):
+            file.unlink(missing_ok=True)
         _delete_folder(unfinished, catalog.name)
         if isinstance(error, (OSError, sqlite3.Error)):
             raise HashtrailError(f"The backup could not be saved in {folder}: {_reason_of(error)}.") from error
@@ -268,6 +278,23 @@ def _refuse_full_disk(folder: Path, files: Sequence[Path]) -> None:
     needed = sum(file.stat().st_size for file in files if file.exists())
     if shutil.disk_usage(folder).free < 2 * needed:
         raise HashtrailError(f"There isn't enough space for a backup in {folder}. It needs {format_size(needed)}.")
+
+
+def _move(file: Path, target: Path) -> None:
+    """Move a file, maybe to another disk. There, it is read again: some disks and cables are not as good as they seem."""
+    try:
+        file.rename(target)
+        return
+    except OSError as error:
+        if error.errno != errno.EXDEV:  # "this is another disk"
+            raise
+    with open(file, "rb") as source, open(target, "wb") as copy:
+        shutil.copyfileobj(source, copy, BLOCK_SIZE)
+        copy.flush()
+        os.fsync(copy.fileno())
+    if target.stat().st_size != file.stat().st_size or not _begins_with(target, file):
+        raise HashtrailError(f"The backup was damaged while it was written to {target.parent.parent}. Is this disk still all right?")
+    file.unlink()
 
 
 def _problems_of(copy: sqlite3.Connection) -> str:
@@ -399,10 +426,10 @@ def list_backups(folder: Path, catalog_name: str) -> list[Backup]:
 # --- deleting old ones ---------------------------------------------------------------------
 
 
-def _delete_superfluous(folder: Path, catalog_name: str) -> int:
-    """Delete old backups, as far as nothing gets lost. Returns how many."""
-    _delete_unfinished(folder, catalog_name)
-    remaining = list_backups(folder, catalog_name)
+def _delete_superfluous(folder: Path, catalog: Path) -> int:
+    """Delete old backups of this catalog, as far as nothing gets lost. Returns how many."""
+    _delete_unfinished(folder, catalog)
+    remaining = list_backups(folder, catalog.name)
     kept_anyway = _worth_keeping(remaining)
     deleted = 0
     for old in reversed(list(remaining)):  # the oldest first
@@ -411,7 +438,7 @@ def _delete_superfluous(folder: Path, catalog_name: str) -> int:
         # Only what is still there counts. So whatever was in a deleted one is always in another one.
         others = [other for other in remaining if other is not old]
         has_it = next((other for other in others if _has_everything(other, old)), None)
-        if has_it is not None and _delete_folder(old.folder, catalog_name):
+        if has_it is not None and _delete_folder(old.folder, catalog.name):
             remaining.remove(old)
             deleted += 1
             log.info("backup.deleted", folder=str(old.folder), everything_is_in=str(has_it.folder))
@@ -474,11 +501,18 @@ def _begins_with(file: Path, beginning: Path) -> bool:
     return True
 
 
-def _delete_unfinished(folder: Path, catalog_name: str) -> None:
-    """What stayed because hashtrail was killed while it made a backup, some time ago."""
-    for name in os.listdir(folder):
-        if _UNFINISHED_NAME.fullmatch(name) and time.time() - (folder / name).stat().st_mtime > STALE_AFTER_SECONDS:
-            _delete_folder(folder / name, catalog_name)
+def _delete_unfinished(folder: Path, catalog: Path) -> None:
+    """What stayed because hashtrail was killed while it made a backup, or another copy of the catalog, some time ago."""
+    for place in {folder, catalog.parent}:
+        for name in os.listdir(place):
+            unfinished = place / name
+            if not _UNFINISHED_NAME.fullmatch(name) or time.time() - unfinished.stat().st_mtime < STALE_AFTER_SECONDS:
+                continue
+            if unfinished.is_dir():
+                _delete_folder(unfinished, catalog.name)
+            else:
+                unfinished.unlink(missing_ok=True)
+                unfinished.with_name(f"{name}-journal").unlink(missing_ok=True)
 
 
 def _delete_folder(folder: Path, catalog_name: str) -> bool:
