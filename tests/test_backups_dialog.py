@@ -123,6 +123,19 @@ def test_dialog_lists_the_backups_and_makes_one(window, tmp_path, errors):
     assert window.backups_link.text() == f"Last backup: {date.today()}" and errors == []
 
 
+def test_folder_can_only_be_shown_when_it_is_known(window, monkeypatch, errors):
+    def fail(db):
+        raise PermissionError(13, "Permission denied")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(backups_dialog, "look_at_backups", fail)
+        dialog = open_dialog(window)
+        assert "Permission denied" in dialog.summary.text() and not dialog.show_button.isEnabled()
+    dialog.refresh()
+    wait_for_quiet(window)
+    assert "There is none yet." in dialog.summary.text() and dialog.show_button.isEnabled() and errors == []
+
+
 def test_another_folder_can_be_chosen(window, tmp_path, monkeypatch, errors):
     (tmp_path / "usb").mkdir()
     dialog = open_dialog(window)

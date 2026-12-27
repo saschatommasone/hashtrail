@@ -58,6 +58,7 @@ class BackupsDialog(QDialog):
         self.folder_button.clicked.connect(self._choose_folder)
         self.show_button = QPushButton(f"Show in {file_manager_name()}")
         self.show_button.clicked.connect(lambda: show_on_disk(self, self._folder))
+        self.show_button.setEnabled(False)  # until the folder is known
         folder_row = row_of(self.folder_label, self.show_button, self.folder_button)
         folder_row.setStretchFactor(self.folder_label, 1)
         self.table = DataTable(
@@ -116,6 +117,7 @@ class BackupsDialog(QDialog):
         self.problem.setText(overview.problem)
         self.problem.setVisible(bool(overview.problem))
         self.folder_label.setText(str(overview.folder))
+        self.show_button.setEnabled(True)
         self.table.set_empty_text("" if overview.problem else "There is no backup yet.")
         rows = [
             {"made_at": to_utc_text(backup.made_at), "size": backup.size, "name": backup.folder.name}
