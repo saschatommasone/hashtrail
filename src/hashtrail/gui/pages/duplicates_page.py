@@ -13,7 +13,7 @@ from hashtrail.gui.pages.search_page import SearchPage
 from hashtrail.gui.session import Session
 from hashtrail.gui.tables import RIGHT, EmptyText, SortableTreeItem
 from hashtrail.gui.widgets import Choice, StatCard, page_layout, row_of
-from hashtrail.paths import split
+from hashtrail.paths import location, split
 from hashtrail.units import format_count, format_size
 
 SIZE_CHOICES = [
@@ -33,6 +33,7 @@ class DuplicatesPage(SearchPage):
     """The page that lists files with the same content, below each other."""
 
     details_wanted = pyqtSignal(str)  # the user wants to know more about this file (ROOT:PATH)
+    cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
 
     def __init__(self, session: Session):
         super().__init__(session)
@@ -41,7 +42,7 @@ class DuplicatesPage(SearchPage):
             "Duplicates",
             "Files with the same content, those that waste the most space first. Double-click a file to see it on "
             "the disk. Before you delete one, right-click it and choose “Every place and version of this file”: that "
-            "looks whether the others are still there.",
+            "looks whether the others are still there. For many at once, there is “Clean up its folder”.",
         )
         self.across_roots = QCheckBox("only in more than one root")
         self.min_size = Choice(SIZE_CHOICES)
@@ -109,6 +110,8 @@ class DuplicatesPage(SearchPage):
         if isinstance(data, Location):
             add_place_actions(menu, self, data)
             menu.addAction("Every place and version of this file", lambda: self.details_wanted.emit(data.label))
+            folder = location(data.root_name, split(data.path)[0])
+            menu.addAction("Clean up its folder…", lambda: self.cleanup_wanted.emit(folder, ""))
         else:
             menu.addAction("Copy the hash (SHA-256)", lambda: QApplication.clipboard().setText(data.sha256.hex()))
         return menu

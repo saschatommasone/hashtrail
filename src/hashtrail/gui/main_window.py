@@ -29,6 +29,7 @@ from hashtrail.gui.backups_dialog import BackupsDialog
 from hashtrail.gui.dialogs import confirm, show_busy, show_error
 from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
 from hashtrail.gui.pages.backup_check_page import BackupCheckPage
+from hashtrail.gui.pages.cleanup_page import CleanupPage
 from hashtrail.gui.pages.duplicates_page import DuplicatesPage
 from hashtrail.gui.pages.find_file_page import FindFilePage
 from hashtrail.gui.pages.history_page import HistoryPage
@@ -72,6 +73,7 @@ class MainWindow(QMainWindow):
         self.duplicates_page = DuplicatesPage(self.session)
         self.similar_folders_page = SimilarFoldersPage(self.session)
         self.backup_check_page = BackupCheckPage(self.session)
+        self.cleanup_page = CleanupPage(self.session)
         self.find_file_page = FindFilePage(self.session)
         self.history_page = HistoryPage(self.session)
         self.logs_page = LogsPage(self.session)
@@ -81,6 +83,7 @@ class MainWindow(QMainWindow):
             "Duplicates": self.duplicates_page,
             "Similar folders": self.similar_folders_page,
             "Backup check": self.backup_check_page,
+            "Clean up": self.cleanup_page,
             "Find a file": self.find_file_page,
             "History": self.history_page,
             "Logs": self.logs_page,
@@ -97,6 +100,8 @@ class MainWindow(QMainWindow):
         self.navigation.setCurrentRow(0)
         self.similar_folders_page.check_wanted.connect(self.check_folder)
         self.duplicates_page.details_wanted.connect(self.look_up_file)
+        for page in (self.duplicates_page, self.similar_folders_page, self.backup_check_page.folder_tab):
+            page.cleanup_wanted.connect(self.clean_up_folder)
         self.history_page.log_wanted.connect(self.show_scan_in_log)
         self.history_page.unreadable_wanted.connect(self.show_unreadable_in_log)
 
@@ -209,6 +214,11 @@ class MainWindow(QMainWindow):
         """Answer on the page "Backup check" whether a folder can be deleted."""
         self.show_page(self.backup_check_page)
         self.backup_check_page.check_folder(folder)
+
+    def clean_up_folder(self, folder: str, keep: str) -> None:
+        """Show on the page "Clean up" what could go from a folder, if there is a copy in `keep` ("": anywhere else)."""
+        self.show_page(self.cleanup_page)
+        self.cleanup_page.look_up(folder, keep)
 
     def look_up_file(self, file: str) -> None:
         """Show on the page "Find a file" where else a file is."""

@@ -1,4 +1,5 @@
-"""Looking at the disks right now: for the backup check (coverage.py), and for the places of a file (file_history.py).
+"""Looking at the disks right now: for the backup check (coverage.py), for the places of a file (file_history.py), and
+for cleaning up (cleanup.py).
 
 The catalog says what the last scan has found. Before anybody deletes something, the files and their
 copies are looked at once more: are they still there, and still the same files?
@@ -120,7 +121,7 @@ class DiskCheck:
 
     def problem_with(self, copy: Copy) -> str:
         """Why a copy can't be relied on. Empty if it can."""
-        place = self._place_of(copy.location)
+        place = self.place_of(copy.location)
         root_folder = self._real_folder(copy.root.path)
         folder = root_folder / place.parent.relative_to(copy.root.path)
         if self._real_folder(folder) != folder:
@@ -147,14 +148,14 @@ class DiskCheck:
         That could still be the same name twice, but not if `problem_with` accepts the copy: then it lies
         outside of the checked folder.
         """
-        one, other = details_of(self._place_of(checked_file)), details_of(self._place_of(copy))
+        one, other = details_of(self.place_of(checked_file)), details_of(self.place_of(copy))
         if one is None or other is None:
             return False
         return (one.st_dev, one.st_ino) == (other.st_dev, other.st_ino) and one.st_nlink > 1
 
     def are_on_different_disks(self, checked_file: Location, copy: Location) -> bool:
         """True if these are certainly two files, because they are on different disks."""
-        return are_different_disks(self._place_of(checked_file), self._place_of(copy))
+        return are_different_disks(self.place_of(checked_file), self.place_of(copy))
 
     def is_same_file_elsewhere(self, checked_file: Location, copy: Location) -> bool:
         """True if these are probably the same file, because the same share is mounted in two places.
@@ -163,12 +164,24 @@ class DiskCheck:
         """
         if self._checked_folder is None:  # e.g. on another machine: a file with this path here is another one
             return False
-        one, other = details_of(self._place_of(checked_file)), details_of(self._place_of(copy))
+        one, other = details_of(self.place_of(checked_file)), details_of(self.place_of(copy))
         if one is None or other is None or one.st_dev == other.st_dev or one.st_ino != other.st_ino:
             return False
         return not self.are_on_different_disks(checked_file, copy)
 
-    def _place_of(self, location: Location) -> Path:
+    def could_be_one_file(self, one: Location, other: Location) -> bool:
+        """True if two places are the same file on the disk, or if that can't be ruled out.
+
+        It can have two names there (hard links). Or it is reached in two ways, see `is_same_file_elsewhere`.
+        """
+        details, other_details = details_of(self.place_of(one)), details_of(self.place_of(other))
+        if details is None or other_details is None:
+            return True  # one of them has just disappeared
+        if details.st_ino != other_details.st_ino:
+            return False
+        return details.st_dev == other_details.st_dev or not self.are_on_different_disks(one, other)
+
+    def place_of(self, location: Location) -> Path:
         """Where a file is on the disk.
 
         On Linux, its name can be written differently there than in the catalog (see paths.catalog_name).

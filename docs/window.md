@@ -15,6 +15,7 @@ Open the app, or start the window with `hashtrail gui`.
 | **Duplicates** | Files with the same content, the ones that waste the most space first. |
 | **Similar folders** | Folders that are copies of each other, or lie inside another one. "Can A be deleted?" leads to the next page. |
 | **Backup check** | Can I delete a folder? Which files have no backup? Which files got lost? |
+| **Clean up** | Which files of a folder could go, because a copy of them stays somewhere else? hashtrail writes a script that you look through and run yourself. See [Many files at once](cleaning-up.md#many-files-at-once). |
 | **Find a file** | Every place where a file is, or was, under any name. Drag a file into the window to find it. Connected disks are looked at right now. |
 | **History** | Every scan: what it changed, how much it read, and how many files were only in the cloud or unreadable. |
 | **Logs** | What hashtrail has done: scans, files that could not be read, errors. Search it (`error` finds all that went wrong), or show only problems. |
@@ -91,7 +92,7 @@ it didn't work. Click it to see all backups, to make one now, or to choose a fol
 ## Handy
 
 - Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
-- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘8 switch between the pages, ⌘B shows the backups of the
+- ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘9 switch between the pages, ⌘B shows the backups of the
   catalog, and ⌘L shows below every page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
 - Which files could a scan not read, and why? On the page "History", right-click it: "Show what could not be read".
 - Scans can be stopped at any time. The next scan continues from there. (To stop one that runs with a closed window, click

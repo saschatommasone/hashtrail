@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the
+  copy that stays, and writes a script that you look through and run yourself. hashtrail still deletes nothing. The script compares each file with its
+  copy, byte by byte, right before it moves it to the Trash. See [Many files at once](docs/cleaning-up.md#many-files-at-once).
 - **Automatic backups** of the catalog and the log: once a day, after a scan or an import. Best choose a folder on another disk for them
   (`hashtrail backup --folder FOLDER`, or click "Last backup: …" in the window). Old backups are deleted, but only if a newer one has everything that is
   in them. See [Backups](docs/catalog-and-logs.md#backups).

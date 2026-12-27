@@ -18,6 +18,8 @@ hashtrail scan pool --verify                    # read everything again, find da
 hashtrail dupes --across-roots --min-size 1MB   # duplicate files
 hashtrail dirs                                  # similar folders
 hashtrail covered pool:old-backups/2015         # can this folder be deleted?
+hashtrail cleanup usb:old                       # which of its files could go, because a copy stays elsewhere
+hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which you run yourself
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
 

@@ -24,7 +24,8 @@ The tests don't touch it. They run without a screen:
 
 People delete folders because of what hashtrail says. So:
 
-- hashtrail never writes to scanned folders.
+- hashtrail never writes to scanned folders, and never deletes a file of the user. The script for cleaning up does, but only the user runs it, and it
+  relies on nothing: it compares the files itself. Whatever happens to the disks before it is run, no content may get lost.
 - When in doubt, a check says "Don't delete".
 - History and logs are never deleted or shortened. A backup of them is only deleted if a newer one has everything that is in it.
 - Every fixed bug gets a test that fails without the fix.
@@ -58,7 +59,8 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/duplicates.py` | duplicate files |
 | `analysis/similar_folders.py` | similar folders |
 | `analysis/coverage.py` | can this folder be deleted? |
-| `analysis/disk_check.py` | looks at the disks right now, for the backup check and for the places of a file: are the copies still there, and still the same? |
+| `analysis/cleanup.py`, `cleanup_script.py` | which files of a folder could go because a copy stays, and writing a script for that |
+| `analysis/disk_check.py` | looks at the disks right now, for the backup check, for cleaning up, and for the places of a file: are the copies still there, and still the same? |
 | `analysis/backup_checks.py` | files without a backup, and lost files |
 | `analysis/blind_spots.py` | what the catalog can't know: reasons to doubt an answer |
 | `analysis/changes.py`, `analysis/file_history.py` | diff, history and where |
@@ -76,6 +78,8 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
   also if the root is extended or moved, if scans are stopped, and on disks that give the inode numbers of deleted files to new ones.
 - [`test_against_brute_force.py`](../tests/test_against_brute_force.py) compares every analysis with a simple and slow calculation from the files themselves,
   after random changes.
+- [`test_cleanup.py`](../tests/test_cleanup.py) runs the scripts for cleaning up after random changes, in every shell it finds, and checks that every
+  content that was on the disks before is still there. No test may use the real Trash.
 - [`test_backups.py`](../tests/test_backups.py) removes roots, deletes the log, begins new catalogs and goes back to old ones, all at random, and checks
   that whatever was in a backup of the catalog once is always in one of them.
 

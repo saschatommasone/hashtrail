@@ -8,6 +8,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from hashtrail.analysis.backup_checks import LostContent, files_without_copy_in_other_roots, find_lost_contents
@@ -30,6 +31,7 @@ from hashtrail.gui.widgets import (
     row_of,
 )
 from hashtrail.output import Column
+from hashtrail.paths import location
 from hashtrail.scan.targets import resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
@@ -81,7 +83,9 @@ class _CheckTab(QWidget):
         layout.setContentsMargins(0, 14, 0, 0)
         layout.setSpacing(12)
         layout.addLayout(controls)
-        layout.addWidget(self.verdict)
+        self.verdict_row = row_of(self.verdict)
+        self.verdict_row.setStretchFactor(self.verdict, 1)
+        layout.addLayout(self.verdict_row)
         layout.addWidget(self.remarks)
         layout.addWidget(self.table, stretch=1)
         self._show("", "neutral")
@@ -117,6 +121,8 @@ class _CheckTab(QWidget):
 class _FolderTab(_CheckTab):
     """Does every file in a folder also exist somewhere else? Then it could be deleted."""
 
+    cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
+
     def __init__(self, session: Session):
         self.folder = QLineEdit()
         self.folder.setPlaceholderText("A scanned folder: choose it, drag it here, or type e.g. pool:old/2015")
@@ -132,12 +138,16 @@ class _FolderTab(_CheckTab):
             Column("size", "Size", format_size, align_right=True),
             Column("note", "Why"),
         ]
+        self.cleanup_button = QPushButton("Clean up the others…")
+        self.cleanup_button.setToolTip("Make a list of the files in this folder that could go, because there is a copy.")
         super().__init__(session, controls, DataTable(columns, stretch=["location", "note"]))
+        self.verdict_row.addWidget(self.cleanup_button)
         self.setAcceptDrops(True)
 
         choose_button.clicked.connect(self._choose_folder)
         self.check_button.clicked.connect(self.check)
         self.folder.returnPressed.connect(self.check)
+        self.cleanup_button.clicked.connect(lambda: self.cleanup_wanted.emit(*self._cleanup))
 
     def check(self) -> None:
         # As it is, with spaces at the end: "Old " and "Old" can be two folders, and the answer must be about
@@ -153,7 +163,13 @@ class _FolderTab(_CheckTab):
 
         self.start_check(work, self._show_report)
 
+    def _show(self, *answer, **details) -> None:
+        super()._show(*answer, **details)
+        self.cleanup_button.hide()  # until it is known that there is anything to clean up
+
     def _show_report(self, report: CoverageReport) -> None:
+        copy_root = self.copies_in.value()
+        self._cleanup = (report.folder.label, location(copy_root, "") if copy_root else "")
         self._show(
             report.verdict,
             report.tone,
@@ -161,6 +177,8 @@ class _FolderTab(_CheckTab):
             [{"location": file.location.label, "size": file.size, "note": file.note} for file in report.uncovered],
             [file.location for file in report.uncovered],
         )
+        # The folder has to stay, but not all that is in it.
+        self.cleanup_button.setVisible(bool(report.uncovered) and report.covered_count > 0)
 
     def _choose_folder(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Choose a folder to check")

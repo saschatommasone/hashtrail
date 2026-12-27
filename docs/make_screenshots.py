@@ -20,6 +20,7 @@ import structlog
 from PyQt6.QtWidgets import QApplication, QTableWidget
 
 from hashtrail import launch_agent
+from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import require_root, set_root_schedule
 from hashtrail.gui.main_window import MainWindow
@@ -115,6 +116,7 @@ def main() -> None:
         (folders["usb-disk"] / "Letters/Letter 7.pdf").unlink()  # so the backup check finds out that a copy is gone
         set_root_schedule(db, require_root(db, "nas-photos"), "day")
         set_root_schedule(db, require_root(db, "usb-disk"), "month")
+        back_up(db)
         db.close()
 
         app = QApplication([])
@@ -131,6 +133,8 @@ def main() -> None:
             photographer.take(f"duplicates-{mode}")
             window.check_folder("documents:Letters")
             photographer.take(f"backup-check-{mode}")
+            window.clean_up_folder("usb-disk:Old backup", "nas-photos:")
+            photographer.take(f"clean-up-{mode}")
             window.close()
     sys.stdout.flush()
     os._exit(0)  # without waiting for Qt to take down the windows

@@ -23,6 +23,7 @@ class SimilarFoldersPage(SearchPage):
     """The page that lists pairs of folders with the same files."""
 
     check_wanted = pyqtSignal(str)  # the user wants to know whether this folder (ROOT:PATH) can be deleted
+    cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
 
     def __init__(self, session: Session):
         super().__init__(session)
@@ -140,9 +141,13 @@ class SimilarFoldersPage(SearchPage):
             )
 
     def _add_pair_actions(self, menu: QMenu, pair: SimilarFolders) -> None:
-        for name, folder in (("A", pair.folder_a), ("B", pair.folder_b)):
+        for name, folder, other_name, other in (("A", pair.folder_a, "B", pair.folder_b), ("B", pair.folder_b, "A", pair.folder_a)):
             menu.addSection(f"Folder {name}")
             menu.addAction(f"Can {name} be deleted?", lambda folder=folder: self._check(folder))
+            menu.addAction(
+                f"Clean up {name}: only what is also in {other_name}…",
+                lambda folder=folder, other=other: self.cleanup_wanted.emit(folder.label, other.label),
+            )
             add_place_actions(menu, self, folder)
 
     def _check(self, folder) -> None:

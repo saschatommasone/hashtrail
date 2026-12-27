@@ -12,6 +12,8 @@ every file (its SHA-256 hash) in a catalog. With that, it can answer:
   one. Also on disks that aren't connected right now.
 - **Can I delete this folder?** For every single file in it, hashtrail looks for a copy somewhere else, and checks
   on the disk that this copy is still there.
+- **How do I get rid of the duplicates?** hashtrail lists the files of a folder that could go, each with the copy that stays, and writes a script for
+  that. You look through it and run it yourself.
 - **What has no backup?** Files that exist in only one place, and files that got lost everywhere.
 - **What has changed?** Every scan is kept: what was new, changed, moved or removed, and every version of a file.
 - **Are my files still intact?** hashtrail can read all of them again, and finds those that were damaged without
@@ -63,7 +65,8 @@ More about all three, updates, and how to get rid of it again: [Installing hasht
 3. Look at "Similar folders": "all of A is also in B" means that A could be deleted. Select the pair, and click
    "Can A be deleted?".
 4. If the answer is green, delete the folder yourself, in the Finder. Never delete both folders of a pair! Then scan
-   again.
+   again. If only some files have to stay, click "Clean up the others…": that makes a
+   [script for the rest](docs/cleaning-up.md#many-files-at-once).
 
 The same on the command line:
 
@@ -73,6 +76,7 @@ hashtrail scan /Volumes/usb-disk
 hashtrail dirs                       # similar folders
 hashtrail dupes                      # duplicate files
 hashtrail covered ~/Pictures/old     # can this folder be deleted?
+hashtrail cleanup ~/Pictures/old     # if not: which of its files could go?
 ```
 
 ## Documentation
@@ -82,7 +86,7 @@ hashtrail covered ~/Pictures/old     # can this folder be deleted?
 | [Installing hashtrail](docs/installation.md) | the app, the command line, what macOS asks, updates |
 | [The window](docs/window.md) | its pages, adding folders, automatic scans |
 | [The command line](docs/command-line.md) | all commands, exit codes for scripts, importing lists of hashes |
-| [Cleaning up safely](docs/cleaning-up.md) | what counts as a copy, what the answers mean, and what hashtrail doesn't notice |
+| [Cleaning up safely](docs/cleaning-up.md) | removing many duplicates at once, what counts as a copy, what the answers mean, and what hashtrail doesn't notice |
 | [Folders on other machines](docs/other-machines.md) | scanning a NAS or a server over SSH |
 | [The catalog and the logs](docs/catalog-and-logs.md) | where everything is stored, its automatic backups, searching the logs |
 | [How it works](docs/how-it-works.md) | roots, scans, versions, and what keeps your data safe |

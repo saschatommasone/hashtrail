@@ -1,18 +1,23 @@
-"""Commands about contents that exist more than once: dupes (files) and dirs (folders)."""
+"""Commands about contents that exist more than once: dupes (files), dirs (folders), and cleanup (what could go)."""
 
+import shlex
 from enum import Enum
-from typing import Annotated
+from pathlib import Path
+from typing import Annotated, Optional
 
 import typer
 
 from hashtrail.analysis.blind_spots import doubts_about_places
+from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.catalog.roots import known_names
+from hashtrail.cleanup_script import save_script
 from hashtrail.cli.app import DUPLICATES, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
 from hashtrail.errors import HashtrailError
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
+from hashtrail.scan.targets import resolve_location
 from hashtrail.units import format_count, format_size, parse_size, plural
 
 
@@ -84,6 +89,7 @@ def dupes(
             f"The extra copies take {format_size(summary.wasted_bytes)}{shown}."
         )
         say("Before you delete one of them, check where the others are right now: hashtrail where FILE", style="dim")
+        say("To clean up a whole folder: hashtrail cleanup FOLDER", style="dim")
     say_doubts(doubts, output_format)
 
 
@@ -170,6 +176,61 @@ def dirs(
         say(f"{plural(len(pairs), 'pair')} of similar folders{shown_text}.")
         say("Before you delete one of them, check it with: hashtrail covered FOLDER", style="dim")
     say_doubts(doubts, output_format)
+
+
+@app.command(rich_help_panel=DUPLICATES)
+def cleanup(
+    ctx: typer.Context,
+    folder_text: Annotated[
+        str, typer.Argument(metavar="FOLDER", help="The folder to clean up: ROOT:PATH (e.g. usb:old) or a normal path.")
+    ],
+    keep: Annotated[
+        Optional[list[str]],
+        typer.Option(help="Only if there is a copy in this folder, which stays as it is. Can be given several times."),
+    ] = None,
+    inside: Annotated[
+        bool,
+        typer.Option("--inside", help="Also files whose copies are all in FOLDER itself: the one with the shortest path stays."),
+    ] = False,
+    min_size: Annotated[str, typer.Option(help="Leave smaller files alone, e.g. 1MB.")] = "1",
+    output: Annotated[
+        Optional[Path], typer.Option("--output", "-o", help="Write a script that moves these files to the Trash if you run it.")
+    ] = None,
+    limit: LimitOption = 100,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """Find the files of a folder that could go, because a copy of them stays somewhere else.
+
+    hashtrail deletes nothing. With -o, it writes a script that you can read, change and run yourself. The script compares
+    each file with the copy that stays, byte by byte, right before it moves it to the Trash.
+    """
+    with catalog_connection(ctx) as db:
+        root, folder = resolve_location(db, folder_text)
+        places_to_keep = [resolve_location(db, text) for text in keep or []]
+        plan = plan_cleanup(db, root, folder, places_to_keep, also_inside=inside, min_size=parse_size(min_size))
+    if output is not None:
+        save_script(plan, output)
+    shown = plan.files[:limit] if limit else plan.files
+    if output is None or output_format is not OutputFormat.table:
+        rows = [{"location": file.file.label, "size": file.size, "stays": file.stays.label} for file in shown]
+        columns = [
+            Column("location", "Could go"),
+            Column("size", "Size", format_size, align_right=True),
+            Column("stays", "The copy that stays"),
+        ]
+        if rows or output_format is not OutputFormat.table:
+            print_rows(rows, columns, output_format)
+        if output_format is not OutputFormat.table:
+            return
+    say(plan.verdict, style="green" if plan.files else "")
+    for remark in plan.remarks:
+        say(f"- {remark}")
+    if output is not None:
+        say(f"The script is saved as {output}. Look through it, and if you agree, run it yourself: sh {shlex.quote(str(output))}")
+    elif plan.files:
+        if len(shown) < len(plan.files):
+            say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
+        say("hashtrail deletes nothing. To get a script that you can run yourself, add: -o cleanup.sh", style="dim")
 
 
 def _show_group_values_once(rows: list[dict]) -> list[dict]:

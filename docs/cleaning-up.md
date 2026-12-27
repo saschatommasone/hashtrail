@@ -30,6 +30,40 @@ folders only know what the last scans have found. For each place, the answer say
 - "in a manifest": only an imported list says so.
 - "gone": it was there once, but a scan has already recorded that it isn't anymore.
 
+## Many files at once
+
+Often, a folder has to stay because of a few files, but all others in it could go. Or there are duplicates all over a disk. You don't have to go
+through them one by one:
+
+1. **Say which folder to clean up:** on the page "Clean up", or with `hashtrail cleanup usb:old`. (A right-click on a duplicate, or on a pair of similar
+   folders, leads there, too.) hashtrail lists every file in it that could go, each with a copy that stays. It looks at both on the disk right now.
+2. **Save the script, and look through it** (on the command line: add `-o cleanup.sh`). It is a text file with one line for each file. If you want to
+   keep a file, delete its line.
+3. **Run it yourself:** on a Mac with a double-click, or with `sh cleanup.sh`. It asks before it does anything. Then scan the folder again.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/clean-up-dark.png">
+  <img src="images/clean-up-light.png" alt="The page “Clean up”: “369 of the 369 files in usb-disk:Old backup could go.” Below that, each file is listed with the copy that stays.">
+</picture>
+
+So hashtrail itself still deletes nothing. The script does, but it doesn't rely on what hashtrail knows: right before it removes a file, it compares it
+with the copy that stays, byte by byte. If they are different, or if one of them is gone, the file is left alone. You can run it later, or twice. Even
+two scripts that clean up two folders in both directions do no harm: the second one finds no copies anymore.
+
+- **The files go to the Trash**, so you can take them back. (Their space is only free when you empty it.) Network disks have no Trash. For them,
+  `sh cleanup.sh --delete` deletes the files for good. `sh cleanup.sh --check` only compares them. (The Trash needs macOS 15 or newer, or a Linux with
+  `gio` or `trash`.)
+- **Nothing outside of the folder is ever removed.** With `--keep nas:Photos` (in the window: "if there is a copy"), only copies in that folder count.
+- If all copies are in the folder itself, they are left alone, unless you add `--inside`. Then the one with the shortest path stays, e.g. `a.jpg` and not
+  `a (1).jpg`.
+- **Some files are left alone, although there is a copy,** because they may be needed exactly where they are: everything in apps, photo libraries and
+  other packages, in hidden folders, in the folders of the system and of programs (such as `node_modules`). They don't count as the copy that stays
+  either, nor do files on other machines, on disks that aren't connected, in recycle bins, or that are only in the cloud.
+- Hard links are left alone. They take no extra space.
+
+hashtrail can't know whether a program needs a file in its place, e.g. a music player whose collection is a normal folder. So only clean up folders that
+you have filled yourself.
+
 ## What counts as a copy
 
 Because folders get deleted because of the answer, the check of a folder is careful. A copy is a file with the same SHA-256 hash outside of
