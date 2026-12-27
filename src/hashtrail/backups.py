@@ -157,11 +157,12 @@ def back_up_if_due(db: sqlite3.Connection) -> str:
     try:
         if _is_due(db, status, date.today()):
             back_up(db)
-    except HashtrailError as error:
-        if error.message != status.problem:  # not every hour again, e.g. as long as a disk isn't connected
-            log.info("backup.failed", reason=error.message)
-            _try_to_remember(catalog, problem=error.message)
-        return error.message
+    except (HashtrailError, sqlite3.Error) as error:
+        problem = _explained(error).message
+        if problem != status.problem:  # not every hour again, e.g. as long as a disk isn't connected
+            log.info("backup.failed", reason=problem)
+            _try_to_remember(catalog, problem=problem)
+        return problem
     return ""
 
 
@@ -171,8 +172,8 @@ def back_up(db: sqlite3.Connection) -> Backup:
     try:
         folder = _folder_to_use(db, read_status(catalog))
         backup, content = _save(db, folder)
-    except (OSError, sqlite3.Error) as error:  # those that can be explained better are errors of hashtrail already
-        raise HashtrailError(f"There was no backup, because of this problem: {_reason_of(error)}.") from error
+    except (OSError, sqlite3.Error) as error:
+        raise _explained(error) from error
     _try_to_remember(catalog, made_at=utc_now(), content=content, problem="")
     try:
         deleted = _delete_superfluous(folder, catalog)
@@ -267,6 +268,13 @@ def _save(db: sqlite3.Connection, folder: Path) -> tuple[Backup, str]:
         if isinstance(error, (OSError, sqlite3.Error)):
             raise HashtrailError(f"The backup could not be saved in {folder}: {_reason_of(error)}.") from error
         raise
+
+
+def _explained(error: HashtrailError | OSError | sqlite3.Error) -> HashtrailError:
+    """Why there was no backup. What can be explained better is an error of hashtrail already."""
+    if isinstance(error, HashtrailError):
+        return error
+    return HashtrailError(f"There was no backup, because of this problem: {_reason_of(error)}.")
 
 
 def _reason_of(error: OSError | sqlite3.Error) -> str:

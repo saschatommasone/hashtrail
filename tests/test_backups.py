@@ -190,6 +190,16 @@ def test_status_that_nobody_understands_is_no_problem(db, place, text):
     assert back_up_if_due(db) == "" and len(names(folder_of(place))) == 1
 
 
+def test_catalog_that_cannot_be_read_is_a_problem_but_no_error(db, place, monkeypatch):
+    """A scan is complete when this is called. It must not fail because of anything that has to do with a backup."""
+
+    def fail(db):
+        raise sqlite3.DatabaseError("database disk image is malformed")
+
+    monkeypatch.setattr(backups, "_describe_content", fail)
+    assert back_up_if_due(db) == "There was no backup, because of this problem: database disk image is malformed."
+
+
 @needs_locked_files
 def test_place_that_cannot_be_written_to_is_a_problem_but_no_error(db, place):
     place.chmod(0o500)
