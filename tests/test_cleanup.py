@@ -233,6 +233,9 @@ def test_files_that_are_needed_where_they_are(db, tmp_path):
         ".config/x.json",
         "sub/.hidden",
         "Talk.key/Data/image.png",
+        "Windows 11.vmwarevm/disk-s001.vmdk",
+        "Lightroom Catalog.lrcat-data/x.data",
+        "iPhoto Library/Masters/c.jpg",
     ]
     fine = ["Photos.old/a.jpg", "v1.0/a.txt", "www.example.com/index.html", "app/readme.txt", "x.app.txt"]
     files = {path: f"content of {path}" for path in (*needed, *fine)}
@@ -422,22 +425,30 @@ def test_deleting_for_good_is_said_clearly_and_has_to_be_wanted(db, tmp_path, sc
     assert script.trashed() == set()
 
 
-def test_same_file_reached_in_two_ways_is_not_deleted(db, tmp_path, script):
+@pytest.mark.parametrize("is_remembered", [False, True])
+def test_same_file_reached_in_two_ways_is_not_deleted(db, tmp_path, script, is_remembered):
     """If a share is connected twice and doesn't tell the numbers of its files, only this shows that they are one file.
 
-    Two such ways can't be made here. So the copy is one that disappears as soon as the file has another name.
+    Two such ways can't be made here. So the copy is one that gets another name together with the file. The computer can
+    remember its former name for a while: then the copy still seems to be there, and to be the same.
     """
     scan(db, tmp_path, usb={"a.jpg": "a", "b.jpg": "b"}, nas={"a.jpg": "a", "b.jpg": "b"})
     save_script(plan(db, "usb:"), script.file)
     usb, nas = tmp_path / "usb", tmp_path / "nas"
-    write_files(tmp_path / "programs", {"mv": f'#!/bin/sh\n/bin/mv "$@"\ncase $1 in *a.jpg) /bin/mv {nas}/a.jpg {nas}/x ;; *a.jpg.*) /bin/mv {nas}/x {nas}/a.jpg ;; esac\n'})
+    copy, renamed = f"{nas}/a.jpg", f"{nas}/a.jpg.hashtrail-delete"
+    there, back = (f"/bin/cp {copy} {renamed}", f"/bin/rm {renamed}") if is_remembered else (f"/bin/mv {copy} {renamed}", f"/bin/mv {renamed} {copy}")
+    write_files(tmp_path / "programs", {"mv": f'#!/bin/sh\n/bin/mv "$@"\ncase $1 in *a.jpg) {there} ;; *a.jpg.*) {back} ;; esac\n'})
     (tmp_path / "programs/mv").chmod(0o755)
     result = script.run("--delete")
     assert "1 deleted, 1 left alone" in result.stdout and "is the same file" in result.stdout
     assert files_in(usb) == {"a.jpg"} and (usb / "a.jpg").read_text() == "a"
 
-    # In the Trash, nothing is lost. But the script stops at once.
-    write_files(usb, {"b.jpg": "b"})
+
+def test_script_stops_if_the_copy_disappears_too(db, tmp_path, script):
+    """In the Trash, nothing is lost. But the script stops at once."""
+    scan(db, tmp_path, usb={"a.jpg": "a", "b.jpg": "b"}, nas={"a.jpg": "a", "b.jpg": "b"})
+    save_script(plan(db, "usb:"), script.file)
+    usb, nas = tmp_path / "usb", tmp_path / "nas"
     script.set_trash(f'/bin/mv "$1" {shlex.quote(str(script.trash))}/; rm {shlex.quote(str(nas))}/a.jpg')
     result = script.run()
     assert result.returncode == 1 and "take the file back out of the Trash" in result.stdout and files_in(usb) == {"b.jpg"}

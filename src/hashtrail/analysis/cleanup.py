@@ -42,13 +42,17 @@ from hashtrail.units import format_size, plural
 PACKAGES = frozenset(
     """
     .app .appex .bundle .framework .plugin .kext .xpc .prefpane .component .vst .vst3 .clap .aaxplugin .qlgenerator .saver
-    .photoslibrary .photolibrary .migratedphotolibrary .aplibrary .musiclibrary .tvlibrary .imovielibrary .theater .fcpbundle
-    .lrdata .lrlibrary .cocatalog .cosession .band .logicx .pages .numbers .key .rtfd .graffle .scriv .dtbase2 .oo3
-    .xcodeproj .xcworkspace .xcarchive .playground .dsym .docc .sparsebundle .backupbundle .backupdb .pkg .mpkg .download .utm .pvm
+    .workflow .scptd .lproj .nib .photoslibrary .photolibrary .migratedphotolibrary .aplibrary .musiclibrary .tvlibrary
+    .imovielibrary .imovieproject .rcproject .theater .fcpbundle .fcarch .dvdmedia .eyetv .lrdata .lrcat-data .lrlibrary
+    .cocatalog .cosession .band .logicx .concert .pages .numbers .key .rtfd .textbundle .graffle .mindnode .scriv .dtbase2 .oo3
+    .ofocus .epub .ibooks .mbox .abbu .icbu .xcodeproj .xcworkspace .xcarchive .xcassets .xcresult .playground .dsym .docc
+    .sparsebundle .backupbundle .backupdb .pkg .mpkg .download .utm .pvm .vmwarevm
     """.split()
 )
 # Folders that programs fill by themselves. If single files are missing there, they don't work anymore.
-PROGRAM_FOLDERS = frozenset({"node_modules", "site-packages", "dist-packages", "Pods", "DerivedData"})
+PROGRAM_FOLDERS = frozenset(
+    {"node_modules", "site-packages", "dist-packages", "Pods", "DerivedData", "iPhoto Library", "Photo Booth Library"}
+)
 SYSTEM_FOLDERS = tuple(
     map(Path, ("/System", "/Library", "/Applications", "/usr", "/bin", "/sbin", "/etc", "/private/etc", "/opt/homebrew", "/boot", "/lib"))
 )

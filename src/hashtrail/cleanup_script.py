@@ -6,8 +6,8 @@ also be run days later, or twice. And if somebody has made a second one that cle
 gone when it is run, and it leaves everything alone.
 
 By default, the files go to the Trash, so everything can be taken back. Network disks don't have one. For them, the script can
-delete files for good. As a share can be connected twice, it gives such a file another name first: if the copy is gone
-then, too, they were the same file, and it gets its name back.
+delete files for good. As a share can be connected twice, it gives such a file another name first: if the copy has the new
+name then, too, or is gone, they are the same file, and it gets its name back.
 
 The script is for the `sh` of every Mac and Linux (it was tested with bash, dash and zsh). File names are always in single
 quotes, where no character has a meaning. Names with line breaks and the like never get into a plan.
@@ -95,10 +95,11 @@ move_to_trash() { # FILE
 }
 
 delete_for_good() { # FILE COPY
-    # First, it gets another name. If the copy is gone then, too, both are the same file, reached in two ways.
+    # First, it gets another name. If the copy has that name then, too, or is gone, both are the same file, reached in two
+    # ways. (It can seem to be there under its former name, too: computers remember the names on network disks for a while.)
     if [ -e "$1.hashtrail-delete" ] || ! mv "$1" "$1.hashtrail-delete"; then
         leave_alone "It can't be deleted."
-    elif cmp -s "$1.hashtrail-delete" "$2" && rm -f "$1.hashtrail-delete"; then
+    elif [ ! -e "$2.hashtrail-delete" ] && cmp -s "$1.hashtrail-delete" "$2" && rm -f "$1.hashtrail-delete"; then
         note_removed "$2"
     else
         mv "$1.hashtrail-delete" "$1"
