@@ -19,7 +19,7 @@ os.environ["QT_SCALE_FACTOR"] = "2"  # sharp on every display
 import structlog
 from PyQt6.QtWidgets import QApplication, QTableWidget
 
-from hashtrail import launch_agent
+from hashtrail import finder_actions, launch_agent
 from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import require_root, set_root_schedule
@@ -109,6 +109,7 @@ def main() -> None:
     with tempfile.TemporaryDirectory() as temporary:
         place = Path(temporary).resolve()
         launch_agent.AGENTS_FOLDER = place / "LaunchAgents"  # whether your own background scans are on is nobody's business
+        finder_actions.SERVICES_FOLDER = place / "Services"
         db = open_catalog(place / "catalog.db")
         folders = make_disks(place / "disks")
         for name, folder in folders.items():
@@ -135,6 +136,11 @@ def main() -> None:
             photographer.take(f"backup-check-{mode}")
             window.clean_up_folder("usb-disk:Old backup", "nas-photos:")
             photographer.take(f"clean-up-{mode}")
+            window.compare_folders("nas-photos:2024 Garden", "usb-disk:Old backup/Garden")
+            photographer.take(f"compare-{mode}")
+            window.show_page(window.find_file_page)
+            window.find_file_page.search_tab.words.setText("norway *.jpg")
+            photographer.take(f"find-{mode}")
             window.close()
     sys.stdout.flush()
     os._exit(0)  # without waiting for Qt to take down the windows

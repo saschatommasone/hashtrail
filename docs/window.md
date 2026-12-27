@@ -25,6 +25,16 @@ Open the app, or start the window with `hashtrail gui`.
 Before you delete something because of an answer, read [Cleaning up safely](cleaning-up.md).
 
 <picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/compare-dark.png">
+  <img src="images/compare-light.png" alt="The page “Compare folders”: “All of B is also in A. A has 19 contents more.” Below that, the files that are only in A.">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/find-dark.png">
+  <img src="images/find-light.png" alt="The page “Find a file”: the photos from Norway on two disks, found by “norway *.jpg”.">
+</picture>
+
+<picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/similar-folders-dark.png">
   <img src="images/similar-folders-light.png" alt="The page “Similar folders” with three pairs, e.g. “all of A is also in B”.">
 </picture>

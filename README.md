@@ -98,7 +98,7 @@ What is new in each version is in the [changelog](CHANGELOG.md).
 
 ## Status
 
-hashtrail is used and tested on a Mac with an Apple chip and macOS 27. More than 800 automatic tests check it, among
+hashtrail is used and tested on a Mac with an Apple chip and macOS 27. More than 1,000 automatic tests check it, among
 them random changes to files that are compared with a simple calculation of the right answer. Besides, it was tested
 with real disks in five formats, with disks that were unplugged in the middle of a scan, and with programs that were
 killed at random moments.
