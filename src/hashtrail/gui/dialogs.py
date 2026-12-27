@@ -1,6 +1,9 @@
 """Message boxes and dialogs used by several pages."""
 
-from collections.abc import Sequence
+import shlex
+import sys
+from collections.abc import Callable, Sequence
+from datetime import date
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
@@ -123,6 +126,58 @@ class ListDialog(QDialog):
         if advice:
             layout.addWidget(hint_label(advice))
         layout.addWidget(close_button)
+
+
+# --- scripts -------------------------------------------------------------------------------
+
+
+def save_script_with_dialog(
+    parent: QWidget,
+    session: Session,
+    name: str,
+    save: Callable[[Path], None],
+    summary: str,
+    line_means: str,
+    what_it_does: str,
+    what_next: str,
+) -> None:
+    """Ask where to save a script (see shell_scripts.py), save it there, and tell how to run it.
+
+    name          what its file is called, without the date
+    summary       what will happen, in a sentence
+    line_means    when to delete a line: "If you ..., delete its line."
+    what_it_does  "It asks before it ..."
+    what_next     what the user should do after that
+    """
+    ending = "command" if sys.platform == "darwin" else "sh"  # a Mac runs such a file after a double-click
+    downloads = Path.home() / "Downloads"
+    folder = downloads if downloads.is_dir() else Path.home()
+    chosen, _ = QFileDialog.getSaveFileName(
+        parent, "Save the script", str(folder / f"{name}-{date.today()}.{ending}"), "Scripts (*.command *.sh);;All files (*)"
+    )
+    if not chosen:
+        return
+    file = Path(chosen)
+
+    def tell_what_to_do(result: None) -> None:
+        opens_in_terminal = sys.platform == "darwin" and file.suffix == ".command"
+        how = "Double-click it, and it opens in the Terminal."
+        if not opens_in_terminal:
+            how = f"Run it in a terminal: sh {shlex.quote(str(file))}"
+        if confirm(
+            parent,
+            "The script is saved",
+            f"{summary}\n\n1.  Look through {file.name} in a text editor. If you {line_means}, delete its line.\n\n"
+            f"2.  {how}\nIt asks before it {what_it_does}.\n\n3.  {what_next}",
+            f"Show in {file_manager_name()}",
+        ):
+            show_on_disk(parent, file)
+
+    session.run_in_background(
+        lambda db, report_progress, should_stop: save(file),
+        on_success=tell_what_to_do,
+        on_failure=lambda error: show_error(parent, error),
+    )
 
 
 # --- export --------------------------------------------------------------------------------

@@ -9,14 +9,11 @@ By default, the files go to the Trash, so everything can be taken back. Network 
 delete files for good. As a share can be connected twice, it gives such a file another name first: if the copy has the new
 name then, too, or is gone, they are the same file, and it gets its name back.
 
-The script is for the `sh` of every Mac and Linux (it was tested with bash, dash and zsh). File names are always in single
-quotes, where no character has a meaning. Names with line breaks and the like never get into a plan.
+What it has in common with other scripts is in shell_scripts.py.
 """
 
 import os
-import re
 import shlex
-import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -24,11 +21,10 @@ import structlog
 
 from hashtrail.analysis.cleanup import CleanupPlan
 from hashtrail.errors import HashtrailError
+from hashtrail.shell_scripts import fill_in, for_comment, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
-
-FIRST_LINES = b"#!/bin/sh\n# hashtrail cleanup script"  # to recognise one, because no other file is ever replaced
 
 _SCRIPT = r"""#!/bin/sh
 # hashtrail cleanup script
@@ -166,19 +162,7 @@ def save_script(plan: CleanupPlan, file: Path) -> None:
     if not plan.files:
         raise HashtrailError(f"{plan.verdict} So there is no script to save.")
     file = file.expanduser()
-    if file.exists() and not _is_cleanup_script(file):
-        raise HashtrailError(f"{file} exists already, and isn't a script of hashtrail, so it isn't replaced.")
-    # It only gets its name when it is complete.
-    unfinished = file.with_name(f"hashtrail-{uuid.uuid4().hex}.unfinished")
-    try:
-        unfinished.write_bytes(script_for(plan, file.name))
-        unfinished.chmod(0o755)
-        unfinished.replace(file)
-    except BaseException as error:
-        unfinished.unlink(missing_ok=True)
-        if isinstance(error, OSError):
-            raise HashtrailError(f"The script can't be saved as {file}: {error.strerror}.") from error
-        raise
+    save(script_for(plan, file.name), file)
     log.info("cleanup.script_saved", folder=plan.folder.label, files=len(plan.files), bytes=plan.total_bytes, output=str(file))
 
 
@@ -189,30 +173,12 @@ def script_for(plan: CleanupPlan, name: str) -> bytes:
     scan_again = f"Now scan {root} again, so that hashtrail knows about it. (On the command line: hashtrail scan {shlex.quote(root)})"
     texts = {
         "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
-        "FOLDER": _for_comment(f"{plan.folder.label}  ({plan.folder.disk_path})"),
-        "NAME": _for_comment(name),
+        "FOLDER": for_comment(f"{plan.folder.label}  ({plan.folder.disk_path})"),
+        "NAME": for_comment(name),
         "AMOUNT": amount,
-        "AMOUNT_QUOTED": _quoted(amount),
-        "SCAN_AGAIN": _quoted(_for_comment(scan_again)),
+        "AMOUNT_QUOTED": quoted(amount),
+        "SCAN_AGAIN": quoted(for_comment(scan_again)),
     }
-    script = re.sub("@([A-Z_]+)@", lambda match: texts[match[1]], _SCRIPT)
-    lines = [f"remove {_quoted(str(file.file_on_disk))} {_quoted(str(file.stays_on_disk))}\n" for file in plan.files]
+    script = fill_in(_SCRIPT, texts)
+    lines = [f"remove {quoted(str(file.file_on_disk))} {quoted(str(file.stays_on_disk))}\n" for file in plan.files]
     return os.fsencode(script + "".join(lines) + "finish\n")
-
-
-def _quoted(text: str) -> str:
-    """In single quotes, nothing has a meaning for the shell, except for a single quote."""
-    return "'" + text.replace("'", "'\\''") + "'"
-
-
-def _for_comment(text: str) -> str:
-    """A comment ends with its line. What comes after a line break in a name would be a command."""
-    return re.sub(r"[\x00-\x1f\x7f]", "?", text)
-
-
-def _is_cleanup_script(file: Path) -> bool:
-    try:
-        with open(file, "rb") as stream:
-            return stream.read(len(FIRST_LINES)) == FIRST_LINES
-    except OSError:
-        return False

@@ -122,6 +122,7 @@ class _FolderTab(_CheckTab):
     """Does every file in a folder also exist somewhere else? Then it could be deleted."""
 
     cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
+    copying_wanted = pyqtSignal(str, str)  # what has to be copied from this folder, if only copies in this root count ("": in any)?
 
     def __init__(self, session: Session):
         self.folder = QLineEdit()
@@ -140,7 +141,10 @@ class _FolderTab(_CheckTab):
         ]
         self.cleanup_button = QPushButton("Clean up the others…")
         self.cleanup_button.setToolTip("Make a list of the files in this folder that could go, because there is a copy.")
+        self.copy_button = QPushButton("Copy these first…")
+        self.copy_button.setToolTip("Make a script that copies the files below to another folder. After that, this one can go.")
         super().__init__(session, controls, DataTable(columns, stretch=["location", "note"]))
+        self.verdict_row.addWidget(self.copy_button)
         self.verdict_row.addWidget(self.cleanup_button)
         self.setAcceptDrops(True)
 
@@ -148,6 +152,7 @@ class _FolderTab(_CheckTab):
         self.check_button.clicked.connect(self.check)
         self.folder.returnPressed.connect(self.check)
         self.cleanup_button.clicked.connect(lambda: self.cleanup_wanted.emit(*self._cleanup))
+        self.copy_button.clicked.connect(lambda: self.copying_wanted.emit(*self._copying))
 
     def check(self) -> None:
         # As it is, with spaces at the end: "Old " and "Old" can be two folders, and the answer must be about
@@ -165,11 +170,13 @@ class _FolderTab(_CheckTab):
 
     def _show(self, *answer, **details) -> None:
         super()._show(*answer, **details)
-        self.cleanup_button.hide()  # until it is known that there is anything to clean up
+        for button in (self.copy_button, self.cleanup_button):
+            button.hide()  # until it is known that there is anything to copy or to clean up
 
     def _show_report(self, report: CoverageReport) -> None:
         copy_root = self.copies_in.value()
         self._cleanup = (report.folder.label, location(copy_root, "") if copy_root else "")
+        self._copying = (report.folder.label, copy_root)
         self._show(
             report.verdict,
             report.tone,
@@ -177,7 +184,8 @@ class _FolderTab(_CheckTab):
             [{"location": file.location.label, "size": file.size, "note": file.note} for file in report.uncovered],
             [file.location for file in report.uncovered],
         )
-        # The folder has to stay, but not all that is in it.
+        # The folder has to stay, but only until these files are copied, and not all that is in it.
+        self.copy_button.setVisible(bool(report.uncovered) and report.checked_now)
         self.cleanup_button.setVisible(bool(report.uncovered) and report.covered_count > 0)
 
     def _choose_folder(self) -> None:

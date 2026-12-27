@@ -3,18 +3,14 @@
 It does the same as the command `hashtrail cleanup`. Nothing is deleted here: see cleanup_script.py.
 """
 
-import shlex
-import sys
 from collections.abc import Sequence
-from datetime import date
-from pathlib import Path
 
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QWidget
 
 from hashtrail.analysis.cleanup import CleanupPlan, SuperfluousFile, plan_cleanup
 from hashtrail.cleanup_script import save_script
 from hashtrail.gui.desktop import file_manager_name
-from hashtrail.gui.dialogs import confirm, error_text, show_error, show_on_disk
+from hashtrail.gui.dialogs import error_text, save_script_with_dialog, show_on_disk
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import Choice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
@@ -175,39 +171,15 @@ class CleanupPage(QWidget):
     def save(self) -> None:
         """Ask where to save the script, and tell how to run it."""
         plan = self._plan
-        ending = "command" if sys.platform == "darwin" else "sh"  # a Mac runs such a file after a double-click
-        downloads = Path.home() / "Downloads"
-        folder = downloads if downloads.is_dir() else Path.home()
-        chosen, _ = QFileDialog.getSaveFileName(
+        save_script_with_dialog(
             self,
-            "Save the script",
-            str(folder / f"hashtrail-cleanup-{date.today()}.{ending}"),
-            "Scripts (*.command *.sh);;All files (*)",
-        )
-        if not chosen:
-            return
-        file = Path(chosen)
-
-        def tell_what_to_do(result: None) -> None:
-            opens_in_terminal = sys.platform == "darwin" and file.suffix == ".command"
-            how = "Double-click it, and it opens in the Terminal."
-            if not opens_in_terminal:
-                how = f"Run it in a terminal: sh {shlex.quote(str(file))}"
-            if confirm(
-                self,
-                "The script is saved",
-                f"{plural(len(plan.files), 'file')} ({format_size(plan.total_bytes)}) could go with {file.name}.\n\n"
-                "1.  Look through it in a text editor. If you want to keep a file, delete its line.\n\n"
-                f"2.  {how}\nIt asks before it moves anything to the Trash.\n\n"
-                f"3.  Scan {plan.folder.root_name} again, so that hashtrail knows about it.",
-                f"Show in {file_manager_name()}",
-            ):
-                show_on_disk(self, file)
-
-        self.session.run_in_background(
-            lambda db, report_progress, should_stop: save_script(plan, file),
-            on_success=tell_what_to_do,
-            on_failure=lambda error: show_error(self, error),
+            self.session,
+            "hashtrail-cleanup",
+            lambda file: save_script(plan, file),
+            summary=f"{plural(len(plan.files), 'file')} ({format_size(plan.total_bytes)}) could go with it.",
+            line_means="want to keep a file",
+            what_it_does="moves anything to the Trash",
+            what_next=f"Scan {plan.folder.root_name} again, so that hashtrail knows about it.",
         )
 
     # Folders dropped here are cleaned up. Anything else is left to the window (see MainWindow.receive).

@@ -64,6 +64,23 @@ two scripts that clean up two folders in both directions do no harm: the second 
 hashtrail can't know whether a program needs a file in its place, e.g. a music player whose collection is a normal folder. So only clean up folders that
 you have filled yourself.
 
+## When a few files have to be copied first
+
+Sometimes a whole folder could go, if it weren't for a few files that exist nowhere else. hashtrail makes a list of them, and a script that copies them to
+a folder of your choice:
+
+1. **Check the folder** (page "Backup check"). If the answer is "Don't delete …", click "Copy these first…", and choose where the copies should go. Best is
+   a folder on another disk that you have scanned, too. (On the page "Similar folders", right-click a pair: "Copy to B what is only in A…". On the command
+   line: `hashtrail rescue usb:old /Volumes/nas/old -o copy.sh`.)
+2. **Save the script, look through it, and run it yourself.** It is made like the one for [cleaning up](#many-files-at-once).
+3. **Scan the folder with the copies, and check the first one once more.** Only then the copies count. If the answer is green now, you can delete it.
+
+- **The script never replaces or deletes a file.** If there is something else with the same name, the copy is called e.g. `a (from usb).jpg`. Each copy is
+  compared with the file, byte by byte, and only then gets its name. So you can also stop the script, and run it again.
+- The files keep their places in the folder, their dates, and on a Mac their tags.
+- Of several files with the same content, one is copied. That is enough so that nothing gets lost.
+- `sh copy.sh --check` only says what it would do.
+
 ## What counts as a copy
 
 Because folders get deleted because of the answer, the check of a folder is careful. A copy is a file with the same SHA-256 hash outside of

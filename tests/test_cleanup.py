@@ -28,6 +28,7 @@ from hashtrail.importing.manifest import import_manifests
 from hashtrail.scan.results import ScanCancelled
 
 from helpers import (
+    SHELLS,
     copy_folder,
     move_to_cloud,
     scan_tree,
@@ -38,7 +39,6 @@ from helpers import (
     write_files,
 )
 
-SHELLS = [shell for shell in ("/bin/sh", "/bin/dash", "/bin/bash", "/bin/zsh --emulate sh") if Path(shell.split()[0]).exists()]
 needs_a_mac = pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
 needs_locked_files = pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
 
@@ -493,7 +493,7 @@ def test_no_other_file_is_ever_replaced_by_a_script(db, tmp_path, script):
     scan(db, tmp_path, usb={"a.jpg": "a"}, nas={"a.jpg": "a"})
     made = plan(db, "usb:")
     write_files(tmp_path, {"cleanup.sh": "#!/bin/sh\necho my own script\n"})
-    with pytest.raises(HashtrailError, match="isn't a script of hashtrail, so it isn't replaced"):
+    with pytest.raises(HashtrailError, match="isn't such a script of hashtrail, so it isn't replaced"):
         save_script(made, script.file)
     assert "my own" in script.file.read_text()
     script.file.unlink()

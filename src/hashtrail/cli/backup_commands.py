@@ -1,18 +1,23 @@
-"""Commands that check whether data is safe: covered, unique and lost."""
+"""Commands that check whether data is safe: covered, rescue, unique and lost."""
 
+import shlex
+from pathlib import Path
 from typing import Annotated, Optional
 
 import typer
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
+from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
+from hashtrail.errors import HashtrailError
+from hashtrail.copy_script import save_script, what_next
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
-from hashtrail.scan.targets import resolve_location
+from hashtrail.scan.targets import local_path, resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, parse_size, plural
 
@@ -74,6 +79,64 @@ def _print_coverage(report: CoverageReport, rows: list[dict], columns: list[Colu
             say(f"The first {len(rows):,} of {len(report.uncovered):,} are shown (--limit 0 shows all).")
     for remark in [*report.remarks, *hints_for(report.unreadable)]:
         say(f"- {remark}")
+    if report.uncovered:
+        say(f"To copy them first: hashtrail rescue {shlex.quote(report.folder.label)} OTHER_FOLDER", style="dim")
+
+
+@app.command(rich_help_panel=BACKUPS)
+def rescue(
+    ctx: typer.Context,
+    folder_text: Annotated[
+        str, typer.Argument(metavar="FOLDER", help="The folder that you want to delete: ROOT:PATH (e.g. usb:old) or a normal path.")
+    ],
+    target: Annotated[str, typer.Argument(metavar="OTHER_FOLDER", help="The folder that gets the copies.")],
+    copies_in: Annotated[
+        Optional[list[str]],
+        typer.Option("--in", help="Only files with a copy in this root don't have to be copied. Can be given several times."),
+    ] = None,
+    output: Annotated[Optional[Path], typer.Option("--output", "-o", help="Write a script that copies the files if you run it.")] = None,
+    limit: LimitOption = 100,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """Find what has to be copied before a folder can be deleted: its files that exist nowhere else.
+
+    hashtrail copies nothing. With -o, it writes a script that you can read, change and run yourself. It never replaces a
+    file, and compares each copy with the file, byte by byte.
+    """
+    with catalog_connection(ctx) as db:
+        root, folder = resolve_location(db, folder_text)
+        try:
+            target_folder = local_path(target)
+            if not target_folder.is_dir():  # maybe ROOT:PATH
+                target_root, path = resolve_location(db, target)
+                target_folder = target_root.path / path
+        except HashtrailError:
+            pass  # the plan explains what is wrong with it
+        plan = plan_copying(db, root, folder, target_folder, copies_in or [])
+    if output is not None:
+        save_script(plan, output)
+    shown = plan.files[:limit] if limit else plan.files
+    if output is None or output_format is not OutputFormat.table:
+        rows = [{"location": file.file.label, "size": file.size, "copy": str(file.copy_on_disk)} for file in shown]
+        columns = [
+            Column("location", "Only here"),
+            Column("size", "Size", format_size, align_right=True),
+            Column("copy", "Place of the copy"),
+        ]
+        if rows or output_format is not OutputFormat.table:
+            print_rows(rows, columns, output_format)
+        if output_format is not OutputFormat.table:
+            return
+    say(plan.verdict, style="" if plan.files else "green")
+    for remark in plan.remarks:
+        say(f"- {remark}")
+    if output is not None:
+        say(f"The script is saved as {output}. Look through it, and if you agree, run it yourself: sh {shlex.quote(str(output))}")
+        say(what_next(plan))
+    elif plan.files:
+        if len(shown) < len(plan.files):
+            say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
+        say("hashtrail copies nothing. To get a script that you can run yourself, add: -o copy.sh", style="dim")
 
 
 @app.command(rich_help_panel=BACKUPS)

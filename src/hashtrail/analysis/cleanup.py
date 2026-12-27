@@ -18,7 +18,6 @@ removes files, the list is even more careful than coverage.py:
 - An empty file wastes no space, and may be there on purpose.
 """
 
-import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -36,6 +35,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.shell_scripts import fits_into_script
 from hashtrail.units import format_size, plural
 
 # Folders that a Mac shows as a single file, because everything in them belongs together.
@@ -61,7 +61,6 @@ USER_LIBRARY = Path.home() / "Library"
 CLOUD_FOLDERS = tuple(USER_LIBRARY / name for name in ("Mobile Documents", "CloudStorage"))
 
 _USUAL_CLUTTER = ExcludeRules()  # recycle bins, snapshots, thumbnails: only in the catalog if the user has switched that off
-_CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 
 
 @dataclass(frozen=True)
@@ -154,9 +153,9 @@ def plan_cleanup(
     should_stop  asked regularly; if it returns True, ScanCancelled is raised
     """
     place = Location(root.name, root.path, folder)
-    _refuse_what_cannot_be_looked_at(place, root)
+    refuse_what_cannot_be_looked_at(place, root)
     for keep_root, path in keep:
-        _refuse_what_cannot_be_looked_at(Location(keep_root.name, keep_root.path, path), keep_root)
+        refuse_what_cannot_be_looked_at(Location(keep_root.name, keep_root.path, path), keep_root)
         if (keep_root.id, path) == (root.id, folder):
             raise HashtrailError(f"{place.label} can't be cleaned up and stay as it is at the same time.")
     finder = _Finder(db, root, folder, keep)
@@ -202,7 +201,8 @@ def plan_cleanup(
     )
 
 
-def _refuse_what_cannot_be_looked_at(place: Location, root: Root) -> None:
+def refuse_what_cannot_be_looked_at(place: Location, root: Root) -> None:
+    """Raise an error if the files of a folder aren't on a disk that is connected to this computer."""
     if root.is_imported:
         raise HashtrailError(f"{place.label} is only known from imported lists, so nobody knows whether these files still exist.")
     if root.is_remote:
@@ -342,7 +342,7 @@ class _Finder:
             return "it can't be looked at right now"
         if file.version_id in self._unreadable_ids:
             return "the last scan could not read it"
-        if _CONTROL_CHARACTER.search(str(file.location.disk_path)):
+        if not fits_into_script(file.location.disk_path):
             return "there is a line break or the like in its name"
         needed_there = why_needed_there(file.location)
         if needed_there:

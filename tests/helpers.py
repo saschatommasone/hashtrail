@@ -20,6 +20,9 @@ from hashtrail.scan.scanner import scan_address
 
 FIXED_MTIME = 1_700_000_000  # seconds; tests set it so they don't depend on the clock
 
+# Every one that runs a script as `sh` on some system, as far as this one has it.
+SHELLS = [shell for shell in ("/bin/sh", "/bin/dash", "/bin/bash", "/bin/zsh --emulate sh") if Path(shell.split()[0]).exists()]
+
 
 def write_files(folder: Path, files: dict[str, str | bytes]) -> None:
     """Create files below `folder`, e.g. {"photos/a.jpg": "content"}, with a fixed mtime."""

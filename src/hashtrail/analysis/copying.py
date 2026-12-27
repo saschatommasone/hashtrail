@@ -1,0 +1,195 @@
+"""What has to be copied first, so that a whole folder can go.
+
+Often, coverage.py says that a folder has to stay because of a few files that exist nowhere else. This makes a list of
+them, and says where in another folder they could go. hashtrail doesn't copy them: it writes a script (see copy_script.py).
+
+- Of several files with the same content, one is copied: that is enough so that nothing gets lost.
+- They keep their places: "old/Letters/a.pdf" becomes "Letters/a.pdf" in the other folder. If there is another file with
+  this name, the copy gets a name of its own.
+- After that, the copies only count when a scan has seen them. So before the folder is deleted, it has to be checked once
+  more, and nothing relies on the script.
+"""
+
+import os
+import shutil
+import sqlite3
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from hashtrail.analysis.cleanup import refuse_what_cannot_be_looked_at
+from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.disk_check import DiskCheck, identity_of
+from hashtrail.analysis.locations import Location
+from hashtrail.catalog.files import current_files_by_folder
+from hashtrail.catalog.roots import Root, list_roots
+from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import are_different_disks
+from hashtrail.paths import comparable, join
+from hashtrail.scan.results import ScanCancelled
+from hashtrail.scan.targets import path_as_on_disk, root_containing
+from hashtrail.shell_scripts import fits_into_script
+from hashtrail.units import format_size, plural
+
+BLOCK_SIZE = 1024 * 1024
+
+
+@dataclass(frozen=True)
+class FileToCopy:
+    """A file that exists nowhere else, and where a copy of it could go."""
+
+    file: Location
+    size: int | None
+    file_on_disk: Path
+    copy_on_disk: Path
+
+
+@dataclass(frozen=True)
+class CopyPlan:
+    """What to copy where."""
+
+    folder: Location
+    target: Path  # the folder that gets the copies
+    target_root: str  # the root that it is in; "" if it isn't in the catalog
+    files: tuple[FileToCopy, ...]  # sorted by their places
+    remarks: tuple[str, ...]  # what else the user should know, in a sentence or two each
+
+    @property
+    def total_bytes(self) -> int:
+        return sum(file.size or 0 for file in self.files)
+
+    @property
+    def verdict(self) -> str:
+        """The answer in one sentence."""
+        if not self.files:
+            return f"Nothing has to be copied from {self.folder.label}."
+        return (
+            f"{plural(len(self.files), 'file')} ({format_size(self.total_bytes)}) of {self.folder.label} "
+            f"{'has' if len(self.files) == 1 else 'have'} to be copied, so that nothing gets lost if you delete it."
+        )
+
+
+def plan_copying(
+    db: sqlite3.Connection,
+    root: Root,
+    folder: str,
+    target: Path,
+    copy_roots: Sequence[str] = (),
+    should_stop: Callable[[], bool] = lambda: False,
+) -> CopyPlan:
+    """Find the files in `folder` (or below it) that exist nowhere else, and a place for each of them in `target`.
+
+    `copy_roots` are the only roots whose copies count, as for `check_coverage`. If `should_stop` returns True,
+    ScanCancelled is raised.
+    """
+    place = Location(root.name, root.path, folder)
+    refuse_what_cannot_be_looked_at(place, root)
+    target = path_as_on_disk(target)
+    _refuse_target(target, place)
+    report = check_coverage(db, root, folder, copy_roots, should_stop=should_stop)
+
+    disk = DiskCheck(db, checked_folder=None)
+    content_of = {
+        join(folder_path, name): file.sha256
+        for folder_path, files in current_files_by_folder(db, root.id, folder).items()
+        for name, file in files.items()
+    }
+    top = disk.place_of(place)
+    files: list[FileToCopy] = []
+    remarks = []
+    seen_contents, names = set(), _Names(target, root.name, should_stop)
+    same_count = there_count = 0
+    odd_names: list[str] = []
+    for missing in sorted(report.uncovered, key=lambda file: file.location.path):
+        content, source = content_of[missing.location.path], disk.place_of(missing.location)
+        if not source.is_file():
+            continue  # the report says that something has changed since the last scan
+        if content in seen_contents:
+            same_count += 1
+        elif not fits_into_script(source):
+            odd_names.append(missing.location.label)
+        else:
+            seen_contents.add(content)
+            copy = names.find_free_one(source, source.relative_to(top))
+            if copy is None:
+                there_count += 1
+            else:
+                files.append(FileToCopy(missing.location, missing.size, source, copy))
+    if same_count:
+        remarks.append(f"{plural(same_count, 'more file has', 'more files have')} the same content as one of these: one copy is enough.")
+    if odd_names:
+        remarks.append(f"Copy {plural(len(odd_names), 'file')} yourself, because of a line break or the like in the name, e.g. {odd_names[0]!r}.")
+    if there_count:
+        remarks.append(f"{plural(there_count, 'file is', 'files are')} in {target} already, but no scan has seen that yet.")
+    unknown = len(report.changed_since_scan) + len(report.unreadable) + len(report.skipped)
+    if unknown:
+        remarks.append(
+            f"{plural(unknown, 'more file isn’t', 'more files aren’t')} in the catalog as {'it is' if unknown == 1 else 'they are'} now (new, "
+            f"changed, not readable or skipped by scans), and can't be in this list. Scan {root.name} again, then make a new one."
+        )
+    target_root = root_containing(list_roots(db), target, host=None)
+    if target_root is None:
+        remarks.append(f"{target} isn't in the catalog yet. Add it after that: copies only count when a scan has seen them.")
+    if identity_of(target) and os.stat(target).st_dev == os.stat(top).st_dev:
+        remarks.append("Both folders are on the same disk. If it breaks, both are gone.")
+    plan = CopyPlan(place, target, target_root.name if target_root else "", tuple(files), tuple(remarks))
+    free = shutil.disk_usage(target).free
+    if free < plan.total_bytes:
+        raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")
+    return plan
+
+
+def _refuse_target(target: Path, folder: Location) -> None:
+    if not target.is_dir():
+        raise HashtrailError(f"{target} is not a folder. Is its disk connected?")
+    if not fits_into_script(target):
+        raise HashtrailError(f"There is a line break or the like in the name of {str(target)!r}. Please choose another folder.")
+    top = path_as_on_disk(folder.disk_path)
+    if any(identity_of(parent) == identity_of(top) or _are_probably_one_folder(parent, top) for parent in (target, *target.parents)):
+        raise HashtrailError(f"{target} is in {folder.label} itself. The copies would be deleted together with it.")
+
+
+def _are_probably_one_folder(one: Path, other: Path) -> bool:
+    """True if a share seems to be mounted in two places. Then the system gives them different numbers, but a folder has the same.
+
+    That alone says nothing: the top folders of most shares have the same one.
+    """
+    details, other_details = os.stat(one), os.stat(other)
+    if (details.st_ino, details.st_mtime_ns) != (other_details.st_ino, other_details.st_mtime_ns) or are_different_disks(one, other):
+        return False
+    try:
+        return sorted(os.listdir(one)) == sorted(os.listdir(other))
+    except OSError:
+        return False
+
+
+class _Names:
+    """Finds places for copies, so that no other file is in the way, and no two copies get the same name."""
+
+    def __init__(self, target: Path, root_name: str, should_stop: Callable[[], bool]):
+        self._target, self._root_name, self._should_stop = target, root_name, should_stop
+        self._taken: set[str] = set()
+
+    def find_free_one(self, source: Path, wanted: Path) -> Path | None:
+        """The wanted place in the target folder, or a similar one. None if the file is there already."""
+        for number in range(1, 10_000):
+            suffix = "" if number == 1 else f" (from {self._root_name}{f' {number - 1}' if number > 2 else ''})"
+            place = self._target / wanted.with_name(f"{wanted.stem}{suffix}{wanted.suffix}")
+            if os.path.lexists(place):
+                if place.is_file() and not place.is_symlink() and self._is_same(source, place):
+                    return None
+            elif comparable(str(place)) not in self._taken:  # many disks don't tell "a.jpg" and "A.jpg" apart
+                self._taken.add(comparable(str(place)))
+                return place
+        raise HashtrailError(f"There is no free name for {wanted} in {self._target}.")
+
+    def _is_same(self, one: Path, other: Path) -> bool:
+        if one.stat().st_size != other.stat().st_size or os.path.samefile(one, other):
+            return False
+        with open(one, "rb") as first, open(other, "rb") as second:
+            while block := first.read(BLOCK_SIZE):
+                if self._should_stop():
+                    raise ScanCancelled("The comparison was cancelled.")
+                if second.read(len(block)) != block:
+                    return False
+        return True

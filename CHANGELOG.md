@@ -5,6 +5,9 @@
 - **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the
   copy that stays, and writes a script that you look through and run yourself. hashtrail still deletes nothing. The script compares each file with its
   copy, byte by byte, right before it moves it to the Trash. See [Many files at once](docs/cleaning-up.md#many-files-at-once).
+- **Copy the last few files first:** if a folder can't be deleted because of some files that exist nowhere else, "Copy these first…" on the page "Backup
+  check" (or `hashtrail rescue FOLDER OTHER_FOLDER`) makes a script that copies them. It never replaces a file, and compares each copy byte by byte. See
+  [When a few files have to be copied first](docs/cleaning-up.md#when-a-few-files-have-to-be-copied-first).
 - **Find files by name, size or date** on all disks, also on those that aren't connected, and files that are gone: on the page "Find a file", or with
   `hashtrail find`.
 - **Automatic backups** of the catalog and the log: once a day, after a scan or an import. Best choose a folder on another disk for them

@@ -26,6 +26,7 @@ from hashtrail.backups import describe_last_backup
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.automatic_backups import AutomaticBackups
 from hashtrail.gui.backups_dialog import BackupsDialog
+from hashtrail.gui.copy_dialog import CopyDialog
 from hashtrail.gui.dialogs import confirm, show_busy, show_error
 from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
 from hashtrail.gui.pages.backup_check_page import BackupCheckPage
@@ -68,6 +69,7 @@ class MainWindow(QMainWindow):
         self.automatic_backups = AutomaticBackups(self.session)
         self.backups_dialog = BackupsDialog(self, self.session, self.automatic_backups)
         self.backups_dialog.catalog_wanted.connect(self.open_catalog)
+        self.copy_dialog = CopyDialog(self, self.session)
 
         self.roots_page = RootsPage(self.session)
         self.duplicates_page = DuplicatesPage(self.session)
@@ -102,6 +104,8 @@ class MainWindow(QMainWindow):
         self.duplicates_page.details_wanted.connect(self.look_up_file)
         for page in (self.duplicates_page, self.similar_folders_page, self.backup_check_page.folder_tab):
             page.cleanup_wanted.connect(self.clean_up_folder)
+        self.backup_check_page.folder_tab.copying_wanted.connect(self.copy_dialog.ask)
+        self.similar_folders_page.copying_wanted.connect(lambda folder, target: self.copy_dialog.ask(folder, target=target))
         self.history_page.log_wanted.connect(self.show_scan_in_log)
         self.history_page.unreadable_wanted.connect(self.show_unreadable_in_log)
 

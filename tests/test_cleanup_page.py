@@ -18,6 +18,7 @@ from PyQt6.QtGui import QDragEnterEvent, QDropEvent  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402
 
 from hashtrail.catalog.database import open_catalog  # noqa: E402
+from hashtrail.gui import dialogs  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.pages import cleanup_page  # noqa: E402
 
@@ -33,8 +34,8 @@ FILES = {
 def messages(monkeypatch) -> list[str]:
     """What the page tells. Nothing may wait for a click."""
     shown = []
-    monkeypatch.setattr(cleanup_page, "confirm", lambda parent, title, text, button: shown.append(text))
-    monkeypatch.setattr(cleanup_page, "show_error", lambda parent, error: shown.append(error.message))
+    monkeypatch.setattr(dialogs, "confirm", lambda parent, title, text, button: shown.append(text))
+    monkeypatch.setattr(dialogs, "show_error", lambda parent, error: shown.append(error.message))
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()))
     return shown
 
@@ -122,14 +123,14 @@ def test_script_is_saved_and_explained(window, tmp_path, monkeypatch, messages):
     save_as(page, window, monkeypatch, tmp_path / "clean up.command")
     script = (tmp_path / "clean up.command").read_text()
     assert script.count("\nremove '") == 4 and "4 files (2.0 KB)" in script
-    assert "4 files (2.0 KB) could go with clean up.command" in messages[0] and "Look through it" in messages[0]
+    assert "4 files (2.0 KB) could go with it" in messages[0] and "Look through clean up.command" in messages[0]
     assert "Scan usb again" in messages[0]
     assert ("Double-click it" if sys.platform == "darwin" else "Run it in a terminal") in messages[0]
     assert (tmp_path / "usb/old/a.jpg").exists()  # nothing has happened yet
 
     write_files(tmp_path, {"letter.txt": "Dear all"})
     save_as(page, window, monkeypatch, tmp_path / "letter.txt")
-    assert "isn't a script of hashtrail, so it isn't replaced" in messages[1] and (tmp_path / "letter.txt").read_text() == "Dear all"
+    assert "isn't such a script of hashtrail, so it isn't replaced" in messages[1] and (tmp_path / "letter.txt").read_text() == "Dear all"
     save_as(page, window, monkeypatch, tmp_path / "it's.sh")  # a Mac would open this one in an editor
     command = "sh " + shlex.quote(str(tmp_path / "it's.sh"))
     assert f"Run it in a terminal: {command}" in messages[2]

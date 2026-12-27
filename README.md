@@ -14,6 +14,7 @@ every file (its SHA-256 hash) in a catalog. With that, it can answer:
   on the disk that this copy is still there.
 - **How do I get rid of the duplicates?** hashtrail lists the files of a folder that could go, each with the copy that stays, and writes a script for
   that. You look through it and run it yourself.
+- **What is still in the way?** If a folder has to stay because of a few files, hashtrail writes a script that copies them to another folder first.
 - **What has no backup?** Files that exist in only one place, and files that got lost everywhere.
 - **Where was that file again?** Search all disks by name, size or date, also those in the drawer.
 - **What has changed?** Every scan is kept: what was new, changed, moved or removed, and every version of a file.

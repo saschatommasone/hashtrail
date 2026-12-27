@@ -1,0 +1,295 @@
+"""Tests of copying what exists nowhere else, so that a folder can go: the plan, and the script that hashtrail writes for it.
+
+The script is really run here, with invented files.
+"""
+
+import json
+import os
+import random
+import shutil
+import signal
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from hashtrail.analysis import copying
+from hashtrail.analysis.copying import CopyPlan, plan_copying
+from hashtrail.analysis.coverage import check_coverage
+from hashtrail.catalog.roots import require_root
+from hashtrail.cli import app
+from hashtrail.copy_script import save_script
+from hashtrail.errors import HashtrailError
+from hashtrail.scan.targets import resolve_location
+
+from helpers import SHELLS, FIXED_MTIME, OddStat, scan_tree, set_mtime, unplug, write_files
+
+needs_a_mac = pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
+needs_locked_files = pytest.mark.skipif(os.geteuid() == 0, reason="root can read and write everywhere")
+
+
+def scan(db, tmp_path: Path, **roots: dict[str, str]) -> None:
+    for name, files in roots.items():
+        (tmp_path / name).mkdir(exist_ok=True)
+        write_files(tmp_path / name, files)
+        scan_tree(db, tmp_path / name, name)
+
+
+def plan(db, folder: str, target: Path, **options) -> CopyPlan:
+    return plan_copying(db, *resolve_location(db, folder), target, **options)
+
+
+def pairs(made: CopyPlan) -> dict[str, str]:
+    """{file: place of the copy in the target folder}"""
+    return {file.file.path: file.copy_on_disk.relative_to(made.target).as_posix() for file in made.files}
+
+
+def files_in(folder: Path) -> dict[str, bytes]:
+    return {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+
+
+def run(script: Path, *arguments: str, answer: str = "y\n", shell: str = "/bin/sh", path: str = "/usr/bin:/bin") -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [*shell.split(), str(script), *arguments], input=answer, env={"PATH": path}, capture_output=True, text=True, timeout=60,
+        preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),  # it is ignored if the tests run in the background
+    )  # fmt: skip
+
+
+# --- the plan --------------------------------------------------------------------------------
+
+
+def test_only_what_exists_nowhere_else_is_copied(db, tmp_path):
+    scan(
+        db,
+        tmp_path,
+        usb={"old/a": "a", "old/Letters/b": "only here", "old/c": "only here", "old/empty": "", "else": "x"},
+        nas={"Photos/a": "a", "Letters/other": "y"},
+    )
+    made = plan(db, "usb:old", tmp_path / "nas")
+    assert pairs(made) == {"old/Letters/b": "Letters/b"}  # with its folder, but without "old"
+    assert made.target_root == "nas" and "1 more file has the same content" in made.remarks[0]
+    assert made.verdict == "1 file (9 B) of usb:old has to be copied, so that nothing gets lost if you delete it."
+    assert pairs(plan(db, "usb:old", tmp_path / "nas", copy_roots=["nas"])) == {"old/Letters/b": "Letters/b"}
+    assert plan(db, "nas:Photos", tmp_path / "usb").verdict == "Nothing has to be copied from nas:Photos."
+    with pytest.raises(HashtrailError, match="So there is no script to save"):
+        save_script(plan(db, "nas:Photos", tmp_path / "usb"), tmp_path / "copy.sh")
+
+
+def test_names_that_are_taken(db, tmp_path):
+    scan(db, tmp_path, usb={"a.jpg": "mine", "b.jpg": "b", "c": "c"}, nas={})
+    write_files(tmp_path / "nas", {"a.jpg": "other", "a (from usb).jpg": "another one", "b.jpg": "b"})  # not scanned yet
+    made = plan(db, "usb:", tmp_path / "nas")
+    assert pairs(made) == {"a.jpg": "a (from usb 2).jpg", "c": "c"}
+    assert any("1 file is in" in remark and "already" in remark for remark in made.remarks)
+
+
+def test_names_that_only_differ_in_case(db, tmp_path):
+    scan(db, tmp_path, usb={"x/a.jpg": "1", "X2/A.JPG": "2"}, nas={})
+    # Such names can come from a disk that tells them apart. Here, both files are made to want the same place.
+    names = copying._Names(tmp_path / "nas", "usb", lambda: False)
+    places = [names.find_free_one(tmp_path / "usb" / path, Path(wanted)) for path, wanted in (("x/a.jpg", "a.jpg"), ("X2/A.JPG", "A.JPG"))]
+    assert [place.name for place in places] == ["a.jpg", "A (from usb).JPG"]
+
+
+def test_places_that_make_no_sense(db, tmp_path, monkeypatch):
+    scan(db, tmp_path, usb={"old/x/a": "a"}, nas={"b": "b"})
+    (tmp_path / "way").symlink_to(tmp_path / "usb/old/x")
+    for inside in (tmp_path / "usb/old", tmp_path / "usb/old/x", tmp_path / "way"):
+        with pytest.raises(HashtrailError, match="is in usb:old itself"):
+            plan(db, "usb:old", inside)
+    assert pairs(plan(db, "usb:old", tmp_path / "usb")) == {"old/x/a": "x/a"}  # next to it: that is fine
+    with pytest.raises(HashtrailError, match="is not a folder"):
+        plan(db, "usb:old", tmp_path / "missing")
+    (tmp_path / "line\nbreak").mkdir()
+    with pytest.raises(HashtrailError, match="line break"):
+        plan(db, "usb:old", tmp_path / "line\nbreak")
+    monkeypatch.setattr(copying.shutil, "disk_usage", lambda folder: shutil._ntuple_diskusage(10, 10, 0))
+    with pytest.raises(HashtrailError, match="There isn't enough space"):
+        plan(db, "usb:old", tmp_path / "nas")
+
+
+@pytest.mark.parametrize("is_same_share", [True, False])
+def test_share_that_is_mounted_twice(db, tmp_path, monkeypatch, is_same_share):
+    """The system gives the two places different numbers. The top folders of most shares have the same inode number."""
+    scan(db, tmp_path, one={"a": "a"}, two={"a" if is_same_share else "b": "b"})
+    real_stat = os.stat
+
+    def stat(place, *arguments, **options):
+        details, name = real_stat(place, *arguments, **options), Path(str(place)).name
+        return OddStat(details, st_ino=2, st_mtime_ns=5, st_dev=name) if name in ("one", "two") else details
+
+    monkeypatch.setattr(copying.os, "stat", stat)
+    monkeypatch.setattr(copying, "are_different_disks", lambda one, other: False)
+    if is_same_share:
+        with pytest.raises(HashtrailError, match="is in one:/ itself"):
+            plan(db, "one:", tmp_path / "two")
+    else:
+        assert pairs(plan(db, "one:", tmp_path / "two")) == {"a": "a"}
+
+
+@needs_locked_files
+def test_what_the_catalog_does_not_know(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "a", "gone": "gone", "changed": "before", "line\nbreak": "x"})
+    (tmp_path / "usb/gone").unlink()
+    write_files(tmp_path / "usb", {"changed": "changed since", "new": "new", "secret": "s"})
+    (tmp_path / "usb/secret").chmod(0)
+    (tmp_path / "target").mkdir()
+    made = plan(db, "usb:", tmp_path / "target")
+    assert set(pairs(made)) == {"a", "changed"}
+    remarks = "\n".join(made.remarks)
+    assert "3 more files aren’t in the catalog as they are now" in remarks and "Copy 1 file yourself" in remarks
+    assert "isn't in the catalog yet" in remarks and "Both folders are on the same disk" in remarks
+
+
+def test_disk_that_is_not_connected(db, tmp_path):
+    write_files(tmp_path / "disks/usb", {"a": "a"})
+    scan_tree(db, tmp_path / "disks/usb", "usb")
+    unplug(tmp_path / "disks/usb")
+    with pytest.raises(HashtrailError, match="Is its disk connected"):
+        plan(db, "usb:", tmp_path)
+
+
+# --- the script ------------------------------------------------------------------------------
+
+ODD_NAMES = ["it's", "$(touch pwned)", "`touch pwned`", "-rf", "Übung 日本", "back\\slash", '"q"', "*", " space ", "a;b&c|d>e", "#", "%s%n", "~", ".hidden"]
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_script_in_every_shell_with_odd_names(db, tmp_path, shell):
+    files = {f"{name}/{name}.jpg": name for name in ODD_NAMES}
+    scan(db, tmp_path, usb=files, nas={"x": "x"})
+    save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
+    before = files_in(tmp_path / "usb")
+    result = run(tmp_path / "copy.sh", "--check", shell=shell)
+    assert f"{len(files)} would be copied" in result.stdout and set(files_in(tmp_path / "nas")) == {"x"}
+    assert "Nothing was changed" in run(tmp_path / "copy.sh", shell=shell, answer="\n").stdout
+    result = run(tmp_path / "copy.sh", shell=shell)
+    assert result.returncode == 0 and f"{len(files)} copied, 0 there already, 0 not copied" in result.stdout, result.stdout + result.stderr
+    assert files_in(tmp_path / "nas") == {**{path: name.encode() for path, name in files.items()}, "x": b"x"}
+    assert (tmp_path / "nas/it's/it's.jpg").stat().st_mtime == FIXED_MTIME  # with the same date
+    assert f"0 copied, {len(files)} there already" in run(tmp_path / "copy.sh", shell=shell).stdout
+    assert files_in(tmp_path / "usb") == before and not list(tmp_path.rglob("pwned"))
+
+    assert not check_coverage(db, require_root(db, "usb"), "").is_covered
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert check_coverage(db, require_root(db, "usb"), "").is_covered  # now it can go
+
+
+def test_nothing_is_ever_replaced(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "a", "b": "b", "c": "c", "d/e": "e", "f": "f"}, nas={})
+    save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
+    write_files(tmp_path / "nas", {"a": "somebody's", "d": "a file, not a folder"})
+    (tmp_path / "nas/b").symlink_to(tmp_path / "usb/b")
+    os.link(tmp_path / "usb/c", tmp_path / "nas/c")  # the same file is no copy
+    result = run(tmp_path / "copy.sh")
+    assert "1 copied, 0 there already, 4 not copied" in result.stdout
+    assert (tmp_path / "nas/a").read_text() == "somebody's" and (tmp_path / "nas/b").is_symlink()
+    shutil.rmtree(tmp_path / "nas")
+    result = run(tmp_path / "copy.sh")
+    assert result.returncode == 1 and "This folder is not there" in result.stderr and not (tmp_path / "nas").exists()
+
+
+def test_copies_that_are_damaged_or_not_complete(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "a", "b": "b"}, nas={})
+    save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
+    write_files(tmp_path / "programs", {"cp": '#!/bin/sh\ncase $1 in */a) printf X > "$2" ;; *) /bin/cp "$@" ;; esac\n'})
+    (tmp_path / "programs/cp").chmod(0o755)
+    result = run(tmp_path / "copy.sh", path=f"{tmp_path}/programs:/usr/bin:/bin")
+    assert "1 copied, 0 there already, 1 not copied" in result.stdout and "The copy isn't the same" in result.stdout
+    assert files_in(tmp_path / "nas") == {"b": b"b"}  # and nothing is left behind
+
+
+@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM])
+def test_stopping_the_script(db, tmp_path, how):
+    scan(db, tmp_path, usb={f"{number}": str(number) for number in range(20)}, nas={})
+    save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
+    write_files(tmp_path / "programs", {"cp": f'#!/bin/sh\n/bin/cp "$@"\ncase $1 in */12) kill -{how.value} $PPID ;; esac\n'})
+    (tmp_path / "programs/cp").chmod(0o755)
+    result = run(tmp_path / "copy.sh", path=f"{tmp_path}/programs:/usr/bin:/bin")
+    assert result.returncode == 130 and "You have stopped the script" in result.stdout
+    copied = files_in(tmp_path / "nas")
+    assert 0 < len(copied) < 20 and "12" not in copied and all(content == name.encode() for name, content in copied.items())
+    # If it was killed in the middle of a file, the next time begins with that one again.
+    [unfinished_name] = {line.split("}/")[1].split('"')[0] for line in (tmp_path / "copy.sh").read_text().splitlines() if "unfinished=" in line}
+    (tmp_path / "nas" / unfinished_name).write_text("half")
+    assert "0 not copied" in run(tmp_path / "copy.sh").stdout
+    assert files_in(tmp_path / "nas") == files_in(tmp_path / "usb")
+
+
+@needs_a_mac
+def test_locked_files_and_tags_of_a_mac(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "a"}, nas={})
+    subprocess.run(["xattr", "-w", "com.example.tag", "blue", str(tmp_path / "usb/a")], check=True)
+    os.chflags(tmp_path / "usb/a", 0x2)  # locked in the Finder
+    try:
+        save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
+        assert "1 copied" in run(tmp_path / "copy.sh").stdout and files_in(tmp_path / "nas") == {"a": b"a"}
+        tags = subprocess.run(["xattr", "-p", "com.example.tag", str(tmp_path / "nas/a")], capture_output=True, text=True).stdout
+        assert tags.strip() == "blue"
+    finally:
+        os.chflags(tmp_path / "usb/a", 0)
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_after_the_script_the_folder_can_go(db, tmp_path, seed):
+    """The key promise: whatever happens before the script is run, it changes no file, and if the check says so after that,
+    the folder can be deleted without losing any content."""
+    rng = random.Random(seed)
+    names, texts = ["a", "b", "c d", "x/a", "x/y/b", "x/y/é"], [f"content {number}" for number in range(9)]
+    for root in ("one", "two"):
+        for name in names:
+            if rng.random() < 0.7:
+                write_files(tmp_path / root, {name: rng.choice(texts)})
+        write_files(tmp_path / root, {"always": root})
+        scan_tree(db, tmp_path / root, root)
+    folder, target = rng.choice(["", "x"]), tmp_path / "two" / rng.choice(["", "x", "new"])
+    target.mkdir(parents=True, exist_ok=True)
+    try:
+        made = plan(db, f"one:{folder}", target)
+    except HashtrailError:  # no files there
+        return
+    for _ in range(rng.choice([0, 0, 2, 5])):  # some time passes
+        place = tmp_path / rng.choice(["one", "two"]) / rng.choice(names)
+        if rng.random() < 0.3 and place.exists():
+            place.unlink()
+        else:
+            write_files(place.parent, {place.name: rng.choice(texts)})
+            set_mtime(place, FIXED_MTIME + rng.randrange(9))
+    before = files_in(tmp_path / "one") | {f"two/{path}": content for path, content in files_in(tmp_path / "two").items()}
+    if made.files:
+        save_script(made, tmp_path / "copy.sh")
+        for _ in range(2):
+            assert run(tmp_path / "copy.sh", shell=rng.choice(SHELLS)).returncode == 0
+    after = files_in(tmp_path / "one") | {f"two/{path}": content for path, content in files_in(tmp_path / "two").items()}
+    assert after.items() >= before.items()
+    for root in ("one", "two"):
+        scan_tree(db, tmp_path / root, root, allow_mass_removal=True)
+    top = tmp_path / "one" / folder
+    if top.exists() and check_coverage(db, require_root(db, "one"), folder).is_covered:
+        contents = set(files_in(tmp_path / "one").values()) | set(files_in(tmp_path / "two").values())
+        shutil.rmtree(top)
+        assert set(files_in(tmp_path / "one").values() if top.parent.exists() and (tmp_path / "one").exists() else ()) | set(files_in(tmp_path / "two").values()) == contents
+
+
+def test_rescue_command(tmp_path):
+    def call(*arguments, exit_code=0):
+        result = CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), *arguments])
+        assert result.exit_code == exit_code, result.output
+        return result.stdout
+
+    for name, files in {"usb": {"old/a": "a", "old/b": "b"}, "nas": {"Photos/a": "a"}}.items():
+        write_files(tmp_path / name, files)
+        call("scan", str(tmp_path / name))
+    assert "hashtrail rescue usb:old OTHER_FOLDER" in call("covered", "usb:old", exit_code=1)
+    answer = call("rescue", "usb:old", str(tmp_path / "nas"))
+    assert "1 file (1 B) of usb:old has to be copied" in answer and "-o copy.sh" in answer
+    [listed] = json.loads(call("rescue", "usb:old", "nas:Photos", "-f", "json"))  # the folder can be one in the catalog
+    assert listed["location"] == "usb:old/b" and listed["copy"].endswith("nas/Photos/b")
+    assert "Now scan nas" in call("rescue", "usb:old", "nas", "-o", str(tmp_path / "copy.sh"))
+    assert "hashtrail scan nas && hashtrail covered usb:old" in run(tmp_path / "copy.sh").stdout
+    call("scan", "nas")
+    call("covered", "usb:old")
+    assert "Nothing has to be copied" in call("rescue", "usb:old", "nas")
+    with pytest.raises(HashtrailError, match="is not a folder"):
+        CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), "rescue", "usb:old", "/missing"], catch_exceptions=False)
