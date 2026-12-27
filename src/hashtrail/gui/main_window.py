@@ -101,6 +101,7 @@ class MainWindow(QMainWindow):
         self.navigation.currentRowChanged.connect(self.page_stack.setCurrentIndex)
         self.navigation.setCurrentRow(0)
         self.similar_folders_page.check_wanted.connect(self.check_folder)
+        self.duplicates_page.check_wanted.connect(self.check_folder)
         self.duplicates_page.details_wanted.connect(self.look_up_file)
         for page in (self.duplicates_page, self.similar_folders_page, self.backup_check_page.folder_tab):
             page.cleanup_wanted.connect(self.clean_up_folder)

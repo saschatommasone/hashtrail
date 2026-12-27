@@ -12,7 +12,7 @@ Open the app, or start the window with `hashtrail gui`.
 | Page | What it is for |
 |---|---|
 | **Roots** | The scanned folders. Add folders (or drag them into the window), scan them again (also automatically), verify, rename or remove them. Scans show percent, speed and time left. Folders added during a scan wait in line. The column "Only in cloud" counts files that aren't on this Mac, so they were not read. "State" shows what is not connected, gone, could not be read, or was not scanned to the end, and disks that don't answer. |
-| **Duplicates** | Files with the same content, the ones that waste the most space first. |
+| **Duplicates** | Files with the same content, the ones that waste the most space first. Or, with "by folder", the folders where cleaning up is worth the most. |
 | **Similar folders** | Folders that are copies of each other, or lie inside another one. "Can A be deleted?" leads to the next page. |
 | **Backup check** | Can I delete a folder? If only a few files are in the way: "Copy these first…" makes [a script for that](cleaning-up.md#when-a-few-files-have-to-be-copied-first). Which files have no backup? Which files got lost? |
 | **Clean up** | Which files of a folder could go, because a copy of them stays somewhere else? hashtrail writes a script that you look through and run yourself. See [Many files at once](cleaning-up.md#many-files-at-once). |

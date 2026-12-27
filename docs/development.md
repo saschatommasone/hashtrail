@@ -56,7 +56,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `installation.py` | is this the app or Python, and how can it be started once more? |
 | `silent_disks.py`, `watchdog.py` | disks that don't answer anymore: asking without waiting forever, and noticing that a scan hangs |
 | `remote/` | the SSH helper (runs on the other machine) and the connection to it. The scanner on this computer uses two parts of the helper, too, so that both judge alike |
-| `analysis/duplicates.py` | duplicate files |
+| `analysis/duplicates.py`, `analysis/wasted_space.py` | duplicate files, and the folders with the most of them |
 | `analysis/similar_folders.py` | similar folders |
 | `analysis/coverage.py` | can this folder be deleted? |
 | `analysis/cleanup.py`, `cleanup_script.py` | which files of a folder could go because a copy stays, and writing a script for that |

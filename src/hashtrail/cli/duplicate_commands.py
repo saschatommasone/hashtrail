@@ -9,8 +9,9 @@ import typer
 
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.cleanup import plan_cleanup
-from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
+from hashtrail.analysis.duplicates import DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.similar_folders import find_similar_folders
+from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
 from hashtrail.catalog.roots import known_names
 from hashtrail.cleanup_script import save_script
 from hashtrail.cli.app import DUPLICATES, app, catalog_connection
@@ -18,7 +19,7 @@ from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, Root
 from hashtrail.errors import HashtrailError
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
 from hashtrail.scan.targets import resolve_location
-from hashtrail.units import format_count, format_size, parse_size, plural
+from hashtrail.units import format_count, format_share, format_size, parse_size, plural
 
 
 class Measure(str, Enum):
@@ -35,20 +36,27 @@ def dupes(
     across_roots: Annotated[
         bool, typer.Option("--across-roots", help="Only show contents that exist in more than one root.")
     ] = False,
+    by_folder: Annotated[
+        bool, typer.Option("--by-folder", help="Show which folders waste the most space, instead of single files.")
+    ] = False,
     min_size: MinSizeOption = "1",
     limit: LimitOption = 50,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
-    """Find files with the same content, the ones that waste the most space first."""
+    """Find files with the same content, the ones that waste the most space first. Or the folders with the most of them."""
     with catalog_connection(ctx) as db:
         filters = {
             "root_names": known_names(db, root or []),
             "min_size": parse_size(min_size),
             "across_roots": across_roots,
         }
-        groups = find_duplicates(db, **filters, limit=limit or None)
         summary = summarize_duplicates(db, **filters)
         doubts = doubts_about_places(db, filters["root_names"])
+        if by_folder:
+            _print_folders(find_wasteful_folders(db, **filters, limit=limit or None), summary, output_format)
+            say_doubts(doubts, output_format)
+            return
+        groups = find_duplicates(db, **filters, limit=limit or None)
 
     # One row per file; the group's values are repeated so CSV and JSON rows stand alone.
     rows = [
@@ -89,8 +97,35 @@ def dupes(
             f"The extra copies take {format_size(summary.wasted_bytes)}{shown}."
         )
         say("Before you delete one of them, check where the others are right now: hashtrail where FILE", style="dim")
-        say("To clean up a whole folder: hashtrail cleanup FOLDER", style="dim")
+        say("To clean up a whole folder: hashtrail cleanup FOLDER. Where that is worth the most: hashtrail dupes --by-folder", style="dim")
     say_doubts(doubts, output_format)
+
+
+def _print_folders(folders: list[FolderWaste], summary: DuplicateSummary, output_format: OutputFormat) -> None:
+    rows = [
+        {
+            "folder": folder.location.label,
+            "wasted": folder.wasted_bytes,
+            "files": folder.wasted_files,
+            "size": folder.total_bytes,
+            "share": folder.share,
+        }
+        for folder in folders
+    ]
+    columns = [
+        Column("wasted", "Could go", format_size, align_right=True),
+        Column("share", "of all in it", format_share, align_right=True),
+        Column("files", "Files", format_count, align_right=True),
+        Column("folder", "Folder"),
+        Column("size"),
+    ]
+    print_rows(rows, columns, output_format, if_empty="No duplicates found.")
+    if rows and output_format is OutputFormat.table:
+        say(
+            f"All extra copies take {format_size(summary.wasted_bytes)}. If two of these folders are copies of each other, only "
+            "one of them can go."
+        )
+        say("To see which files that are, and to get a script for them: hashtrail cleanup FOLDER", style="dim")
 
 
 @app.command(rich_help_panel=DUPLICATES)

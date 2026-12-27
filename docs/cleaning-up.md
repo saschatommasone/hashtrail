@@ -33,7 +33,7 @@ folders only know what the last scans have found. For each place, the answer say
 ## Many files at once
 
 Often, a folder has to stay because of a few files, but all others in it could go. Or there are duplicates all over a disk. You don't have to go
-through them one by one:
+through them one by one. (Where is that worth the most? On the page "Duplicates", choose "by folder", or: `hashtrail dupes --by-folder`.)
 
 1. **Say which folder to clean up:** on the page "Clean up", or with `hashtrail cleanup usb:old`. (A right-click on a duplicate, or on a pair of similar
    folders, leads there, too.) hashtrail lists every file in it that could go, each with a copy that stays. It looks at both on the disk right now.

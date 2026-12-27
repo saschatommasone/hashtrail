@@ -16,6 +16,7 @@ hashtrail scan ssh://nas/volume1/photos         # a folder on another machine
 hashtrail scan pool --verify                    # read everything again, find damaged files
 
 hashtrail dupes --across-roots --min-size 1MB   # duplicate files
+hashtrail dupes --by-folder                     # which folders waste the most space
 hashtrail dirs                                  # similar folders
 hashtrail covered pool:old-backups/2015         # can this folder be deleted?
 hashtrail cleanup usb:old                       # which of its files could go, because a copy stays elsewhere

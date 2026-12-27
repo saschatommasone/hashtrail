@@ -18,6 +18,7 @@ from hashtrail.analysis.coverage import check_coverage
 from hashtrail.analysis.duplicates import find_duplicates
 from hashtrail.analysis.file_history import THERE, sightings_of_content
 from hashtrail.analysis.similar_folders import find_similar_folders
+from hashtrail.analysis.wasted_space import measure_waste
 from hashtrail.catalog.roots import require_root
 from hashtrail.paths import is_within
 
@@ -144,6 +145,41 @@ def test_lost_files_and_places_of_a_content(db, disks):
         assert {sighting.location.label for sighting in sightings} == ever
         assert {sighting.location.label for sighting in sightings if sighting.removed_at is None} == current
         assert {sighting.location.label for sighting in sightings if sighting.state == THERE} == current
+
+
+def test_wasted_space_of_every_folder(db, disks):
+    now, _ = disks
+    names_of_copy = {}  # (content, root, inode) -> the places of this one copy
+    for place, (content, inode) in now.items():
+        names_of_copy.setdefault((content, place[0], inode), []).append(place)
+    for across_roots in (False, True):
+        measured, to_look_at = {}, measure_waste(db, across_roots=across_roots)
+        while to_look_at:
+            folder = to_look_at.pop()
+            measured[folder.location.root_name, folder.location.path] = folder.wasted_files, folder.wasted_bytes, folder.total_bytes
+            to_look_at += folder.subfolders
+        sizes = {place: size for place, size in sizes_of(db).items()}
+        for folder in folders_of(now):
+            could_go = wasted = 0
+            for content in {content for content, _ in now.values()} - {EMPTY}:
+                copies = [places for (other, _, _), places in names_of_copy.items() if other == content]
+                if across_roots and len({places[0][0] for places in copies}) < 2:
+                    continue
+                here = [places for places in copies if all(is_in(place, folder) for place in places)]
+                count = min(len(here), len(copies) - 1)
+                could_go += count
+                wasted += count * sizes[copies[0][0]]
+            total = sum(size for place, size in sizes.items() if is_in(place, folder))
+            assert measured[folder] == (could_go, wasted, total), folder
+
+
+def sizes_of(db) -> dict[Place, int]:
+    rows = db.execute("""
+        SELECT r.name, CASE f.path WHEN '' THEN v.name ELSE f.path || '/' || v.name END, c.size FROM file_version AS v
+        JOIN folder AS f ON f.id = v.folder_id JOIN root AS r ON r.id = f.root_id JOIN content AS c ON c.id = v.content_id
+        WHERE v.removed_in_scan_id IS NULL
+    """)
+    return {(row[0], row[1]): row[2] for row in rows}
 
 
 def test_duplicates(db, disks):

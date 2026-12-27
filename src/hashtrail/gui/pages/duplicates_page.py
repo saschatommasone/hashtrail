@@ -1,20 +1,22 @@
-"""Page "Duplicates": contents that exist more than once, the most wasteful first."""
+"""Page "Duplicates": contents that exist more than once, or the folders with the most of them. The most wasteful come first."""
 
 from collections.abc import Sequence
 
 from PyQt6.QtCore import QPoint, Qt, pyqtSignal
-from PyQt6.QtWidgets import QApplication, QCheckBox, QHeaderView, QLabel, QMenu, QTreeWidget, QTreeWidgetItem
+from PyQt6.QtWidgets import QApplication, QCheckBox, QHeaderView, QLabel, QMenu, QStackedWidget, QTreeWidget, QTreeWidgetItem
 
 from hashtrail.analysis.duplicates import DuplicateGroup, DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
 from hashtrail.gui.dialogs import add_place_actions, show_on_disk
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.pages.search_page import SearchPage
 from hashtrail.gui.session import Session
-from hashtrail.gui.tables import RIGHT, EmptyText, SortableTreeItem
-from hashtrail.gui.widgets import Choice, StatCard, page_layout, row_of
+from hashtrail.gui.tables import RIGHT, DataTable, EmptyText, SortableTreeItem
+from hashtrail.gui.widgets import Choice, StatCard, hint_label, page_layout, row_of
+from hashtrail.output import Column
 from hashtrail.paths import location, split
-from hashtrail.units import format_count, format_size
+from hashtrail.units import format_count, format_share, format_size
 
 SIZE_CHOICES = [
     ("any size", 1),
@@ -24,6 +26,8 @@ SIZE_CHOICES = [
     ("over 100 MB", 100_000_000),
     ("over 1 GB", 1_000_000_000),
 ]
+FILES, FOLDERS = "files", "folders"
+VIEW_CHOICES = [("file by file", FILES), ("by folder", FOLDERS)]
 LIMIT_CHOICES = [(f"the {count:,} most wasteful", count) for count in (200, 1000, 5000)]
 FILE_COLUMN = 0
 DATA_ROLE = Qt.ItemDataRole.UserRole  # where a row keeps its Location, or its DuplicateGroup
@@ -34,6 +38,7 @@ class DuplicatesPage(SearchPage):
 
     details_wanted = pyqtSignal(str)  # the user wants to know more about this file (ROOT:PATH)
     cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
+    check_wanted = pyqtSignal(str)  # the user wants to know whether this folder (ROOT:PATH) can be deleted
 
     def __init__(self, session: Session):
         super().__init__(session)
@@ -42,15 +47,16 @@ class DuplicatesPage(SearchPage):
             "Duplicates",
             "Files with the same content, those that waste the most space first. Double-click a file to see it on "
             "the disk. Before you delete one, right-click it and choose “Every place and version of this file”: that "
-            "looks whether the others are still there. For many at once, there is “Clean up its folder”.",
+            "looks whether the others are still there. To see where cleaning up is worth the most, choose “by folder”.",
         )
+        self.view = Choice(VIEW_CHOICES)
         self.across_roots = QCheckBox("only in more than one root")
         self.min_size = Choice(SIZE_CHOICES)
         self.limit = Choice(LIMIT_CHOICES)
         layout.addLayout(
             row_of(
                 QLabel("Files in"), self.root_choice, QLabel("of"), self.min_size, self.across_roots, None,
-                QLabel("Show"), self.limit,
+                QLabel("Show"), self.limit, self.view,
             )
         )  # fmt: skip
         self.groups_card = StatCard("contents exist more than once")
@@ -58,9 +64,29 @@ class DuplicatesPage(SearchPage):
         layout.addLayout(row_of(self.groups_card, self.wasted_card, None))
         layout.addWidget(self.doubts_label)
         self.tree = _GroupTree()
-        layout.addWidget(self.tree, stretch=1)
+        self.folders = DataTable(
+            [
+                Column("folder", "Folder"),
+                Column("wasted", "Could go", format_size, align_right=True),
+                Column("share", "of all in it", format_share, align_right=True),
+                Column("files", "Files", format_count, align_right=True),
+            ],
+            stretch=["folder"],
+        )
+        self.folders.set_row_menu(self._add_folder_actions)
+        self.folders.doubleClicked.connect(lambda: self.cleanup_wanted.emit(self.folders.selected_key().label, ""))
+        self.lists = QStackedWidget()
+        self.lists.addWidget(self.tree)
+        self.lists.addWidget(self.folders)
+        layout.addWidget(self.lists, stretch=1)
+        self.folders_hint = hint_label(
+            "What could go from each folder, because a copy stays somewhere else. If two of them are copies of each other, only "
+            "one can go. Double-click a folder to clean it up."
+        )
+        self.folders_hint.hide()
+        layout.addWidget(self.folders_hint)
 
-        self.watch_filters(self.across_roots, self.min_size, self.limit)
+        self.watch_filters(self.across_roots, self.min_size, self.limit, self.view)
         self.tree.itemDoubleClicked.connect(self._show_file)
         self.tree.customContextMenuRequested.connect(self._open_menu)
 
@@ -73,23 +99,51 @@ class DuplicatesPage(SearchPage):
             "min_size": self.min_size.value(),
             "across_roots": self.across_roots.isChecked(),
         }
-        limit = self.limit.value()
+        limit, by_folder = self.limit.value(), self.view.value() == FOLDERS
 
         def work(db, report_progress, should_stop):  # runs in the background
-            return find_duplicates(db, **filters, limit=limit), summarize_duplicates(db, **filters)
+            if by_folder:
+                found = find_wasteful_folders(db, **filters, limit=limit, should_stop=should_stop)
+            else:
+                found = find_duplicates(db, **filters, limit=limit)
+            return found, summarize_duplicates(db, **filters)
 
         return work
 
-    def show_results(self, results: tuple[list[DuplicateGroup], DuplicateSummary]) -> None:
-        groups, summary = results
+    def show_results(self, results: tuple[list[DuplicateGroup] | list[FolderWaste], DuplicateSummary]) -> None:
+        found, summary = results
         self.groups_card.set_value(format_count(summary.groups))
         self.wasted_card.set_value(format_size(summary.wasted_bytes))
-        self.tree.set_empty_text(self.nothing_found_text("No duplicates found."))
-        self.tree.set_groups(groups)
+        self.show_message(self.nothing_found_text("No duplicates found."))
+        if self.view.value() == FOLDERS:
+            rows = [
+                {
+                    "folder": folder.location.label,
+                    "wasted": folder.wasted_bytes,
+                    "share": folder.share,
+                    "files": folder.wasted_files,
+                }
+                for folder in found
+            ]
+            self.folders.set_rows(rows, keys=[folder.location for folder in found])
+        else:
+            self.tree.set_groups(found)
 
     def show_message(self, text: str) -> None:
+        by_folder = self.view.value() == FOLDERS
+        self.lists.setCurrentWidget(self.folders if by_folder else self.tree)
+        self.folders_hint.setVisible(by_folder)
         self.tree.set_groups([])
-        self.tree.set_empty_text(text)
+        self.folders.set_rows([])
+        for shown in (self.tree, self.folders):
+            shown.set_empty_text(text)
+
+    # --- single folders ----------------------------------------------------------------------
+
+    def _add_folder_actions(self, menu: QMenu, folder: Location) -> None:
+        menu.addAction("Clean it up…", lambda: self.cleanup_wanted.emit(folder.label, ""))
+        menu.addAction("Can it be deleted?", lambda: self.check_wanted.emit(folder.label))
+        add_place_actions(menu, self, folder)
 
     # --- single files ------------------------------------------------------------------------
 

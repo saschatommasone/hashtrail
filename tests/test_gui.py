@@ -763,6 +763,35 @@ def test_find_file_page_lists_places_and_versions(window, tmp_path):
     assert "doesn't know a file" in page.verdict.text() and page.places.rowCount() == 0
 
 
+def test_duplicates_page_shows_folders_with_the_most_waste(window, tmp_path):
+    db = open_catalog(tmp_path / "catalog.db")
+    write_files(tmp_path / "usb", {"old/a.txt": "same", "old/x.txt": "x" * 90, "new/x.txt": "x" * 90, "new/y.txt": "y" * 90})
+    scan_tree(db, tmp_path / "usb", "usb")
+    db.close()
+    page = window.duplicates_page
+    window.show()
+    window.show_page(page)
+    page.view.choose("folders")
+    page.find()
+    wait_for_quiet(window)
+    assert page.lists.currentWidget() is page.folders
+    assert column_texts(page.folders) == ["usb:old", "usb:new", "data:/"] and page.folders_hint.isVisible()
+    assert page.wasted_card.value() == "98 B"
+    row = column_texts(page.folders).index("usb:old")
+    assert [page.folders.item(row, column).text() for column in range(1, 4)] == ["94 B", "100%", "2"]
+    actions = {action.text(): action for action in page.folders.row_menu(row).actions()}
+    actions["Clean it up…"].trigger()
+    assert window.page_stack.currentWidget() is window.cleanup_page and window.cleanup_page.folder.text() == "usb:old"
+    actions["Can it be deleted?"].trigger()
+    wait_for_quiet(window)
+    assert "Everything in usb:old" in window.backup_check_page.folder_tab.verdict.text()
+    window.show_page(page)
+    page.view.choose("files")
+    page.find()
+    wait_for_quiet(window)
+    assert page.lists.currentWidget() is page.tree and page.tree.topLevelItemCount() == 2 and not page.folders_hint.isVisible()
+
+
 def test_files_are_found_by_name_size_and_date(window, tmp_path):
     page = window.find_file_page
     tab = page.search_tab
