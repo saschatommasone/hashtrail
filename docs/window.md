@@ -17,7 +17,7 @@ Open the app, or start the window with `hashtrail gui`.
 | **Backup check** | Can I delete a folder? Which files have no backup? Which files got lost? |
 | **Find a file** | Every place where a file is, or was, under any name. Drag a file into the window to find it. Connected disks are looked at right now. |
 | **History** | Every scan: what it changed, how much it read, and how many files were only in the cloud or unreadable. |
-| **Logs** | What hashtrail has done: scans, files that could not be read, errors. Search it, or show only problems. |
+| **Logs** | What hashtrail has done: scans, files that could not be read, errors. Search it (`error` finds all that went wrong), or show only problems. |
 | **Import** | Lists of hashes made by an older tool. |
 
 Before you delete something because of an answer, read [Cleaning up safely](cleaning-up.md).
@@ -87,6 +87,6 @@ What you should know about them:
 - Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
 - ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘8 switch between the pages, and ⌘L shows below every
   page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
-- Which files could a scan not read, and why? On the page "History", right-click it: "Show this scan in the log".
+- Which files could a scan not read, and why? On the page "History", right-click it: "Show what could not be read".
 - Scans can be stopped at any time. The next scan continues from there. (To stop one that runs with a closed window, click
   "Only while it is open".)

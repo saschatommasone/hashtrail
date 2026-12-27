@@ -35,6 +35,10 @@ PROBLEM_EVENTS = frozenset(
 )
 BROKEN_LINE = "broken line"  # the event of a line that can't be understood, e.g. after a power failure
 
+# These words find every problem, whatever it is called. E.g. a file that could not be read is an error for people,
+# but its entry doesn't say that word.
+WORDS_FOR_PROBLEMS = "errors problems"
+
 _FIELDS_WITH_A_COLUMN = {"timestamp", "event", "root", "scan_id"}
 
 
@@ -87,6 +91,17 @@ class LogEntry:
         return self.event in PROBLEM_EVENTS and not is_only_in_cloud(str(self.fields.get("reason", "")))
 
     @property
+    def unreadable_count(self) -> int:
+        """If the entry sums up a scan: how many files and folders could not be read. Each has an entry of its own."""
+        count = self.fields.get("unreadable", self.fields.get("errors"))  # older versions called it `errors`
+        return count if isinstance(count, int) else 0
+
+    @property
+    def counts_cloud_files(self) -> bool:
+        """True if `unreadable_count` includes files that are only in the cloud, as in older versions."""
+        return "only_in_cloud" not in self.fields
+
+    @property
     def details(self) -> str:
         """In one line, what the entry says apart from time, event, root and scan: "path=a.jpg reason=…"."""
         is_usual_level = self.fields.get("level") == "info"
@@ -117,13 +132,15 @@ class LogEntry:
 
         A word can also be about one field: "path=2019" finds "Photos/2019/a.jpg". If its value is a number, it
         has to be the same: "scan_id=7" doesn't find scan 71. For the words, see `_comparable`.
+        "error" also finds everything that went wrong (see WORDS_FOR_PROBLEMS).
         """
         if not words:
             return True  # no need to put the text together
         fields = self._telling_fields()
         fields.pop("timestamp", None)  # it is in UTC, which would only confuse
         named_values = " ".join(f"{name}={text}" for name, text in fields.items())
-        text = _comparable(f"{local_time(self.timestamp)} {named_values}")
+        about_problems = WORDS_FOR_PROBLEMS if self.is_problem else ""
+        text = _comparable(f"{local_time(self.timestamp)} {named_values} {about_problems}")
         return all(self._mentions(word, text) for word in words)
 
     def _mentions(self, word: str, text: str) -> bool:
@@ -152,6 +169,15 @@ class LogQuery:
     text: str = ""  # words that must all occur, in any order (see LogEntry.mentions)
     kind: str = ""  # one of KINDS
     root: str = ""  # the name of a root
+
+
+def query_for_unreadable(scan_id: int, counts_cloud_files: bool = False) -> LogQuery:
+    """Finds the files that a scan could not read.
+
+    Files that are only in the cloud are left out: there can be thousands of them, and the others would not be
+    among the newest entries. But if the number of the scan includes them (`counts_cloud_files`), they belong to it.
+    """
+    return LogQuery(f"event=path.unreadable scan_id={scan_id}", kind="" if counts_cloud_files else "Problems")
 
 
 def search_log(

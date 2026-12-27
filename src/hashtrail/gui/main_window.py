@@ -92,6 +92,7 @@ class MainWindow(QMainWindow):
         self.similar_folders_page.check_wanted.connect(self.check_folder)
         self.duplicates_page.details_wanted.connect(self.look_up_file)
         self.history_page.log_wanted.connect(self.show_scan_in_log)
+        self.history_page.unreadable_wanted.connect(self.show_unreadable_in_log)
 
         # The activity log sits below the pages; the splitter lets the user resize it.
         self.activity_panel = self._make_activity_panel()
@@ -200,9 +201,14 @@ class MainWindow(QMainWindow):
         self.find_file_page.look_up(file)
 
     def show_scan_in_log(self, scan_id: int) -> None:
-        """Show on the page "Logs" what was logged during a scan, e.g. which files could not be read."""
+        """Show on the page "Logs" what was logged during a scan."""
         self.show_page(self.logs_page)
         self.logs_page.look_up(f"scan_id={scan_id}")
+
+    def show_unreadable_in_log(self, scan_id: int, counts_cloud_files: bool) -> None:
+        """Show on the page "Logs" which files a scan could not read, and why."""
+        self.show_page(self.logs_page)
+        self.logs_page.look_up_unreadable(scan_id, counts_cloud_files)
 
     # --- dropping files and folders ----------------------------------------------------------
 

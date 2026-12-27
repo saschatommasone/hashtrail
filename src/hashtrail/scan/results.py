@@ -1,7 +1,7 @@
 """What a scan reports: its counters, its result, and why it may have stopped."""
 
 import shlex
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import PurePath
 
 from hashtrail.catalog.unreadable import UnreadablePath
@@ -28,6 +28,13 @@ class ScanStats:
     only_in_cloud: int = 0  # files that weren't read, because that would download them (once part of `errors`)
     vanished: int = 0  # files that weren't there anymore when they should be read
     silent_changes: int = 0  # (only with verify) changed content, same size and modification time
+
+    def for_log(self) -> dict[str, int]:
+        """The counters, as they are logged. There, `errors` has the name of the entries that it counts.
+
+        These are called "path.unreadable". Whoever saw "errors=3" and searched for that didn't find them.
+        """
+        return {"unreadable" if name == "errors" else name: count for name, count in asdict(self).items()}
 
     def describe(self) -> str:
         """The result in words, e.g. "3 new, 1 changed, 120 unchanged files; read 5.6 MB"."""

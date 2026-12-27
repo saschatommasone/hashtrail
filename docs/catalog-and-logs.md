@@ -58,10 +58,12 @@ hashtrail logs every scan with its numbers, every file that could not be read, c
 **The page "Logs"** shows the newest 2,000 entries, and searches the whole file while you type (⌘F leads to the search field):
 
 - Words can be anywhere in an entry, in any order: `IMG_0042`, `permission denied`, `2026-01-31 15:1`.
+- `error` finds everything that went wrong, whatever it is called there. Together with `scan_id=12`: what went wrong in that scan.
 - `FIELD=VALUE` looks at one field: `scan_id=12`, `path=2019`, `reason=cloud`. (Every scan has a number of its own. It isn't used again if the
   root is removed.)
 - The two lists next to it show only problems, scans, files or roots, and only one root.
-- Select an entry to see all of it. With a right-click, you find similar ones, or copy it as JSON.
+- Select an entry to see all of it. With a right-click, you find similar ones, or copy it as JSON. At the end of a scan
+  (`scan.finished`), it also shows what could not be read, if there is anything.
 - New entries appear by themselves, so you can follow a scan. (Not while you have scrolled down.)
 
 **For other programs**, every entry is one line: a JSON object with the name of the event and its fields.
@@ -73,6 +75,10 @@ hashtrail logs every scan with its numbers, every file that could not be read, c
 ```bash
 jq 'select(.event == "path.unreadable") | .path' ~/.hashtrail/hashtrail.log.jsonl
 ```
+
+The end of a scan says how many files and folders could not be read (`unreadable`), and how many files are `only_in_cloud`. Each of them has an
+entry `path.unreadable` with the reason. (Older versions called the first number `errors`, and at first counted files that are only in the cloud
+there, too.)
 
 The terminal only shows warnings. `hashtrail -v COMMAND` shows everything there, and adds one event per added, changed and removed file.
 

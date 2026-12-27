@@ -9,6 +9,7 @@ from hashtrail.analysis.changes import ADDED, MODIFIED, MOVED, REMOVED, FileChan
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.scans import ABORTED, COMPLETE, list_scans, previous_scan_id
 from hashtrail.gui.dialogs import error_text, export_with_dialog
+from hashtrail.gui.pages.logs_page import show_unreadable_text
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import RootChoice, page_layout, row_of
@@ -25,11 +26,13 @@ class HistoryPage(QWidget):
     """The page that lists all scans, and shows what one of them changed."""
 
     log_wanted = pyqtSignal(int)  # what was logged during this scan?
+    unreadable_wanted = pyqtSignal(int, bool)  # which files could this scan not read? (see LogsPage.look_up_unreadable)
 
     def __init__(self, session: Session):
         super().__init__()
         self.session = session
         self._comparison = LatestSearch(session)
+        self._scans: dict[tuple[str, int], dict] = {}  # (root, number of the scan) -> what is known about it
 
         layout = page_layout(
             self,
@@ -91,7 +94,8 @@ class HistoryPage(QWidget):
             scans = list_scans(db, root_id)
         scans.sort(key=lambda scan: (scan["started_at"], scan["id"]), reverse=True)  # newest first
         rows = [{**scan, "scanned_part": _scanned_part(scan), "what": _what(scan)} for scan in scans]
-        self.table.set_rows(rows, keys=[(scan["root"], scan["id"]) for scan in scans])
+        self._scans = {(scan["root"], scan["id"]): scan for scan in scans}
+        self.table.set_rows(rows, keys=list(self._scans))
 
     # --- what a scan changed -----------------------------------------------------------------
 
@@ -131,6 +135,13 @@ class HistoryPage(QWidget):
     def _add_scan_actions(self, menu: QMenu, key: tuple[str, int]) -> None:
         root_name, scan_id = key
         menu.addAction("Show this scan in the log", lambda: self.log_wanted.emit(scan_id))
+        scan = self._scans[key]
+        if scan.get("errors"):
+            counts_cloud_files = scan.get("only_in_cloud") is None  # as in older versions
+            menu.addAction(
+                show_unreadable_text(scan["errors"]),
+                lambda: self.unreadable_wanted.emit(scan_id, counts_cloud_files),
+            )
         menu.addAction(
             "Export the files as they were after this scan…",
             lambda: export_with_dialog(self, self.session, root_name, after_scan=scan_id),

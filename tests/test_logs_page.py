@@ -136,6 +136,27 @@ def test_whole_entry_is_shown_and_leads_to_similar_ones(page, log_file):
     assert "Only show scan" not in " ".join(action.text() for action in _menu_of_event(page, "root.created"))
 
 
+def test_end_of_a_scan_leads_to_the_files_that_it_could_not_read(page, log_file, monkeypatch):
+    # Before, there were only the 2,000 newest entries of the scan: all of them files that are only in the cloud.
+    monkeypatch.setattr(logs_page, "MAX_ENTRIES_SHOWN", 5)
+    in_cloud = {"event": "path.unreadable", "scan_id": 7, "reason": "only in the cloud, not on this Mac"}
+    write_log(
+        log_file,
+        {"event": "path.unreadable", "scan_id": 7, "path": "1.txt", "reason": "Permission denied"},
+        {"event": "path.unreadable", "scan_id": 7, "path": "2.txt", "reason": "Input/output error"},
+        *[in_cloud] * 9,
+        {"event": "scan.finished", "scan_id": 7, "unreadable": 2, "only_in_cloud": 9},
+        {"event": "scan.finished", "scan_id": 8, "unreadable": 0, "only_in_cloud": 0},
+    )
+    page.show()
+    wait_until(lambda: len(shown(page)) == 5)
+    assert not any("could not be read" in action.text() for action in page.table.row_menu(0).actions())
+    menu = {action.text(): action for action in page.table.row_menu(1).actions()}
+    menu["Show what could not be read (2)"].trigger()
+    wait_for(page, "path.unreadable", "path.unreadable")
+    assert "2.txt" in page.table.item(0, 4).text() and "1.txt" in page.table.item(1, 4).text()
+
+
 def _menu_of_event(page, event):
     page.look_up(event)
     wait_for(page, event)
@@ -245,6 +266,27 @@ def test_history_leads_to_the_log_of_a_scan(window, tmp_path):
     assert window.page_stack.currentWidget() is page and window.navigation.currentItem().text() == "Logs"
     assert shown(page) == ["scan.finished", "scan.started"]
     assert {page.table.item(row, 3).text() for row in range(2)} == {"2"}
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_history_leads_to_the_files_that_a_scan_could_not_read(window, tmp_path):
+    write_files(tmp_path / "data", {"a.txt": "a", "b.txt": "b", "c.txt": "c"})
+    window.roots_page.scans.run([ScanRequest(str(tmp_path / "data"))])
+    wait_for_quiet(window)
+    (tmp_path / "data/d.txt").write_text("d")
+    (tmp_path / "data/d.txt").chmod(0)
+    window.roots_page.scans.run([ScanRequest(str(tmp_path / "data"))])
+    wait_for_quiet(window)
+
+    def menu_of(row):
+        return {action.text(): action for action in window.history_page.table.row_menu(row).actions()}
+
+    assert not any("could not be read" in text for text in menu_of(1))  # the first scan could read everything
+    menu_of(0)["Show what could not be read (1)"].trigger()
+    wait_for_quiet(window)
+    page = window.logs_page
+    assert window.page_stack.currentWidget() is page and shown(page) == ["path.unreadable"]
+    assert "path=d.txt reason=Permission denied" in page.table.item(0, 4).text()
 
 
 def test_scan_that_could_not_even_start_is_in_the_log(window, tmp_path):

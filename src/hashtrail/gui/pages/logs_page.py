@@ -23,7 +23,7 @@ from hashtrail.gui.dialogs import error_text
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import Choice, PathLabel, RootChoice, hint_label, page_layout, row_of
-from hashtrail.log_search import KINDS, LogEntry, LogQuery, local_time, search_log
+from hashtrail.log_search import KINDS, LogEntry, LogQuery, local_time, query_for_unreadable, search_log
 from hashtrail.output import Column
 from hashtrail.settings import log_file_for
 from hashtrail.units import plural
@@ -35,6 +35,11 @@ NO_ENTRY_SELECTED = "Select an entry to see all of it."
 
 # What the entries on the page belong to: the query, the log file, and the state in which it was.
 _Wanted = tuple[LogQuery, Path, tuple[int, int] | None]
+
+
+def show_unreadable_text(count: int) -> str:
+    """The entry of a menu that leads from this number to the files and folders themselves."""
+    return f"Show what could not be read ({count:,})"
 
 
 class LogsPage(QWidget):
@@ -55,7 +60,8 @@ class LogsPage(QWidget):
             self,
             "Logs",
             "What hashtrail has done, the newest first. Search for words that occur in an entry, e.g. a part of a "
-            "file name, a date, or scan_id=12. With a right-click, you can narrow the list to similar entries.",
+            "file name, a date, scan_id=12, or “error” for all that went wrong. With a right-click, you can narrow the "
+            "list to similar entries.",
         )
         self.search_field = QLineEdit()
         self.search_field.setPlaceholderText("Search")
@@ -121,12 +127,17 @@ class LogsPage(QWidget):
 
     # --- searching ---------------------------------------------------------------------------
 
-    def look_up(self, text: str) -> None:
-        """Show all entries with these words, whatever was chosen before."""
-        self.kind_choice.choose("")
+    def look_up(self, text: str, kind: str = "") -> None:
+        """Show all entries with these words, and of this kind, whatever was chosen before."""
+        self.kind_choice.choose(kind)
         self.root_choice.choose("")
         self.search_field.setText(text)
         self.find()
+
+    def look_up_unreadable(self, scan_id: int, counts_cloud_files: bool) -> None:
+        """Show which files a scan could not read, and why (see `query_for_unreadable`)."""
+        query = query_for_unreadable(scan_id, counts_cloud_files)
+        self.look_up(query.text, query.kind)
 
     def find(self) -> None:
         """Search for what is typed and chosen now, in the background."""
@@ -228,6 +239,11 @@ class LogsPage(QWidget):
         menu.addAction(f"Only show “{entry.event}”", lambda: self._narrow_down(f"event={entry.event}"))
         if entry.scan_id is not None:
             menu.addAction(f"Only show scan {entry.scan_id}", lambda: self._narrow_down(f"scan_id={entry.scan_id}"))
+            if entry.unreadable_count:
+                menu.addAction(
+                    show_unreadable_text(entry.unreadable_count),
+                    lambda: self.look_up_unreadable(entry.scan_id, entry.counts_cloud_files),
+                )
         menu.addSeparator()
         menu.addAction("Copy as JSON", lambda: QApplication.clipboard().setText(entry.line))
 

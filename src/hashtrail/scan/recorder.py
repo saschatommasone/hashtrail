@@ -152,10 +152,10 @@ def record_snapshot(
                 recorder.give_up(reason)
             else:
                 recorder.abort(reason, was_cancelled=isinstance(error, (ScanCancelled, KeyboardInterrupt)))
-            log.info("scan.aborted", reason=reason, **asdict(recorder.stats))
+            log.info("scan.aborted", reason=reason, **recorder.stats.for_log())
             raise
         seconds = round(time.monotonic() - started, 1)
-        log.info("scan.finished", duration_s=seconds, **asdict(recorder.stats))
+        log.info("scan.finished", duration_s=seconds, **recorder.stats.for_log())
     return ScanResult(
         scan_id,
         root.name,
@@ -658,7 +658,7 @@ class SnapshotRecorder:
         if self._commit_interval.is_due():
             self._db.commit()
         if self._log_interval.is_due():
-            log.info("scan.progress", files_to_read=self._files_to_read, **asdict(self.stats))
+            log.info("scan.progress", files_to_read=self._files_to_read, **self.stats.for_log())
         if self._on_progress is not None and self._report_interval.is_due():
             self._on_progress(self._progress())
 
