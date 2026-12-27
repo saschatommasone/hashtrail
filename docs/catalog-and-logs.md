@@ -13,6 +13,7 @@ button "Show log file in Finder" on the page "Logs" leads there.)
 | `catalog-….db` | copies of the catalog, see below |
 | `hashtrail.backups` | a folder with the [backups](#backups) of the catalog and the log |
 | `catalog.db.backups.json` | where the backups are, and when the last one was made |
+| `catalog.db.notifications.json` | whether you want notifications, and what you were told already |
 | `hashtrail.background.json` | only for scans with a closed window: when hashtrail looked last, and what didn't work |
 | `hashtrail.background-errors.txt` | the same: empty, unless something unexpected happens |
 

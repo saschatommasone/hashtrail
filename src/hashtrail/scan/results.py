@@ -72,6 +72,7 @@ class ScanResult:
     unreadable: tuple[UnreadablePath, ...] = ()
     silent_changes: tuple[SilentChange, ...] = ()
     notes: tuple[str, ...] = ()  # anything else the user should know, in plain words
+    no_longer_readable: int = 0  # how many of `unreadable` an earlier scan could read: maybe the disk is failing
 
 
 class MassRemovalRefused(HashtrailError):

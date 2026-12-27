@@ -108,14 +108,25 @@ def count_unreadable(db: sqlite3.Connection) -> dict[int, dict[str, int]]:
     return counts
 
 
+def known_but_unreadable(db: sqlite3.Connection, root_id: int) -> set[int]:
+    """The current versions of a root (their ids) that the last scan couldn't read anymore, without those in the cloud."""
+    reasons = db.execute("SELECT DISTINCT reason FROM unreadable WHERE root_id = ?", (root_id,)).fetchall()
+    return {id for (reason,) in reasons if not is_only_in_cloud(reason) for id in _versions_at(db, "root_id = ? AND reason = ?", root_id, reason)}
+
+
 def unreadable_version_ids(db: sqlite3.Connection) -> set[int]:
     """The current file versions (their ids) that the last scan of their root couldn't read anymore.
 
     The catalog knows their content from an earlier scan. But whether it can still be read, or is
     there at all, is unknown: nobody should rely on such a file as a copy.
     """
+    return _versions_at(db, "reason != ?", SAME_NAME_REASON)
+
+
+def _versions_at(db: sqlite3.Connection, condition: str, *params: object) -> set[int]:
+    """The current file versions in the places (files, or whole folders) that a condition for the table `unreadable` finds."""
     version_ids = set()
-    problems = db.execute("SELECT root_id, path FROM unreadable WHERE reason != ?", (SAME_NAME_REASON,)).fetchall()
+    problems = db.execute(f"SELECT root_id, path FROM unreadable WHERE {condition}", params).fetchall()
     for root_id, path in problems:
         folder, name = split(path)
         rows = db.execute(

@@ -16,7 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox  # noqa: E402  (needs the platform set first)
 
-from hashtrail import launch_agent  # noqa: E402
+from hashtrail import launch_agent, notifications  # noqa: E402
 from hashtrail.background_scans import scan_what_is_due  # noqa: E402
 from hashtrail.catalog.database import open_catalog, save_copy  # noqa: E402
 from hashtrail.catalog.lock import catalog_lock  # noqa: E402
@@ -28,7 +28,7 @@ from hashtrail.catalog.roots import (  # noqa: E402
     set_root_schedule,
 )
 from hashtrail.catalog.scans import list_scans  # noqa: E402
-from hashtrail.gui import automatic_scans, automatic_scans_bar, main_window  # noqa: E402
+from hashtrail.gui import automatic_backups, automatic_scans, automatic_scans_bar, main_window, scan_runner  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.pages import roots_page  # noqa: E402
 from hashtrail.importing.manifest import import_manifests  # noqa: E402
@@ -176,6 +176,32 @@ def test_machine_that_is_switched_off_is_tried_again_after_an_hour(window, monke
     not_before["one"] = datetime.now()
     look(window)
     assert len(attempts) == 2
+
+
+@pytest.mark.parametrize("is_looking", [True, False])
+def test_notification_if_nobody_is_looking(window, tmp_path, monkeypatch, notified, is_looking):
+    monkeypatch.setattr(scan_runner, "is_somebody_looking", lambda: is_looking)
+    monkeypatch.setattr(automatic_backups, "is_somebody_looking", lambda: is_looking)
+    for file in (tmp_path / "one").iterdir():
+        file.unlink()
+    look(window)
+    assert [title for title, _ in notified] == ([] if is_looking else ["The scan of one failed"])
+
+    (tmp_path / "hashtrail.backups").write_text("no folder")  # so no backup is possible
+    window.automatic_backups.look()
+    wait_for_quiet(window)
+    assert ("No backup of the catalog yet" in [title for title, _ in notified]) == (not is_looking)
+
+
+def test_notifications_are_switched_in_the_menu(window, tmp_path, notified):
+    action = window.notifications_action
+    assert action.isChecked()
+    action.trigger()
+    wait_for_quiet(window)
+    assert not notifications.are_on(tmp_path / "catalog.db") and notified == []
+    action.trigger()
+    wait_for_quiet(window)
+    assert notifications.are_on(tmp_path / "catalog.db") and notified[0][0] == "This is how it looks"
 
 
 def test_nothing_starts_by_itself_after_the_user_has_stopped_a_scan(window):

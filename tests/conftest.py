@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 import structlog
 
-from hashtrail import launch_agent
+from hashtrail import launch_agent, notifications
 from hashtrail.catalog.database import open_catalog
 
 
@@ -51,6 +51,15 @@ def launchctl(monkeypatch, tmp_path_factory) -> FakeLaunchctl:
     monkeypatch.setattr(launch_agent, "_launchctl", fake)
     monkeypatch.setattr(launch_agent, "is_possible", lambda: True)  # these tests make sense on every system
     return fake
+
+
+@pytest.fixture(autouse=True)
+def notified(monkeypatch) -> list[tuple[str, str]]:
+    """What the user is told by notifications: (title, text). No test may show a real one."""
+    shown = []
+    monkeypatch.setattr(notifications, "is_possible", lambda: True)  # these tests make sense on every system
+    monkeypatch.setattr(notifications, "_show", lambda title, text: shown.append((title, text)) or True)
+    return shown
 
 
 @pytest.fixture(scope="session")

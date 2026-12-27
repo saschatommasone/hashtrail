@@ -1,4 +1,4 @@
-"""The command background: scanning what is due while the window is closed."""
+"""The commands background (scanning what is due while the window is closed) and notifications (about problems)."""
 
 import shlex
 from enum import Enum
@@ -8,7 +8,7 @@ from typing import Annotated, Optional
 import structlog
 import typer
 
-from hashtrail import launch_agent
+from hashtrail import launch_agent, notifications
 from hashtrail.background_scans import (
     ONLY_WHILE_OPEN,
     describe_automatic_scans,
@@ -63,6 +63,44 @@ def background(
         say(f"- {problem}", style="yellow")
 
 
+class Notifications(str, Enum):
+    """What `hashtrail notifications` can be told to do."""
+
+    on = "on"
+    off = "off"
+    test = "test"
+
+
+@app.command("notifications", rich_help_panel=COLLECT)
+def notifications_command(
+    ctx: typer.Context,
+    what: Annotated[
+        Optional[Notifications],
+        typer.Argument(metavar="[on|off|test]", help="Switch them on or off, or show one. Without it, just say whether they are on."),
+    ] = None,
+) -> None:
+    """Show or change whether a Mac tells you if an automatic scan fails, files are damaged or there are no backups.
+
+    macOS shows them in the name of "Script Editor", and can ask whether that is allowed.
+    """
+    catalog = ctx.obj.catalog_path
+    if not notifications.is_possible():
+        raise HashtrailError("Only a Mac can do that.")
+    if what in (Notifications.on, Notifications.off):
+        with catalog_connection(ctx):  # it has to be there
+            notifications.switch(catalog, is_on=what is Notifications.on)
+    if what in (Notifications.on, Notifications.test) and not notifications.show_example():
+        raise HashtrailError("macOS didn't show a notification. The reason is in the log.")
+    if what is not Notifications.test:
+        are_on = notifications.are_on(catalog)
+        say(f"Notifications about problems are {'on' if are_on else 'off'}.")
+    if what in (Notifications.on, Notifications.test):
+        say(
+            "There should be one now. If you don't see it, allow it in System Settings > Notifications > Script Editor.",
+            style="dim",
+        )
+
+
 def _switch_on(catalog: Path) -> None:
     catalog_so_far = _other_catalog_of_job(catalog)
     launch_agent.switch_on(catalog)
@@ -97,7 +135,8 @@ def _run(ctx: typer.Context) -> None:
         with catalog_connection(ctx) as db:
             scan_what_is_due(db, should_stop)
             if not should_stop():
-                back_up_if_due(db)  # also if nothing was scanned now: maybe the disk for the backups is back
+                problem = back_up_if_due(db)  # also if nothing was scanned now: maybe the disk for the backups is back
+                notifications.tell_about_backup(ctx.obj.catalog_path, problem)
     except HashtrailError as error:
         log.info("background.failed", error=error.message)
     except Exception:  # not expected: with all details

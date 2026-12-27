@@ -5,6 +5,8 @@
 - **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the
   copy that stays, and writes a script that you look through and run yourself. hashtrail still deletes nothing. The script compares each file with its
   copy, byte by byte, right before it moves it to the Trash. See [Many files at once](docs/cleaning-up.md#many-files-at-once).
+- **Notifications:** a Mac tells you if a scan fails, if files are damaged or can't be read anymore, and if there was no backup of the catalog for a week. Only
+  if you aren't looking at the window, and not again and again. See [Notifications about problems](docs/window.md#notifications-about-problems).
 - **Compare two folders:** the new page "Compare folders" (and `hashtrail compare FOLDER_A FOLDER_B`) lists what is only in one of them, what is
   different, and what is in another place. The disks don't have to be connected.
 - **Which folders waste the most space?** The page "Duplicates" can show that now ("by folder", or `hashtrail dupes --by-folder`), so you know where to

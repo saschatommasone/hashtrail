@@ -21,7 +21,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from hashtrail import __version__
+from hashtrail import __version__, notifications
 from hashtrail.backups import describe_last_backup
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.automatic_backups import AutomaticBackups
@@ -193,6 +193,10 @@ class MainWindow(QMainWindow):
         roots_menu.addSeparator()
         add(roots_menu, "Open other catalog…", self.choose_catalog, "Ctrl+O")
         self.backups_action = add(roots_menu, "Backups of the catalog…", self.backups_dialog.open, "Ctrl+B")
+        self.notifications_action = roots_menu.addAction("Notifications about problems", self._switch_notifications)
+        self.notifications_action.setCheckable(True)
+        self.notifications_action.setVisible(notifications.is_possible())
+        self._show_notifications_state()
 
         view_menu = self.menuBar().addMenu("View")
         for number, (title, page) in enumerate(self._pages.items(), start=1):
@@ -202,6 +206,27 @@ class MainWindow(QMainWindow):
         self.activity_action.setCheckable(True)
         about_action = view_menu.addAction("About hashtrail", lambda: QMessageBox.about(self, "About hashtrail", ABOUT))
         about_action.setMenuRole(QAction.MenuRole.AboutRole)  # a Mac shows it in the menu with the name of the app
+
+    def _show_notifications_state(self) -> None:
+        self.notifications_action.setChecked(notifications.are_on(self.session.catalog_path))
+
+    def _switch_notifications(self) -> None:
+        """If they are switched on, macOS shows one right away: then the user sees whether it allows that."""
+        catalog, is_on = self.session.catalog_path, self.notifications_action.isChecked()
+
+        def work(db, report_progress, should_stop) -> bool:  # runs in the background
+            notifications.switch(catalog, is_on)
+            return notifications.show_example() if is_on else True
+
+        def fail(error: Exception) -> None:
+            show_error(self, error)
+            self._show_notifications_state()
+
+        def finish(was_shown: bool) -> None:
+            if not was_shown:
+                show_error(self, HashtrailError("macOS didn't show a notification. The reason is in the log."))
+
+        self.session.run_in_background(work, on_success=finish, on_failure=fail)
 
     def _on_roots_page(self, action):
         """The same action, but the page "Roots" is shown first: that is where its results appear."""
@@ -295,6 +320,7 @@ class MainWindow(QMainWindow):
         self._show_catalog_name()
         self._show_last_backup()
         self.backups_action.setEnabled(not self.session.shows_other_catalog())
+        self._show_notifications_state()
 
     def _start_logging(self) -> None:
         """Log to the terminal, to the JSON file next to the catalog, and to the activity panel."""

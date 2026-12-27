@@ -12,6 +12,7 @@ hashtrail scan --all                            # everything that is connected
 hashtrail schedule pool week                    # how often to scan it: day, week, month or off
 hashtrail scan --due                            # only what is due, e.g. for a cron job
 hashtrail background on                         # a Mac scans what is due, also while the window is closed
+hashtrail notifications test                    # ... and tells you about problems. on, off: whether it should
 hashtrail scan ssh://nas/volume1/photos         # a folder on another machine
 hashtrail scan pool --verify                    # read everything again, find damaged files
 

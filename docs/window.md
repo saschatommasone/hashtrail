@@ -84,6 +84,16 @@ What you should know about them:
 - **They only happen in the catalog that the window was opened with**, not in one that you open with "Open other catalog…",
   e.g. to look at an old copy. (That isn't possible during a scan.)
 
+## Notifications about problems
+
+If nobody is looking at the window, or if it is closed, a Mac tells you when something is wrong: when a scan failed, when files are damaged (found by
+"Verify every file…") or can't be read anymore, and when there was no backup of the catalog for a week, e.g. because its disk isn't connected. The same
+problem is told once a week, until it is solved. You can switch that off in the menu "Roots", "Notifications about problems", or with `hashtrail
+notifications off`.
+
+macOS shows these notifications in the name of "Script Editor", because hashtrail isn't registered with Apple. If you don't see any, allow them in System
+Settings > Notifications > Script Editor. `hashtrail notifications test` shows one.
+
 ## Backups of the catalog
 
 Once a day, hashtrail saves a copy of its catalog and its log. The line "Last backup: …", at the bottom left, says when it did that, and turns orange if

@@ -18,7 +18,7 @@ from pathlib import Path
 
 import structlog
 
-from hashtrail import launch_agent
+from hashtrail import launch_agent, notifications
 from hashtrail.catalog.database import catalog_file, open_catalog
 from hashtrail.catalog.lock import CatalogBusy
 from hashtrail.catalog.roots import Root, is_connected, list_roots
@@ -64,6 +64,7 @@ def scan_what_is_due(db: sqlite3.Connection, should_stop: Callable[[], bool]) ->
     for name, reason in status.not_readable.items():
         if last_status.not_readable.get(name) != reason:  # not every hour again
             log.info("background.folder_not_readable", root=name, reason=reason)
+            notifications.tell_scan_failed(catalog, name, f"Its folder can't be read: {reason}.")
     # Now, and not only at the end: a scan can take hours.
     _write_status(catalog, status)
     for root in due_roots:
@@ -76,7 +77,7 @@ def scan_what_is_due(db: sqlite3.Connection, should_stop: Callable[[], bool]) ->
         give_up = partial(_give_up, catalog, root, replace(status, failed={**failed, root.name: _HANGS}))
         try:
             with keep_awake(only_if_plugged_in=True), Watchdog(HANGS_AFTER_SECONDS, give_up) as watchdog:
-                scan_address(
+                result = scan_address(
                     db,
                     root.address,
                     root_name=root.name,
@@ -85,6 +86,7 @@ def scan_what_is_due(db: sqlite3.Connection, should_stop: Callable[[], bool]) ->
                     should_stop=should_stop,
                     ssh=SshSettings(has_terminal=False),
                 )
+            notifications.tell_about_result(catalog, result)
         except (CatalogBusy, ScanCancelled):
             return  # the window is scanning, or the Mac is being shut down: another time
         except NoLongerDue as error:
@@ -95,6 +97,8 @@ def scan_what_is_due(db: sqlite3.Connection, should_stop: Callable[[], bool]) ->
         except Exception as error:  # not expected: with all details in the log. The next root may be fine.
             log.exception("scan.failed", root=root.name, address=root.address, error=str(error))
             failed[root.name] = str(error) or type(error).__name__
+        if root.name in failed:
+            notifications.tell_scan_failed(catalog, root.name, failed[root.name])
         if failed != status.failed:
             status = replace(status, failed=failed)
             _write_status(catalog, status)
@@ -107,6 +111,7 @@ def _give_up(catalog: Path, root: Root, status: BackgroundStatus) -> None:
     """The scan of this root hangs: note that, and end this program. (Another thread is waiting for the disk.)"""
     log.info("scan.failed", root=root.name, address=root.address, error=_HANGS)
     try:
+        notifications.tell_scan_failed(catalog, root.name, _HANGS)
         _write_status(catalog, status)
         db = open_catalog(catalog, must_exist=True)
         scan = last_scan_of_whole_root(db, root.id)

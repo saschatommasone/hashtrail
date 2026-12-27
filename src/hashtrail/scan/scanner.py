@@ -22,6 +22,7 @@ from hashtrail.catalog.roots import (
     require_root,
 )
 from hashtrail.catalog.scans import latest_scan_start
+from hashtrail.catalog.unreadable import known_but_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import location
 from hashtrail.remote.connection import (
@@ -104,6 +105,7 @@ def scan_address(
             excludes = rules_for_root(db, target.root, also_exclude, use_default_excludes)
             listings = walk_folders(folder, target.subtree, excludes, skip_files=own_files(db))
             is_first_scan = _was_never_scanned(db, target.root)
+            unreadable_before = known_but_unreadable(db, target.root.id)
             left_behind = _folder_left_behind(db, target)
             result = record_snapshot(
                 db,
@@ -133,6 +135,7 @@ def scan_address(
                 target = resolve_scan_target(db, folder, root_name, allow_relocation, host=ssh_address.host_label)
                 excludes = rules_for_root(db, target.root, also_exclude, use_default_excludes)
                 is_first_scan = _was_never_scanned(db, target.root)
+                unreadable_before = known_but_unreadable(db, target.root.id)
                 result = record_snapshot(
                     db,
                     target.root,
@@ -147,6 +150,8 @@ def scan_address(
                     is_still_there=lambda: remote.has_content(ssh_address.path),
                     **record_options,
                 )
+        no_longer_readable = known_but_unreadable(db, target.root.id) - unreadable_before
+        result = replace(result, no_longer_readable=len(no_longer_readable))
         if is_first_scan:
             lookalikes = find_lookalike_roots(db, target.root)
             result = replace(result, notes=(*result.notes, *map(_lookalike_note, lookalikes)))

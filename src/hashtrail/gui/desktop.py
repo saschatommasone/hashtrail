@@ -1,11 +1,16 @@
-"""Showing a file in the system's file manager (Finder, Explorer, ...)."""
+"""What is around the window: the system's file manager (Finder, Explorer, ...), and whether somebody is looking."""
 
 import subprocess
 import sys
 from pathlib import Path
 
-from PyQt6.QtCore import QUrl
-from PyQt6.QtGui import QDesktopServices
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices, QGuiApplication
+
+
+def is_somebody_looking() -> bool:
+    """False if another program is in front. Then nobody sees what happens in the window."""
+    return QGuiApplication.applicationState() == Qt.ApplicationState.ApplicationActive
 
 
 def file_manager_name() -> str:

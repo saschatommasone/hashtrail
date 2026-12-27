@@ -2,7 +2,9 @@
 
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
+from hashtrail import notifications
 from hashtrail.backups import back_up_if_due
+from hashtrail.gui.desktop import is_somebody_looking
 from hashtrail.gui.session import Session
 
 LOOK_AFTER_MS = 3_000  # after a scan: maybe the next one begins at once
@@ -43,11 +45,13 @@ class AutomaticBackups(QObject):
         if self._is_looking or self._session.is_collecting() or self._session.shows_other_catalog():
             return
         self._is_looking = True
+        catalog, is_watched = self._session.catalog_path, is_somebody_looking()
+
+        def work(db, report_progress, should_stop) -> None:  # runs in the background
+            notifications.tell_about_backup(catalog, back_up_if_due(db), is_watched)
 
         def finish(outcome: object) -> None:
             self._is_looking = False
             self.changed.emit()
 
-        self._session.run_in_background(
-            lambda db, report_progress, should_stop: back_up_if_due(db), on_success=finish, on_failure=finish
-        )
+        self._session.run_in_background(work, on_success=finish, on_failure=finish)

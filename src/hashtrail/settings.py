@@ -40,6 +40,11 @@ def backup_status_file_for(catalog_path: Path) -> Path:
     return catalog_path.with_name(f"{catalog_path.name}.backups.json")
 
 
+def notification_file_for(catalog_path: Path) -> Path:
+    """Whether the user wants notifications, and what they were told already (see notifications.py)."""
+    return catalog_path.with_name(f"{catalog_path.name}.notifications.json")
+
+
 def is_backup_folder_name(name: str) -> bool:
     """True for the name of a folder that only hashtrail's backups are in: "hashtrail.backups", or "hashtrail.backups-2"."""
     return re.fullmatch(rf"{re.escape(BACKUP_FOLDER_NAME)}(-\d+)?", name) is not None

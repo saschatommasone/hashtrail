@@ -3,15 +3,17 @@
 More scans can be added while one is running: they wait in line.
 """
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
 import structlog
 from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QApplication, QWidget
 
+from hashtrail import notifications
 from hashtrail.catalog.lock import CatalogBusy
 from hashtrail.catalog.unreadable import UnreadablePath, describe_unreadable
+from hashtrail.gui.desktop import is_somebody_looking
 from hashtrail.gui.dialogs import confirm_mass_removal, error_text
 from hashtrail.gui.jobs import BackgroundJob
 from hashtrail.gui.root_dialogs import show_silent_changes, show_unreadable_files
@@ -149,6 +151,7 @@ class ScanRunner(QObject):
 
     def _scan_finished(self, result: ScanResult) -> None:
         self._report.results.append(result)
+        self._notify(notifications.tell_about_result, result)
         self._scan_ended()
 
     def _scan_failed(self, error: Exception) -> None:
@@ -161,6 +164,7 @@ class ScanRunner(QObject):
         else:
             log.info("scan.failed", root=request.root_name, address=request.address, error=error_text(error))
             self._report_failure(request, error)
+            self._notify(notifications.tell_scan_failed, request.label, error_text(error))
         self._scan_ended()
 
     def _report_failure(self, request: ScanRequest, error: Exception) -> None:
@@ -173,6 +177,15 @@ class ScanRunner(QObject):
             self._report.remarks.append(
                 "If this folder is somewhere else now, say so in the menu “More”: “Folder is somewhere else now…”."
             )
+
+    def _notify(self, tell: Callable[..., None], *news: object) -> None:
+        """In the background, because macOS can take a moment. If something goes wrong with that, it doesn't matter."""
+        catalog, is_watched = self.session.catalog_path, is_somebody_looking()
+        self.session.run_in_background(
+            lambda db, report_progress, should_stop: tell(catalog, *news, is_watched),
+            on_success=lambda nothing: None,
+            on_failure=lambda error: None,
+        )
 
     def _scan_ended(self) -> None:
         self._current = self._job = None
