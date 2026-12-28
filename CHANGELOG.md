@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Wanted copies:** mark a root as a backup (right-click it, or `hashtrail wanted usb on`), and "Duplicates" and "Similar folders" only show what is really too
+  much. "Clean up" doesn't remove a file just because the backup has a copy, unless you say so. What the "Backup check" says doesn't change.
 - **Notes about disks:** right-click a root, "Note, e.g. where its disk is…" (or `hashtrail note`). The note is shown whenever that disk is needed, but isn't
   connected, e.g. if you find a file on it. (The catalog gets a new format for that. A copy of it is saved before, as always.)
 - **What if a disk dies?** The new tab "If a disk dies" on the page "Backup check" (or `hashtrail disks`) says for each disk, and each NAS, how much exists only

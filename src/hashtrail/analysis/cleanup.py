@@ -88,6 +88,8 @@ class CleanupPlan:
     only_inside_count: int = 0  # they have copies, but only in the folder itself, and the user hasn't asked for that
     staying_count: int = 0  # the one of several copies in the folder that stays, if the user has asked for that
     not_connected: tuple[str, ...] = ()  # roots whose copies don't count, because nobody can look at them right now
+    backups: tuple[str, ...] = ()  # roots whose copies don't count, because they are backups, and the user hasn't named them
+    is_backup: bool = False  # the folder itself is in a backup
 
     @property
     def total_bytes(self) -> int:
@@ -120,6 +122,13 @@ class CleanupPlan:
             )
         if self.not_connected:
             remarks.append(f"Copies in {', '.join(self.not_connected)} don't count, because they can't be looked at right now.")
+        if self.backups:
+            remarks.append(
+                f"Copies in {', '.join(self.backups)} don't count: a backup is meant to be the second copy, not the only one. If you want "
+                "them to count, name that root as the place where the copies are."
+            )
+        if self.is_backup and self.files:
+            remarks.append(f"{self.folder.root_name} is a backup, so these copies are wanted. Do you really want to remove them?")
         rest = self.file_count - len(self.files) - len(self.left_alone) - self.only_inside_count - self.staying_count
         if rest:
             remarks.append(
@@ -204,6 +213,8 @@ def plan_cleanup(
         only_inside_count,
         staying_count,
         tuple(finder.not_connected),
+        tuple(finder.backups),
+        root.is_backup,
     )
 
 
@@ -257,6 +268,7 @@ class _Finder:
     folder: str
     keep: Sequence[tuple[Root, str]]
     not_connected: list[str] = field(default_factory=list)  # roots with copies that can't be looked at right now
+    backups: list[str] = field(default_factory=list)  # roots with copies that don't count, because they are backups
 
     def __post_init__(self):
         self._disk = DiskCheck(self.db, checked_folder=None)
@@ -316,6 +328,10 @@ class _Finder:
     def may_stay(self, file: Copy) -> bool:
         """True if the file is where a copy has to be, so that the others can go."""
         around = self._innermost_folder_around(file.root.id, file.location.path)
+        if around is None and not self.keep and file.root.is_backup and file.root.id != self.root.id:
+            if file.root.name not in self.backups:
+                self.backups.append(file.root.name)
+            return False
         return around != (self.root.id, self.folder) and (around is not None or not self.keep)
 
     def _innermost_folder_around(self, root_id: int, path: str) -> tuple[int, str] | None:

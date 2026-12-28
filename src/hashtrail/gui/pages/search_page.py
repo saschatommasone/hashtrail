@@ -8,6 +8,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QCheckBox, QWidget
 
 from hashtrail.analysis.blind_spots import doubts_about_places
+from hashtrail.catalog.roots import list_roots, names_without_backups
 from hashtrail.gui.dialogs import error_text
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
@@ -26,10 +27,16 @@ class SearchPage(QWidget):
     layout, and call `watch_filters` when their widgets are ready.
     """
 
+    leaves_out_backups = False  # True for pages that look for waste: copies in a backup are wanted
+
     def __init__(self, session: Session):
         super().__init__()
         self.session = session
         self.root_choice = RootChoice(session, first_choice="All roots")
+        self.also_backups = QCheckBox()  # only shown if there is a backup
+        self.also_backups.setToolTip("Copies in a backup are wanted. (Which roots are backups: right-click them on the page “Roots”.)")
+        self._name_backups()
+        self.also_backups.toggled.connect(self.filter_changed)
         self.doubts_label = hint_label()  # why files in the results may not be there anymore
         self.doubts_label.hide()
         self._search = LatestSearch(session)
@@ -68,6 +75,22 @@ class SearchPage(QWidget):
         self._search.drop()
         self._filter_timer.start()
 
+    def roots_to_search(self) -> Callable[[sqlite3.Connection], list[str]]:
+        """Finds out the names of the roots for the current filters. Empty: all."""
+        root_name = self.root_choice.value()
+        if root_name:
+            return lambda db: [root_name]
+        if self.leaves_out_backups and not self.also_backups.isChecked():
+            return names_without_backups
+        return lambda db: []
+
+    def _name_backups(self) -> None:
+        with self.session.catalog() as db:
+            roots = list_roots(db)
+        backups = [root.name for root in roots if root.is_backup]
+        self.also_backups.setText(f"also {', '.join(backups[:2])}{', …' if len(backups) > 2 else ''}")
+        self.also_backups.setVisible(self.leaves_out_backups and 0 < len(backups) < len(roots))
+
     # --- searching ---------------------------------------------------------------------------
 
     def find(self) -> None:
@@ -76,11 +99,11 @@ class SearchPage(QWidget):
         self._filter_timer.stop()
         self.show_message("Searching…")
         self._show_doubts([])
-        search, find_doubts, root_name = self.make_search(), self.find_doubts(), self.root_choice.value()
+        search, find_doubts, roots_to_search = self.make_search(), self.find_doubts(), self.roots_to_search()
 
         def work(db, report_progress, should_stop) -> tuple[Any, list[str]]:  # runs in the background
             results = search(db, report_progress, should_stop)
-            return results, find_doubts(db, [root_name] if root_name else [])
+            return results, find_doubts(db, roots_to_search(db))
 
         self._search.start(work, self._search_finished, self._search_failed)
 
@@ -107,6 +130,7 @@ class SearchPage(QWidget):
 
     def _catalog_changed(self) -> None:
         self._is_outdated = True
+        self._name_backups()
         if self.isVisible():
             self.find()
 

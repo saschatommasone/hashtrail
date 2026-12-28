@@ -17,7 +17,7 @@ scan S can still be read back:
 This works because scan ids grow with every scan.
 """
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 # Changes for catalogs made by an older version, by the version they lead to. Each step is
 # applied completely or not at all (see database.py). SCHEMA below already contains all of
@@ -50,6 +50,7 @@ MIGRATIONS = {
         INSERT INTO used_scan_ids SELECT COALESCE(MAX(id), 0) FROM scan;
     """,
     6: "ALTER TABLE root ADD COLUMN note TEXT;",
+    7: "ALTER TABLE root ADD COLUMN is_backup INTEGER NOT NULL DEFAULT 0;",
 }
 
 SCHEMA = """
@@ -61,7 +62,8 @@ CREATE TABLE root (
     created_at  TEXT NOT NULL,         -- ISO 8601 in UTC, like all times in the catalog
     excludes    TEXT,                  -- which names to skip, see scan/excludes.py; NULL = defaults
     schedule    TEXT,                  -- how often to scan it, see scan/schedule.py; NULL = only when asked to
-    note        TEXT                   -- what the user has written about it, e.g. where its disk is
+    note        TEXT,                  -- what the user has written about it, e.g. where its disk is
+    is_backup   INTEGER NOT NULL DEFAULT 0  -- 1: copies in here are wanted, so they are no waste
 );
 
 CREATE TABLE scan (

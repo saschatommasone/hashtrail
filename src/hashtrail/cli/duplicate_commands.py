@@ -1,6 +1,7 @@
 """Commands about contents that exist more than once: dupes (files), dirs and compare (folders), and cleanup (what could go)."""
 
 import shlex
+import sqlite3
 from enum import Enum
 from pathlib import Path
 from typing import Annotated, Optional
@@ -13,12 +14,12 @@ from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B,
 from hashtrail.analysis.duplicates import DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
-from hashtrail.catalog.roots import known_names
+from hashtrail.catalog.roots import known_names, list_roots, names_without_backups
 from hashtrail.cleanup_script import save_script
 from hashtrail.cli.app import DUPLICATES, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
+from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, WithBackupsOption
 from hashtrail.errors import HashtrailError
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
+from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
 from hashtrail.scan.targets import resolve_location
 from hashtrail.units import format_count, format_share, format_size, parse_size, plural
 
@@ -32,6 +33,15 @@ class Measure(str, Enum):
     bytes = "bytes"
 
 
+def _without_backups(db: sqlite3.Connection) -> list[str]:
+    """The roots to look at if the user names none. Says so if there are backups: their copies are wanted."""
+    names = names_without_backups(db)
+    if names:
+        backups = [root.name for root in list_roots(db) if root.is_backup]
+        say_aside(f"Copies in {', '.join(backups)} are wanted, so they aren't listed (--with-backups lists them, too).", style="dim")
+    return names
+
+
 @app.command(rich_help_panel=DUPLICATES)
 def dupes(
     ctx: typer.Context,
@@ -43,13 +53,14 @@ def dupes(
         bool, typer.Option("--by-folder", help="Show which folders waste the most space, instead of single files.")
     ] = False,
     min_size: MinSizeOption = "1",
+    with_backups: WithBackupsOption = False,
     limit: LimitOption = 50,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
     """Find files with the same content, the ones that waste the most space first. Or the folders with the most of them."""
     with catalog_connection(ctx) as db:
         filters = {
-            "root_names": known_names(db, root or []),
+            "root_names": known_names(db, root or []) or ([] if with_backups else _without_backups(db)),
             "min_size": parse_size(min_size),
             "across_roots": across_roots,
         }
@@ -160,6 +171,7 @@ def dirs(
         bool,
         typer.Option("--all", help="Also show pairs inside a pair that is shown, e.g. subfolders of copied backups."),
     ] = False,
+    with_backups: WithBackupsOption = False,
     limit: LimitOption = 50,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
@@ -172,9 +184,10 @@ def dirs(
     if across_roots and within_roots:
         raise HashtrailError("Folders can't be in different roots and in the same one: use --across-roots or --within-roots.")
     with catalog_connection(ctx) as db:
+        root_names = known_names(db, root or []) or ([] if with_backups else _without_backups(db))
         pairs = find_similar_folders(
             db,
-            root_names=known_names(db, root or []),
+            root_names=root_names,
             across_roots=across_roots,
             within_roots=within_roots,
             min_overlap=min_overlap,
@@ -185,7 +198,7 @@ def dirs(
             include_nested=show_all,
         )
         find_doubts = doubts_about_places if within_roots else doubts_about_copies
-        doubts = find_doubts(db, known_names(db, root or []))
+        doubts = find_doubts(db, root_names)
     shown = pairs[:limit] if limit else pairs
     rows = [
         {

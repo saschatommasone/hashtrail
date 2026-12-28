@@ -28,6 +28,8 @@ class SimilarFoldersPage(SearchPage):
     cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
     copying_wanted = pyqtSignal(str, str)  # what has to be copied from this folder to the other one?
 
+    leaves_out_backups = True
+
     def __init__(self, session: Session):
         super().__init__(session)
         layout = page_layout(
@@ -52,7 +54,7 @@ class SimilarFoldersPage(SearchPage):
                 QLabel("Folders in"), self.root_choice, QLabel("that share at least"), self.min_overlap, self.by_size, None
             )
         )  # fmt: skip
-        layout.addLayout(row_of(self.across_roots, self.within_roots, self.include_nested, None, spacing=20))
+        layout.addLayout(row_of(self.across_roots, self.within_roots, self.include_nested, self.also_backups, None, spacing=20))
         self.count_label = QLabel()
         self.count_label.setObjectName("SectionTitle")
         layout.addWidget(self.count_label)
@@ -97,9 +99,8 @@ class SimilarFoldersPage(SearchPage):
     # --- searching (see SearchPage) ----------------------------------------------------------
 
     def make_search(self) -> Work:
-        root_name = self.root_choice.value()
+        roots_to_search = self.roots_to_search()
         options = {
-            "root_names": [root_name] if root_name else [],
             "across_roots": self.across_roots.isChecked(),
             "within_roots": self.within_roots.isChecked(),
             "min_overlap": self.min_overlap.value(),
@@ -108,7 +109,7 @@ class SimilarFoldersPage(SearchPage):
         }
 
         def work(db, report_progress, should_stop) -> list[SimilarFolders]:  # runs in the background
-            return find_similar_folders(db, **options, should_stop=should_stop)
+            return find_similar_folders(db, root_names=roots_to_search(db), **options, should_stop=should_stop)
 
         return work
 

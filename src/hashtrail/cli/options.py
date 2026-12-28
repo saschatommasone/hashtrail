@@ -43,3 +43,6 @@ AllowMassRemovalOption = Annotated[
         help="Record removals even if a large part of the files, or the whole folder, seems to be gone.",
     ),
 ]
+WithBackupsOption = Annotated[
+    bool, typer.Option("--with-backups", help="Also look at roots that are marked as backups (see: hashtrail wanted).")
+]

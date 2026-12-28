@@ -56,6 +56,7 @@ class Root:
     excludes: str | None = None  # which names to skip (see scan/excludes.py); None = defaults
     schedule: str | None = None  # how often to scan it (see scan/schedule.py); None = only when asked to
     note: str | None = None  # what the user has written about it, e.g. "the blue one, in the drawer"
+    is_backup: bool = False  # copies in here are wanted. That never decides whether something can be deleted
 
     @property
     def is_remote(self) -> bool:
@@ -168,7 +169,7 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
     not_read = count_unreadable(db)
     rows = db.execute(
         """
-        SELECT r.id, r.name, r.path, r.host, r.schedule, r.note,
+        SELECT r.id, r.name, r.path, r.host, r.schedule, r.note, r.is_backup,
                COUNT(v.id) AS files,
                SUM(c.size) AS bytes,
                (SELECT s.started_at FROM scan AS s WHERE s.root_id = r.id AND s.status = 'complete'
@@ -209,6 +210,8 @@ def describe_state(summary: dict) -> str:
         remarks.append("over SSH")
     else:
         remarks.append(_state_of_folder(summary["path"]))
+    if summary["is_backup"]:
+        remarks.append("backup")
     if summary["is_being_scanned"]:
         remarks.append("being scanned right now")
     elif not summary["is_finished"]:
@@ -362,6 +365,22 @@ def set_root_note(db: sqlite3.Connection, root: Root, note: str) -> Root:
     return replace(root, note=text or None)
 
 
+def set_root_backup(db: sqlite3.Connection, root: Root, is_backup: bool) -> Root:
+    """Remember whether a root is a backup: then its copies are wanted, and no waste."""
+    db.execute("UPDATE root SET is_backup = ? WHERE id = ?", (is_backup, root.id))
+    db.commit()
+    if is_backup != root.is_backup:
+        log.info("root.backup_changed", root=root.name, is_backup=is_backup)
+    return replace(root, is_backup=is_backup)
+
+
+def names_without_backups(db: sqlite3.Connection) -> list[str]:
+    """Where to look for waste: in all roots but the backups. Empty, which means all roots, if none is a backup, or all are."""
+    roots = list_roots(db)
+    others = [root.name for root in roots if not root.is_backup]
+    return others if len(others) < len(roots) else []
+
+
 def set_root_excludes(db: sqlite3.Connection, root: Root, excludes: str | None) -> Root:
     """Remember which names to skip in this root (text made by ExcludeRules.to_text)."""
     db.execute("UPDATE root SET excludes = ? WHERE id = ?", (excludes, root.id))
@@ -418,4 +437,5 @@ def _root_from_row(row: sqlite3.Row) -> Root:
         excludes=row["excludes"],
         schedule=row["schedule"],
         note=row["note"],
+        is_backup=bool(row["is_backup"]),
     )

@@ -56,6 +56,8 @@ two scripts that clean up two folders in both directions do no harm: the second 
   `sh cleanup.sh --delete` deletes the files for good. `sh cleanup.sh --check` only compares them. (The Trash needs macOS 15 or newer, or a Linux with
   `gio` or `trash`.)
 - **Nothing outside of the folder is ever removed.** With `--keep nas:Photos` (in the window: "if there is a copy"), only copies in that folder count.
+- Copies in a root that you have marked as a backup ("Backup: copies in here are wanted") only count if you name that root as the place of the copies. A backup is
+  meant to be the second copy, not the only one.
 - If all copies are in the folder itself, they are left alone, unless you add `--inside`. Then the one with the shortest path stays, e.g. `a.jpg` and not
   `a (1).jpg`.
 - **Some files are left alone, although there is a copy,** because they may be needed exactly where they are: everything in apps, photo libraries and

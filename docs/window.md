@@ -129,6 +129,9 @@ it didn't work. Click it to see all backups, to make one now, to go back to one,
 
 ## Handy
 
+- **Copies that you want:** right-click a root that is a backup, "Backup: copies in here are wanted". Then "Duplicates" and "Similar folders" leave it out, and only
+  show what is really too much. "Clean up" doesn't take its copies as a reason to remove a file, unless you name that root. It never changes the answers of the
+  "Backup check". (Or: `hashtrail wanted usb on`.)
 - **Where is that disk?** Right-click a root, "Note, e.g. where its disk is…", and write "the blue one, in the drawer". It is shown whenever this disk is needed, but
   isn't connected: when you find a file on it, or when copies on it would have to be looked at. (Or: `hashtrail note usb "the blue one, in the drawer"`.)
 - In all lists, files and folders are written as `ROOT:PATH`, with the name of the root in bold: so you see at once on which disk they are.

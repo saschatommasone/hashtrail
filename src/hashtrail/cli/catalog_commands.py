@@ -17,6 +17,7 @@ from hashtrail.catalog.roots import (
     forget_root,
     list_roots,
     rename_root,
+    set_root_backup,
     set_root_note,
     require_root,
     root_summaries,
@@ -238,6 +239,30 @@ def note(
         with catalog_lock(db):
             root = set_root_note(db, root, text)
     say(f"The note about {root.name}: {root.note}" if root.note else f"There is no note about {root.name} anymore.")
+
+
+class OnOrOff(str, Enum):
+    on = "on"
+    off = "off"
+
+
+@app.command(rich_help_panel=CATALOG)
+def wanted(
+    ctx: typer.Context,
+    root_name: RootArgument,
+    is_backup: Annotated[Optional[OnOrOff], typer.Argument(metavar="[on|off]", help="on: this root is a backup.")] = None,
+) -> None:
+    """Say that a root is a backup, so that its copies are wanted.
+
+    Then `dupes` and `dirs` only show what is really too much, and `cleanup` doesn't remove a file just because the backup has a
+    copy. It doesn't change what `covered` and the other checks say.
+    """
+    with catalog_connection(ctx) as db:
+        root = require_root(db, root_name)
+        if is_backup is not None:
+            with catalog_lock(db):
+                root = set_root_backup(db, root, is_backup is OnOrOff.on)
+    say(f"{root.name} is a backup: copies there are wanted." if root.is_backup else f"{root.name} is no backup: copies there count as duplicates.")
 
 
 @app.command(rich_help_panel=CATALOG)

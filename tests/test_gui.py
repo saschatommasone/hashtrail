@@ -962,6 +962,35 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
         assert [root.name for root in list_roots(db)] == ["data"]
 
 
+def test_copies_in_a_backup_are_wanted(window, tmp_path):
+    write_files(tmp_path / "data", {"x/1": "one", "x/2": "two"})
+    scan_again(window)
+    write_files(tmp_path / "usb", {"x/1": "one", "x/2": "two"})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "usb", "usb")
+    window.session.catalog_changed.emit()
+    duplicates, similar = window.duplicates_page, window.similar_folders_page
+    duplicates.find()  # the window of the tests isn't on the screen, so it doesn't do that by itself
+    wait_for_quiet(window)
+    assert duplicates.tree.topLevelItemCount() == 3 and duplicates.also_backups.isHidden()  # one of them is only in data
+    window.show_page(window.roots_page)
+    wait_for_quiet(window)
+    row = column_texts(window.roots_page.table).index("usb")
+    next(action for action in window.roots_page.table.row_menu(row).actions() if action.text().startswith("Backup")).trigger()
+    wait_for_quiet(window)
+    assert "backup" in column_titled(window.roots_page.table, "State")[row]
+    for page in (duplicates, similar):
+        page.find()
+        wait_for_quiet(window)
+        assert not page.also_backups.isHidden() and page.also_backups.text() == "also usb"
+    assert duplicates.tree.topLevelItemCount() == 1 and similar.table.rowCount() == 0
+    duplicates.also_backups.click()
+    duplicates.find()
+    wait_for_quiet(window)
+    assert duplicates.tree.topLevelItemCount() == 3
+    assert window.find_file_page.search_tab.also_backups.isHidden()
+
+
 def test_note_about_a_root(window, tmp_path, monkeypatch):
     page = window.roots_page
     column = roots_page.NOTE_COLUMN

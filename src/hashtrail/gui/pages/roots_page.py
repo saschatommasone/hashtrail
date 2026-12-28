@@ -17,6 +17,7 @@ from hashtrail.catalog.roots import (
     get_root,
     list_roots,
     rename_root,
+    set_root_backup,
     set_root_note,
     require_root,
     root_summaries,
@@ -199,6 +200,9 @@ class RootsPage(QWidget):
         menu.addSeparator()
         add("Rename…", self.rename_selected_root, idle)
         add("Note, e.g. where its disk is…", self.edit_note, idle)
+        add("Backup: copies in here are wanted", self.switch_backup, idle)
+        menu.actions()[-1].setCheckable(True)
+        menu.actions()[-1].setChecked(bool(root["is_backup"]))
         add("Remove from the catalog…", self.remove_selected_root, idle)
 
     def _carry_out(self, action: Callable[[], None]) -> None:
@@ -370,6 +374,12 @@ class RootsPage(QWidget):
         note, accepted = QInputDialog.getText(self, "Note", question, text=root.note or "")
         if accepted and note.strip() != (root.note or ""):
             self._change_catalog(set_root_note, root, note)
+
+    def switch_backup(self) -> None:
+        """Copies in a backup are wanted: the lists of duplicates and of similar folders leave them out."""
+        with self.session.catalog() as db:
+            root = require_root(db, self.table.selected_key())
+        self._change_catalog(set_root_backup, root, not root.is_backup)
 
     def remove_selected_root(self) -> None:
         root = self.selected_root()

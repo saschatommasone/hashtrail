@@ -41,6 +41,8 @@ class DuplicatesPage(SearchPage):
     cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
     check_wanted = pyqtSignal(str)  # the user wants to know whether this folder (ROOT:PATH) can be deleted
 
+    leaves_out_backups = True
+
     def __init__(self, session: Session):
         super().__init__(session)
         layout = page_layout(
@@ -56,7 +58,7 @@ class DuplicatesPage(SearchPage):
         self.limit = Choice(LIMIT_CHOICES)
         layout.addLayout(
             row_of(
-                QLabel("Files in"), self.root_choice, QLabel("of"), self.min_size, self.across_roots, None,
+                QLabel("Files in"), self.root_choice, QLabel("of"), self.min_size, self.across_roots, self.also_backups, None,
                 QLabel("Show"), self.limit, self.view,
             )
         )  # fmt: skip
@@ -98,15 +100,15 @@ class DuplicatesPage(SearchPage):
     # --- searching (see SearchPage) ----------------------------------------------------------
 
     def make_search(self) -> Work:
-        root_name = self.root_choice.value()
+        roots_to_search = self.roots_to_search()
         filters = {
-            "root_names": [root_name] if root_name else [],
             "min_size": self.min_size.value(),
             "across_roots": self.across_roots.isChecked(),
         }
         limit, by_folder = self.limit.value(), self.view.value() == FOLDERS
 
         def work(db, report_progress, should_stop):  # runs in the background
+            filters["root_names"] = roots_to_search(db)
             if by_folder:
                 found = find_wasteful_folders(db, **filters, limit=limit, should_stop=should_stop)
             else:
