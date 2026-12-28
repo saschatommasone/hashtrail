@@ -4,16 +4,29 @@ They can be sorted by clicking on a heading, their columns can be resized, long 
 shortened in the middle, and a text explains why a table is empty.
 """
 
+import math
 from collections.abc import Callable, Sequence
 from typing import Any
 
-from PyQt6.QtCore import QPoint, QSignalBlocker, Qt
-from PyQt6.QtGui import QPainter
-from PyQt6.QtWidgets import QAbstractItemView, QHeaderView, QMenu, QTableWidget, QTableWidgetItem, QTreeWidgetItem
+from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QSignalBlocker, QSize, Qt
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QPainter
+from PyQt6.QtWidgets import (
+    QAbstractItemView,
+    QHeaderView,
+    QMenu,
+    QStyle,
+    QStyledItemDelegate,
+    QStyleOptionViewItem,
+    QTableWidget,
+    QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
+)
 
 from hashtrail.gui.style import current_colors
 from hashtrail.output import Column
 
+LEFT = Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
 RIGHT = Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
 WIDEST_COLUMN = 320  # wider contents are shortened, until the user makes the column wider
 KEY_ROLE = Qt.ItemDataRole.UserRole  # where the first cell of a row keeps the number of its key
@@ -61,6 +74,70 @@ class _Cell(QTableWidgetItem):
         return sort_key(self.value) < sort_key(other.value)
 
 
+class PlacePainter(QStyledItemDelegate):
+    """Draws a place in the catalog, such as nas:Photos/2024, with the name of its root in bold.
+
+    So it is easy to see on which disk something is. If there isn't enough room, only the path is shortened, not the name.
+    A text without a colon is the name of a root: a name can't contain one. In a tree, only the rows below others are places.
+    """
+
+    def paint(self, painter: QPainter, option: QStyleOptionViewItem, index: QModelIndex) -> None:
+        if not self._is_place(index):
+            super().paint(painter, option, index)
+            return
+        option = QStyleOptionViewItem(option)
+        self.initStyleOption(option, index)
+        style = option.widget.style()
+        margin = style.pixelMetric(QStyle.PixelMetric.PM_FocusFrameHMargin, option, option.widget) + 1
+        area = style.subElementRect(QStyle.SubElement.SE_ItemViewItemText, option, option.widget).adjusted(margin, 0, -margin, 0)
+        name, rest = self.shown_parts(option.text, area.width(), option.font)
+        option.text = ""
+        style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)  # the background
+        normal, bold = option.font, _bold(option.font)
+        metrics = QFontMetricsF(normal)
+        # At the same height as Qt writes the other columns: it rounds the height of a line up.
+        line = QStyle.alignedRect(option.direction, LEFT, QSize(area.width(), math.ceil(metrics.height())), area)
+        base_line = line.top() + metrics.ascent()
+        painter.save()
+        painter.setPen(QColor(current_colors().text))
+        painter.setFont(bold)
+        painter.drawText(QPointF(area.left(), base_line), name)
+        painter.setFont(normal)
+        painter.drawText(QPointF(area.left() + QFontMetricsF(bold).horizontalAdvance(name), base_line), rest)
+        painter.restore()
+
+    def sizeHint(self, option: QStyleOptionViewItem, index: QModelIndex) -> QSize:
+        size = super().sizeHint(option, index)
+        if not self._is_place(index):
+            return size
+        name = _split_place(index.data() or "")[0]
+        wider = QFontMetrics(_bold(option.font)).horizontalAdvance(name) - QFontMetrics(option.font).horizontalAdvance(name)
+        return size + QSize(max(wider, 0), 0)
+
+    def _is_place(self, index: QModelIndex) -> bool:
+        return index.parent().isValid() or not isinstance(self.parent(), QTreeWidget)
+
+    @staticmethod
+    def shown_parts(text: str, width: int, font: QFont) -> tuple[str, str]:
+        """The name of the root, and the rest of the text, as they fit into this width."""
+        name, rest = _split_place(text)
+        bold, normal = QFontMetrics(_bold(font)), QFontMetrics(font)
+        name = bold.elidedText(name, Qt.TextElideMode.ElideMiddle, width)
+        return name, normal.elidedText(rest, Qt.TextElideMode.ElideMiddle, max(width - bold.horizontalAdvance(name), 0))
+
+
+def _split_place(text: str) -> tuple[str, str]:
+    """ "nas:Photos/2024" -> ("nas", ":Photos/2024")."""
+    name, colon, path = text.partition(":")
+    return name, colon + path
+
+
+def _bold(font: QFont) -> QFont:
+    bold = QFont(font)
+    bold.setWeight(QFont.Weight.DemiBold)
+    return bold
+
+
 class SortableTreeItem(QTreeWidgetItem):
     """The same for a row of a tree: `values` are what its columns are sorted by."""
 
@@ -78,17 +155,21 @@ class DataTable(EmptyText, QTableWidget):
 
     columns  what to show of each row, which is a dict (columns without a title are left out)
     stretch  keys of the columns that share the space left over: those with long paths
+    places   keys of the columns with places in the catalog (ROOT:PATH): the name of the root stands out there
 
     Each row can carry a key, e.g. the name of a root: that is what `selected_key` returns.
     """
 
-    def __init__(self, columns: Sequence[Column], stretch: Sequence[str], empty_text: str = ""):
+    def __init__(self, columns: Sequence[Column], stretch: Sequence[str], empty_text: str = "", places: Sequence[str] = ()):
         self._columns = [column for column in columns if column.title]
         super().__init__(0, len(self._columns))
         self._stretch = [index for index, column in enumerate(self._columns) if column.key in stretch]
         self._keys: list[Any] = []
         self._add_menu_actions: Callable[[QMenu, Any], None] | None = None
         self.set_empty_text(empty_text)
+        self.place_columns = [index for index, column in enumerate(self._columns) if column.key in places]
+        for index in self.place_columns:
+            self.setItemDelegateForColumn(index, PlacePainter(self))
 
         self.setHorizontalHeaderLabels([column.title for column in self._columns])
         for index, column in enumerate(self._columns):

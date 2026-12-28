@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 import time
+from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,21 +21,22 @@ pytest.importorskip("PyQt6.QtWidgets", reason="the GUI extra (PyQt6) is not inst
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QMimeData, QPointF, QSettings, Qt, QTimer, QUrl  # noqa: E402  (needs the platform set first)
-from PyQt6.QtGui import QDragEnterEvent, QDropEvent  # noqa: E402
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QFont, QFontMetrics  # noqa: E402
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox  # noqa: E402
 
 from hashtrail import __version__  # noqa: E402
 from hashtrail.catalog import roots  # noqa: E402
 from hashtrail.catalog.database import open_catalog  # noqa: E402
 from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noqa: E402
+from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.gui import app, dialogs, log_view, main_window, scan_runner, session  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
 from hashtrail.gui.pages import compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
-from hashtrail.gui.root_dialogs import SkippedNamesDialog  # noqa: E402
+from hashtrail.gui.root_dialogs import SkippedNamesDialog, show_unreadable_files  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
-from hashtrail.gui.tables import DataTable  # noqa: E402
+from hashtrail.gui.tables import DataTable, PlacePainter  # noqa: E402
 from hashtrail.importing.manifest import import_manifests  # noqa: E402
 from hashtrail.output import Column  # noqa: E402
 from hashtrail.remote import connection  # noqa: E402
@@ -844,6 +846,93 @@ def test_similar_folders_in_different_roots_or_in_the_same_one(window, tmp_path)
     assert pairs_after(lambda: page.root_choice.choose("data")) == set()  # in one root, nothing is in different ones
     assert page.table.empty_text() == "You are only looking at data. To find pairs in different roots, choose “All roots”."
     assert pairs_after(page.within_roots.click) == in_same_root
+
+
+def test_name_of_the_root_stands_out_in_every_list_of_places(window, tmp_path):
+    """And nowhere else: what is in front of a colon can also be a part of a file's name."""
+    write_files(tmp_path / "data", {"x/1": "one", "x/2": "two", "x/a:b": "same", "y/1": "one", "y/2": "two", "y/a:b": "same", "only": "only here"})
+    scan_again(window)
+    (tmp_path / "data/only").unlink()
+    write_files(tmp_path / "data", {"new": "only here, too"})
+    scan_again(window)
+    window.check_folder("data:x")
+    window.compare_folders("data:x", "data:y")
+    window.clean_up_folder("data:x", "")
+    window.look_up_file("data:x/1")
+    window.duplicates_page.view.choose("folders")
+    window.find_file_page.search_tab.words.setText("a:b")
+    for page in (window.similar_folders_page, window.duplicates_page, window.find_file_page.search_tab):
+        page.find()
+    for index in range(window.page_stack.count()):
+        window.show_page(window.page_stack.widget(index))
+        wait_for_quiet(window)
+    seen = set()
+    for table in window.findChildren(DataTable):
+        for column in range(table.columnCount()):
+            is_place = column in table.place_columns
+            assert isinstance(table.itemDelegateForColumn(column), PlacePainter) == is_place
+            texts = [table.item(row, column).text() for row in range(table.rowCount())]
+            if is_place and texts:
+                assert all(text == "data" or text.startswith("data:") for text in texts), texts
+                seen.add(table.horizontalHeaderItem(column).text())
+            else:
+                assert not any(text.startswith("data:") for text in texts), texts
+    assert {"Folder A", "Folder B", "Could go", "The copy that stays", "Where", "Folder", "Root"} <= seen
+    assert window.find_file_page.search_tab.table.rowCount() == 2 and window.duplicates_page.folders.rowCount() > 0
+    assert isinstance(window.duplicates_page.tree.itemDelegateForColumn(0), PlacePainter)
+    dialog = show_unreadable_files(window, [UnreadablePath("data:x/1", "Permission denied")])
+    assert dialog.table.place_columns == [0]
+    dialog.close()
+
+
+def skip_without_bold_letters(font: QFont) -> None:
+    """A computer without a screen, e.g. at GitHub, may have no fonts at all."""
+    bold = QFont(font)
+    bold.setWeight(QFont.Weight.DemiBold)
+    if not 0 < QFontMetrics(font).horizontalAdvance("nas-photos") < QFontMetrics(bold).horizontalAdvance("nas-photos"):
+        pytest.skip("needs a font with bold letters")
+
+
+def test_place_that_is_too_long_keeps_the_name_of_its_root(window):
+    font, text = window.font(), "nas-photos:Photos/2024/A long name of a folder/IMG_0001.jpg"
+    skip_without_bold_letters(font)
+    assert PlacePainter.shown_parts(text, 2000, font) == ("nas-photos", ":Photos/2024/A long name of a folder/IMG_0001.jpg")
+    name, rest = PlacePainter.shown_parts(text, 250, font)
+    assert name == "nas-photos" and "…" in rest and rest.startswith(":Ph") and rest.endswith("1.jpg")
+    name, rest = PlacePainter.shown_parts(text, 40, font)  # nearly no room at all
+    assert "…" in name and rest in ("", "…")
+    assert PlacePainter.shown_parts("nas-photos", 2000, font) == ("nas-photos", "")  # all of a root, on the page "History"
+
+
+def test_places_are_drawn_with_a_bold_name(window, tmp_path):
+    skip_without_bold_letters(window.font())
+    write_files(tmp_path / "data", {"x/1": "one", "x/2": "two", "y/1": "one", "y/2": "two"})
+    scan_again(window)
+    page = window.similar_folders_page
+    window.show_page(page)
+    page.find()
+    wait_for_quiet(window)
+    column, cell = 1, page.table.item(0, 1)
+
+    def picture() -> tuple[int, int]:
+        """How much ink is in the cell, and the last line with some: "data:x" stands on that."""
+        window.repaint()
+        image = page.table.viewport().grab(page.table.visualItemRect(cell)).toImage()
+        ink = [sum(image.pixelColor(x, y).lightness() < 150 for x in range(image.width())) for y in range(image.height())]
+        return sum(ink), max(y for y, dots in enumerate(ink) if dots)
+
+    painter = page.table.itemDelegateForColumn(column)
+    font = page.table.font()
+    for size, height in product((12, 13, 14, 15), (29, 30)):  # the window uses 13
+        font.setPixelSize(size)
+        page.table.setFont(font)
+        page.table.setRowHeight(0, height)
+        page.table.setItemDelegateForColumn(column, painter)
+        with_name, base_line = picture()
+        page.table.setItemDelegateForColumn(column, None)  # as Qt draws it
+        plain, plain_base_line = picture()
+        assert with_name > plain  # bold letters have more ink
+        assert base_line == plain_base_line, (size, height)  # at the same height as the text in the other columns
 
 
 def test_similar_folders_say_which_one_to_clean_up(window, tmp_path):

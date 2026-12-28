@@ -143,7 +143,7 @@ class _FolderTab(_CheckTab):
         self.cleanup_button.setToolTip("Make a list of the files in this folder that could go, because there is a copy.")
         self.copy_button = QPushButton("Copy these first…")
         self.copy_button.setToolTip("Make a script that copies the files below to another folder. After that, this one can go.")
-        super().__init__(session, controls, DataTable(columns, stretch=["location", "note"]))
+        super().__init__(session, controls, DataTable(columns, stretch=["location", "note"], places=["location"]))
         self.verdict_row.addWidget(self.copy_button)
         self.verdict_row.addWidget(self.cleanup_button)
         self.setAcceptDrops(True)
@@ -217,7 +217,7 @@ class _WithoutBackupTab(_CheckTab):
             QLabel("Files of"), self.root_choice, QLabel("without a copy"), self.backups_in, None, self.check_button
         )
         columns = [Column("location", "Without backup"), Column("size", "Size", format_size, align_right=True)]
-        super().__init__(session, controls, DataTable(columns, stretch=["location"]))
+        super().__init__(session, controls, DataTable(columns, stretch=["location"], places=["location"]))
         self.check_button.clicked.connect(self.check)
 
     def check(self) -> None:
@@ -260,7 +260,7 @@ class _LostFilesTab(_CheckTab):
             Column("gone_since", "Gone since", format_local),
             Column("how", "How"),
         ]
-        super().__init__(session, controls, DataTable(columns, stretch=["location"]))
+        super().__init__(session, controls, DataTable(columns, stretch=["location"], places=["location"]))
         self.check_button.clicked.connect(self.check)
 
     def check(self) -> None:

@@ -111,6 +111,7 @@ def show_unreadable_files(parent: QWidget, problems: Sequence[UnreadablePath]) -
         [Column("path", "File or folder"), Column("reason", "Reason")],
         [{"path": problem.path, "reason": problem.reason} for problem in problems_first(problems)],
         advice="\n\n".join(hints_for(problems)),
+        places=["path"],
     )
     dialog.open()
     return dialog

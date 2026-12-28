@@ -122,12 +122,13 @@ class ListDialog(QDialog):
         rows: Sequence[dict],
         advice: str = "",
         tone: str = "neutral",
+        places: Sequence[str] = (),  # keys of the columns with places in the catalog, see DataTable
     ):
         super().__init__(parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setWindowTitle(title)
         self.resize(820, 460)
-        self.table = DataTable(columns, stretch=[column.key for column in columns])
+        self.table = DataTable(columns, stretch=[column.key for column in columns], places=places)
         self.table.set_rows(rows)
         heading = VerdictLabel()
         heading.show_verdict(text, tone)

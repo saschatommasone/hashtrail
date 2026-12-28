@@ -17,6 +17,7 @@
 - **Which of two similar folders to clean up?** If one of them is sorted, and the other one is a heap such as a folder with downloads, the page "Similar folders"
   says so now, and "Clean up B…" leads to the page that does it. Before, the page said that A could be deleted if all of it is also in B, even if A was the
   sorted one. `hashtrail dirs` says it, too. See [A sorted folder and a heap](docs/cleaning-up.md#a-sorted-folder-and-a-heap).
+- In the lists of the window, the name of the root is bold now, e.g. **nas**:Photos/2024. If a path is too long, only the part after the name is shortened.
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else. The
   same goes for `hashtrail compare`, which lists 200.
 

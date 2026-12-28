@@ -79,6 +79,7 @@ class CleanupPage(QWidget):
                 Column("stays", "The copy that stays"),
             ],
             stretch=["location", "stays"],
+            places=["location", "stays"],
         )
         self.table.set_row_menu(self._add_file_actions)
         self.table.doubleClicked.connect(lambda: show_on_disk(self, self.table.selected_key().file_on_disk))

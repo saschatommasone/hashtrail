@@ -56,6 +56,7 @@ class HistoryPage(QWidget):
                 Column("errors", "Unreadable", format_count, align_right=True),
             ],
             stretch=["scanned_part"],  # it can be a long path
+            places=["scanned_part"],
             empty_text="Nothing was scanned yet.",
         )
         self.table.set_row_menu(self._add_scan_actions)

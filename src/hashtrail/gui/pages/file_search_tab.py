@@ -65,6 +65,7 @@ class FileSearchTab(SearchPage):
                 Column("state", "State"),
             ],
             stretch=["name", "folder"],
+            places=["folder"],
         )
         self.table.set_row_menu(self._add_file_actions)
         self.table.doubleClicked.connect(lambda: show_place(self, session, self.table.selected_key().location))

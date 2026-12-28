@@ -66,6 +66,7 @@ class SimilarFoldersPage(SearchPage):
                 Column("common_bytes", "Size", format_size, align_right=True),
             ],
             stretch=["folder_a", "folder_b"],
+            places=["folder_a", "folder_b"],
         )
         self.table.set_row_menu(self._add_pair_actions)
         layout.addWidget(self.table, stretch=1)

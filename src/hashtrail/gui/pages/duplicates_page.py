@@ -13,7 +13,7 @@ from hashtrail.gui.dialogs import add_place_actions, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.pages.search_page import SearchPage
 from hashtrail.gui.session import Session
-from hashtrail.gui.tables import RIGHT, DataTable, EmptyText, SortableTreeItem
+from hashtrail.gui.tables import RIGHT, DataTable, EmptyText, PlacePainter, SortableTreeItem
 from hashtrail.gui.widgets import Choice, StatCard, hint_label, page_layout, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location, split
@@ -76,6 +76,7 @@ class DuplicatesPage(SearchPage):
                 Column("files", "Files", format_count, align_right=True),
             ],
             stretch=["folder"],
+            places=["folder"],
         )
         self.folders.set_row_menu(self._add_folder_actions)
         self.folders.doubleClicked.connect(lambda: self.cleanup_wanted.emit(self.folders.selected_key().label, ""))
@@ -193,6 +194,7 @@ class _GroupTree(EmptyText, QTreeWidget):
         self.setAlternatingRowColors(True)
         self.setUniformRowHeights(True)
         self.setTextElideMode(Qt.TextElideMode.ElideMiddle)
+        self.setItemDelegateForColumn(FILE_COLUMN, PlacePainter(self))
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.header().setStretchLastSection(False)
         self.header().setSectionResizeMode(FILE_COLUMN, QHeaderView.ResizeMode.Stretch)

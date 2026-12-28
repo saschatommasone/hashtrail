@@ -41,6 +41,7 @@ class CopyDialog(QDialog):
                 Column("copy", "Place of the copy"),
             ],
             stretch=["location", "copy"],
+            places=["location"],
         )
         self.table.set_row_menu(self._add_file_actions)
         self.save_button = primary_button("Save the script…")

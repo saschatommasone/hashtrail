@@ -111,6 +111,7 @@ class FilePlacesTab(QWidget):
                 Column("until", "Until", format_local),
             ],
             stretch=["location"],
+            places=["location"],
         )
         self.places.set_row_menu(self._add_place_actions)
         self.versions_title = QLabel(NO_PLACE_SELECTED)

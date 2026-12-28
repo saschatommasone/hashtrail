@@ -129,6 +129,7 @@ it didn't work. Click it to see all backups, to make one now, to go back to one,
 
 ## Handy
 
+- In all lists, files and folders are written as `ROOT:PATH`, with the name of the root in bold: so you see at once on which disk they are.
 - Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
 - ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘9 and ⌘0 switch between the pages, ⌘B shows the backups of the
   catalog, and ⌘L shows below every page what is being logged right now. (On other systems: Ctrl instead of ⌘.)
