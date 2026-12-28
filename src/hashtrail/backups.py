@@ -66,6 +66,7 @@ STALE_AFTER_SECONDS = 24 * 3600  # what an unfinished backup is then: hashtrail 
 _NAME = re.compile(r"(?P<moment>\d{4}-\d\d-\d\d-\d{6})(-(?P<number>\d+))?")
 _MOMENT_FORMAT = "%Y-%m-%d-%H%M%S"
 _UNFINISHED_NAME = re.compile(r"hashtrail-[0-9a-f]{32}\.unfinished")
+_UNFINISHED_FILE = re.compile(rf"{_UNFINISHED_NAME.pattern}(-journal|-wal|-shm)?")  # SQLite's helpers can stay on their own
 _CLUTTER = re.compile(r"\.DS_Store|\._.*")  # what a Mac leaves in folders that somebody has looked at, and on foreign disks
 
 # What must not get lost: the first row of an `other` catalog that isn't in this one. The names and folders of roots can be
@@ -542,13 +543,12 @@ def _delete_unfinished(folder: Path, catalog: Path) -> None:
     for place in {folder, catalog.parent}:
         for name in os.listdir(place):
             unfinished = place / name
-            if not _UNFINISHED_NAME.fullmatch(name) or time.time() - unfinished.stat().st_mtime < STALE_AFTER_SECONDS:
+            if not _UNFINISHED_FILE.fullmatch(name) or time.time() - unfinished.stat().st_mtime < STALE_AFTER_SECONDS:
                 continue
             if unfinished.is_dir():
                 _delete_folder(unfinished, catalog.name)
             else:
                 unfinished.unlink(missing_ok=True)
-                unfinished.with_name(f"{name}-journal").unlink(missing_ok=True)
 
 
 def _delete_folder(folder: Path, catalog_name: str) -> bool:

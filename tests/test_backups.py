@@ -557,6 +557,7 @@ def test_unfinished_backup_is_no_backup_and_disappears_after_a_day(db, place):
     write_files(left_over, {"catalog.db": "half of it", "catalog.db-journal": "x"})
     copy = place / f"hashtrail-{'1' * 32}.unfinished"  # next to the catalog
     write_files(place, {copy.name: "half of it", f"{copy.name}-journal": "x", "my own.unfinished": "x"})
+    write_files(place, {f"hashtrail-{'2' * 32}.unfinished-wal": "x"})  # it was killed while it went back to a backup
     now = datetime.now().timestamp()
     os.utime(left_over, (now, now))
     os.utime(copy, (now, now))
