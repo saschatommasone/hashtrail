@@ -24,6 +24,7 @@ Before you delete a single file, e.g. from the list of duplicates, look where it
 folders only know what the last scans have found. For each place, the answer says whether the file is
 
 - "there": hashtrail has just seen it on the disk.
+- "the same file": it is one of the others, only reached in another way, e.g. through a link. So it is no copy.
 - "there at the last scan": its disk isn't connected, or it is on another machine.
 - "gone or changed" since the last scan, or "can't be read".
 - "only in the cloud", and not on this Mac.

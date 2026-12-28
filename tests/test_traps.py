@@ -3,7 +3,8 @@
 test_against_brute_force.py compares the answers right after a scan. Here, something happens after that: a link is left where a
 folder was, files change places, a disk appears under the name of another one, a scan is stopped, or a new file gets the inode
 number of a deleted one. Then every folder of every root is checked. If hashtrail says that it can be deleted, everything in it
-must really be somewhere else, too. And every file that could go must have a copy that stays.
+must really be somewhere else, too. Every file that could go must have a copy that stays. And if a content is said to be in
+several places now, these must be several files.
 """
 
 import os
@@ -17,12 +18,13 @@ import pytest
 
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.file_history import THERE, sightings_of_content
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.errors import HashtrailError
 from hashtrail.scan.scanner import scan_address
 
-from helpers import FIXED_MTIME, simulate_inodes
+from helpers import FIXED_MTIME, sha256, simulate_inodes
 
 # Each one is another small world. In the last two, two copies in the list of files that could go once vouched for each other.
 SEEDS = [*range(126), 15467, 17387]
@@ -225,6 +227,10 @@ def test_every_green_answer_is_true(tmp_path, monkeypatch, part):
             for _ in range(world.rng.randint(0, 3)):
                 world.happen()
             real_place = {file: Path(os.path.realpath(file)) for file in world.files(everywhere=True)}
+            for text in contents(real_place):
+                places = [place.location.disk_path for place in sightings_of_content(db, sha256(text)) if place.state == THERE]
+                is_true = contents(places) <= {text} and len(set(map(os.path.realpath, places))) == len(places)
+                assert is_true, f"seed {seed}, {text} is not in {places} ({world.numbers} numbers), after {world.history}"
             for root in list_roots(db):
                 for folder in sorted(folders_in_catalog(db, root)):
                     where = f"seed {seed}, {root.name}:{folder} ({world.numbers} numbers), after {world.history}"
