@@ -54,6 +54,14 @@ def are_different_disks(one: Path, other: Path) -> bool:
     return all(_disk_of(place)[1] in LOCAL_FILE_SYSTEMS for place in (one, other))
 
 
+def number_of_disk(folder: str) -> int | None:
+    """What the system calls the disk that a folder is on right now. None if the folder isn't there."""
+    try:
+        return os.stat(folder).st_dev
+    except OSError:
+        return None
+
+
 def _disk_of(folder: Path) -> tuple[str, str]:
     """The disk that a folder is on: (where it is mounted, kind of file system). ("", "") if that isn't known."""
     real_folder = Path(os.path.realpath(folder))

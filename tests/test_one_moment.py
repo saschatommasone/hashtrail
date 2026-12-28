@@ -22,7 +22,7 @@ from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage
-from hashtrail.analysis.duplicates import find_duplicates
+from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
 from hashtrail.analysis.similar_folders import find_similar_folders
@@ -39,7 +39,7 @@ from hashtrail.scan.scanner import roots_to_scan_again
 from helpers import FIXED_MTIME, scan_tree, set_mtime, sha256, unplug
 
 # Each one is another small world. Together, they notice it if one of the functions with @about_one_moment doesn't have that anymore.
-SEEDS = (0, 1, 3, 7, 8, 11, 21, 31)
+SEEDS = (3, 5, 8, 11, 16, 21, 24, 39)
 TEXTS = [f"text {number}" for number in range(5)]
 ONLY_ONE = "one/c/only one.txt"
 
@@ -81,8 +81,8 @@ def change_something(db: sqlite3.Connection, top: Path, rng: random.Random) -> N
     """What the other program finds, or does: files were moved, deleted and added, and roots are new, have another name, or are gone."""
     files = [path for path in sorted(top.rglob("*")) if path.is_file()]
     for file in rng.sample(files, min(len(files), rng.randint(1, 4))):
-        new_place = top / rng.choice(["one", "two"]) / rng.choice(["a", "b", "new"]) / f"{rng.randrange(100)}.txt"
-        new_place.parent.mkdir(exist_ok=True)
+        new_place = top / rng.choice(["one", "two", "three"]) / rng.choice(["a", "b", "new"]) / f"{rng.randrange(100)}.txt"
+        new_place.parent.mkdir(parents=True, exist_ok=True)
         file.rename(new_place) if rng.random() < 0.7 else file.unlink()
     if rng.random() < 0.5 and (top / ONLY_ONE).exists():  # it can't be read anymore
         set_mtime(top / ONLY_ONE, FIXED_MTIME + 100)
@@ -109,6 +109,7 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "unique": lambda db: files_without_copy_in_other_roots(db, one),
         "lost": lambda db: find_lost_contents(db),
         "dupes": lambda db: find_duplicates(db),
+        "how many dupes": lambda db: summarize_duplicates(db),
         "dupes --by-folder": lambda db: [(str(waste), waste.wasted_files) for waste in find_wasteful_folders(db)],
         "dirs": lambda db: find_similar_folders(db, min_overlap=0.1, min_common=1),
         "find": lambda db: find_files(db, FileQuery(words=".txt", also_gone=True)),

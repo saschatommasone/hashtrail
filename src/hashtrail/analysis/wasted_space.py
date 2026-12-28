@@ -17,7 +17,7 @@ from operator import itemgetter
 
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
-from hashtrail.catalog.roots import list_roots
+from hashtrail.catalog.roots import first_roots_on_same_disks, list_roots
 from hashtrail.paths import split
 from hashtrail.scan.results import ScanCancelled
 
@@ -87,6 +87,7 @@ def measure_waste(
     roots = {root.id: root for root in list_roots(db) if not root_names or root.name in root_names}
     folders: dict[tuple[int, str], FolderWaste] = {}
     around: dict[int, tuple[FolderWaste, ...]] = {}  # folder id -> the folder itself, and all folders above it
+    first_roots, disks = first_roots_on_same_disks(db), {}  # folder id -> a root that stands for its disk
 
     def get(root_id: int, path: str) -> FolderWaste:
         if (root_id, path) not in folders:
@@ -102,6 +103,7 @@ def measure_waste(
                 path = split(path)[0]
                 chain.append(get(root_id, path))
             around[folder_id] = tuple(chain)
+            disks[folder_id] = first_roots[root_id]
     for folder_id, size in db.execute(
         """
         SELECT v.folder_id, SUM(c.size) FROM file_version AS v JOIN content AS c ON c.id = v.content_id
@@ -128,18 +130,19 @@ def measure_waste(
             raise ScanCancelled("The search was cancelled.")
         files = [row for row in rows if row[2] in around]
         if len(files) > 1:
-            _add_waste(files, around, across_roots)
+            _add_waste(files, around, disks, across_roots)
     return [folders[key] for key in folders if key[1] == ""]
 
 
-def _add_waste(files: Sequence[tuple], around: dict[int, tuple[FolderWaste, ...]], across_roots: bool) -> None:
+def _add_waste(
+    files: Sequence[tuple], around: dict[int, tuple[FolderWaste, ...]], disks: dict[int, int], across_roots: bool
+) -> None:
     """Add what could go because of one content. `files` are all files that have it."""
     size = files[0][1]
     # Several names of one file (hard links, see duplicates.py) take no extra space. It is only gone if all of them are.
     names_of_copy: dict[object, list[tuple[FolderWaste, ...]]] = defaultdict(list)
     for _, _, folder_id, version_id, inode in files:
-        folders = around[folder_id]
-        names_of_copy[version_id if inode is None else (id(folders[-1]), inode)].append(folders)
+        names_of_copy[version_id if inode is None else (disks[folder_id], inode)].append(around[folder_id])
     if len(names_of_copy) < 2:
         return
     if across_roots and len({id(names[0][-1]) for names in names_of_copy.values()}) < 2:

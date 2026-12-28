@@ -27,6 +27,7 @@ from hashtrail.catalog.lock import is_locked
 from hashtrail.catalog.scans import unfinished_parts
 from hashtrail.catalog.unreadable import count_unreadable
 from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import number_of_disk
 from hashtrail.paths import catalog_name
 from hashtrail.remote.helper import folder_is_gone
 from hashtrail.silent_disks import ask_disk
@@ -90,6 +91,21 @@ def is_gone(root: Root) -> bool:
     but they don't exist anymore.
     """
     return not root.is_imported and not root.is_remote and ask_disk(folder_is_gone, str(root.path), if_silent=False)
+
+
+def first_roots_on_same_disks(db: sqlite3.Connection) -> dict[int, int]:
+    """For every root: the first one that is on the same disk, maybe itself (both are ids). If nobody can tell right now: itself.
+
+    On one disk, two files with the same inode number are one file, also if they are in different roots: it has two names, or it was
+    moved, and one of the roots wasn't scanned since.
+    """
+    first_ones: dict[object, int] = {}
+    disks = {}
+    for root in list_roots(db):
+        is_here = not root.is_imported and not root.is_remote
+        disk = ask_disk(number_of_disk, str(root.path), if_silent=None) if is_here else None
+        disks[root.id] = root.id if disk is None else first_ones.setdefault(disk, root.id)
+    return disks
 
 
 # --- finding roots -------------------------------------------------------------------------

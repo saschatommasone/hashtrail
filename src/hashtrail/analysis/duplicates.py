@@ -1,7 +1,7 @@
 """Finding duplicates: contents that currently exist in more than one place.
 
 Hardlinks (several names for the same file on disk) take no extra space, so they count as
-one copy: a group is only a duplicate if there are at least two physical copies. Files in a root
+one copy: a group is only a duplicate if there are at least two physical copies. Files on a disk
 that have the same inode number are one file, also if it is said to have only one name: network
 disks often don't know better, or it was moved, and is still listed in its old place.
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.roots import first_roots_on_same_disks
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.paths import join
 from hashtrail.units import BIGGEST_NUMBER
@@ -58,7 +59,7 @@ def find_duplicates(
     across_roots  only contents found in more than one root
     limit         at most this many groups (None = all)
     """
-    groups_sql, params = _duplicate_groups_sql(root_names, min_size, across_roots)
+    groups_sql, params = _duplicate_groups_sql(db, root_names, min_size, across_roots)
     sql = f"{groups_sql} ORDER BY (copies - 1) * COALESCE(size, 0) DESC, copies DESC, content_id"  # oldest first
     if limit is not None:
         sql += " LIMIT ?"
@@ -77,11 +78,12 @@ def find_duplicates(
     ]
 
 
+@about_one_moment
 def summarize_duplicates(
     db: sqlite3.Connection, *, root_names: Sequence[str] = (), min_size: int = 1, across_roots: bool = False
 ) -> DuplicateSummary:
     """Number of duplicate groups and the space all their extra copies take (no limit)."""
-    groups_sql, params = _duplicate_groups_sql(root_names, min_size, across_roots)
+    groups_sql, params = _duplicate_groups_sql(db, root_names, min_size, across_roots)
     row = db.execute(
         f"SELECT COUNT(*), COALESCE(SUM((copies - 1) * size), 0) FROM ({groups_sql})", params
     ).fetchone()
@@ -89,16 +91,18 @@ def summarize_duplicates(
 
 
 def _duplicate_groups_sql(
-    root_names: Sequence[str], min_size: int, across_roots: bool
+    db: sqlite3.Connection, root_names: Sequence[str], min_size: int, across_roots: bool
 ) -> tuple[str, list]:
     """SQL for one row per duplicated content, without ordering. Returns (sql, parameters)."""
     root_filter, params = _root_filter(root_names)
+    same_disks = " ".join(f"WHEN {root} THEN {first}" for root, first in first_roots_on_same_disks(db).items() if first != root)
+    disk = f"CASE f.root_id {same_disks} ELSE f.root_id END" if same_disks else "f.root_id"
     sql = f"""
         SELECT v.content_id, c.sha256, c.size,
-               -- Hardlinks (same root, same inode) are one file on disk: count them once.
+               -- Hardlinks (same disk, same inode) are one file: count them once.
                -- A file without an inode (e.g. imported) counts on its own.
                COUNT(DISTINCT CASE WHEN v.inode IS NULL THEN 'version ' || v.id
-                                   ELSE f.root_id || ':' || v.inode END) AS copies,
+                                   ELSE {disk} || ':' || v.inode END) AS copies,
                COUNT(DISTINCT f.root_id) AS root_count
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id

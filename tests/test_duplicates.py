@@ -2,8 +2,11 @@
 
 import os
 
+import pytest
+
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.wasted_space import measure_waste
+from hashtrail.catalog import roots
 
 from helpers import scan_tree, write_files
 
@@ -57,6 +60,24 @@ def test_one_file_that_is_listed_twice_is_no_duplicate(db, tmp_path):
     write_files(folder, {"copy.bin": "data"})
     scan_tree(db, folder, "a")
     assert [group.copies for group in find_duplicates(db)] == [2] and [folder.wasted_files for folder in measure_waste(db)] == [1]
+
+
+@pytest.mark.parametrize("where", ["same disk", "cloned disk", "another machine"])
+def test_file_that_was_moved_to_another_root_is_no_duplicate(db, tmp_path, monkeypatch, where):
+    """If only the new root is scanned after that, the file is listed in both. Elsewhere, the same inode number says nothing."""
+    write_files(tmp_path, {"downloads/a.jpg": "pixels", "pictures/b.jpg": "b"})
+    for name in ("downloads", "pictures"):
+        scan_tree(db, tmp_path / name, name)
+    (tmp_path / "downloads/a.jpg").rename(tmp_path / "pictures/a.jpg")
+    scan_tree(db, tmp_path / "pictures", "pictures")
+    if where == "cloned disk":
+        monkeypatch.setattr(roots, "number_of_disk", lambda folder: folder)
+    elif where == "another machine":  # its folder has a path that also exists here
+        db.execute("UPDATE root SET host = 'ssh://nas' WHERE name = 'downloads'")
+    copies = [] if where == "same disk" else [2]
+    assert [group.copies for group in find_duplicates(db)] == [group.copies for group in find_duplicates(db, across_roots=True)] == copies
+    assert summarize_duplicates(db).groups == len(copies)
+    assert sum(folder.wasted_files for folder in measure_waste(db)) == 2 * len(copies)
 
 
 def test_filters_by_size_and_root(db, tmp_path):
