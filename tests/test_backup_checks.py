@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 
+from hashtrail.analysis import coverage
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.cleanup import plan_cleanup
@@ -265,7 +266,8 @@ def test_deleted_file_is_lost_even_if_another_file_with_its_content_was_changed(
 # --- what looks like a copy, but isn't one -----------------------------------------------------
 
 
-def test_root_that_was_moved_into_the_folder_and_replaced_with_a_link_holds_no_copies(db, tmp_path):
+@pytest.mark.parametrize("is_noticed_at_once", [True, False])
+def test_root_that_was_moved_into_the_folder_and_replaced_with_a_link_holds_no_copies(db, tmp_path, monkeypatch, is_noticed_at_once):
     # Photos were moved to another disk, with a symbolic link in their old place. The link leads to
     # the same files, so they must not count as copies of themselves.
     scan(db, tmp_path, "photos", {"a.jpg": "a", "2019/b.jpg": "b"})
@@ -273,10 +275,12 @@ def test_root_that_was_moved_into_the_folder_and_replaced_with_a_link_holds_no_c
     shutil.rmtree(tmp_path / "photos")
     (tmp_path / "photos").symlink_to(tmp_path / "pool/Photos")
     scan_tree(db, tmp_path / "pool", "pool")
+    if not is_noticed_at_once:  # that one root lies in the other one now: then it is noticed for each file
+        monkeypatch.setattr(coverage, "find_lookalike_roots", lambda db, root: [])
+    reason = "(photos looks like the same folder): photos:" if is_noticed_at_once else "the same file, reached in another way, not a copy: photos:"
     for folder in ("", "Photos", "Photos/2019"):
         report = check_coverage(db, require_root(db, "pool"), folder)
-        assert not report.is_covered
-        assert report.uncovered[0].note.startswith("the same file, reached in another way, not a copy: photos:")
+        assert not report.is_covered and reason in report.uncovered[0].note
 
 
 def test_folder_that_was_replaced_with_a_link_to_its_copy(db, tmp_path):

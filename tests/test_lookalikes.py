@@ -14,6 +14,7 @@ from typer.testing import CliRunner
 from hashtrail import mounted_disks
 from hashtrail.analysis import coverage, disk_check
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots
+from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.catalog import lookalikes
 from hashtrail.catalog.database import open_catalog
@@ -28,7 +29,7 @@ from hashtrail.scan import scanner
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.walker import walk_folders
 
-from helpers import OddStat, copy_folder, scan_tree, sha256, unplug, write_files
+from helpers import OddStat, copy_folder, scan_tree, sha256, simulate_inodes, unplug, write_files
 
 
 @pytest.fixture
@@ -89,6 +90,25 @@ def test_disk_that_may_only_have_another_name_is_mentioned(db, tmp_path, monkeyp
     # A folder on the computer's own disk can't be the unplugged disk.
     monkeypatch.setattr(coverage, "is_on_system_disk", lambda folder: True)
     assert check_coverage(db, require_root(db, "usb 1"), "").maybe_same_disk == []
+
+
+@pytest.mark.parametrize("has_numbers", [True, False])
+def test_link_that_leads_into_another_root(db, tmp_path, monkeypatch, has_numbers):
+    """A folder was moved into another root, and a link was left in its old place. Nothing in there is a copy, also if the disk has no
+    inode numbers that could tell it."""
+    if not has_numbers:
+        simulate_inodes(monkeypatch, lambda number: 0)
+    write_files(tmp_path, {"photos/a.jpg": "a", "photos/b.jpg": "b", "nas/x": "x", "nas/y": "y", "nas/z": "z"})
+    scan_tree(db, tmp_path / "photos", "photos")
+    (tmp_path / "photos").rename(tmp_path / "nas/photos")
+    (tmp_path / "photos").symlink_to(tmp_path / "nas/photos")
+    scan_tree(db, tmp_path / "nas", "nas")
+    nas, photos = require_root(db, "nas"), require_root(db, "photos")
+    assert (find_lookalike_roots(db, nas), find_lookalike_roots(db, photos)) == (["photos"], ["nas"])
+    assert find_lookalike_pairs(db) == [("nas", "photos")]
+    comparison = compare_folders(db, photos, "", nas, "photos")
+    assert comparison.are_same and "one and the same folder" in comparison.doubts[0]
+    assert not check_coverage(db, nas, "photos").is_covered and not check_coverage(db, photos, "").is_covered
 
 
 def test_empty_files_do_not_matter(db, tmp_path):

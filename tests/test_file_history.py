@@ -74,6 +74,8 @@ def test_places_are_looked_at_right_now(db, tmp_path):
     for name in ("changed", "deleted", "locked", "whole-folder-gone", "mnt/unplugged", "laptop"):
         write_files(tmp_path / name, {"photo.jpg": "pixels"})
         scan_tree(db, tmp_path / name, name.rpartition("/")[2])
+    write_files(tmp_path / "linked", {"sub/photo.jpg": "pixels"})
+    scan_tree(db, tmp_path / "linked", "linked")
     (tmp_path / "list.sha256").write_text(f"{sha256('pixels').hex()}  photo.jpg\n")
     import_manifests(db, "imported", [tmp_path / "list.sha256"], ".")
 
@@ -83,12 +85,15 @@ def test_places_are_looked_at_right_now(db, tmp_path):
     scan_tree(db, tmp_path / "locked", "locked", verify=True)
     shutil.rmtree(tmp_path / "whole-folder-gone")
     unplug(tmp_path / "mnt/unplugged")
+    shutil.rmtree(tmp_path / "linked/sub")
+    (tmp_path / "linked/sub").symlink_to(tmp_path / "laptop")  # there is such a file behind it, but it isn't this one
 
     sightings = sightings_of_content(db, sha256("pixels"))
     assert {sighting.location.root_name: sighting.state for sighting in sightings} == {
         "changed": CHANGED,
         "deleted": CHANGED,
         "whole-folder-gone": CHANGED,
+        "linked": CHANGED,
         "locked": UNREADABLE,
         "unplugged": LAST_SEEN,
         "imported": IN_MANIFEST,
@@ -96,7 +101,7 @@ def test_places_are_looked_at_right_now(db, tmp_path):
     }
     assert describe_sightings(sightings) == (
         "This content is in 4 places now (1 of them only according to the last scan, 1 of them only according to an "
-        "imported manifest, 1 of them can't be read), and was in 3 other places before."
+        "imported manifest, 1 of them can't be read), and was in 4 other places before."
     )
     assert describe_copies(db, sha256("pixels")) == (
         "imported:photo.jpg (in a manifest), laptop:photo.jpg, unplugged:photo.jpg (there at the last scan)"

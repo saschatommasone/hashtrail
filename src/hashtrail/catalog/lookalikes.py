@@ -2,19 +2,23 @@
 
 For example, a NAS share can be scanned as a mounted network disk and again over SSH.
 That matters, because each file would then count as its own backup. hashtrail can't be sure
-that these are the same files, but there are two signs for it:
+that these are the same files, but there are signs for it:
 
 - Nearly all files have the same inode, content and modification time. A disk that was
   cloned block by block looks the same. That can only be told apart as long as both disks are
   connected to this computer.
 - One root is reached over SSH, the other one is on a network disk, and nearly all files are
   in the same places. Many NAS don't tell a Mac the real inode numbers of their files.
+- The folder of one root is now a symbolic link that leads into the other one. That happens if a
+  folder is moved, and a link is left in its old place. This is certain, not only a sign.
 
 Empty files don't matter here: some disks (exFAT) have no fixed inode number for them.
 """
 
+import os
 import sqlite3
 from collections.abc import Sequence
+from pathlib import Path
 
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.roots import Root, is_connected, list_roots, require_root
@@ -31,7 +35,8 @@ MAX_TIME_DIFFERENCE_NS = 2 * 10**9
 def find_lookalike_roots(db: sqlite3.Connection, root: Root) -> list[str]:
     """Names of other roots that seem to contain the same files as `root`, not copies of them."""
     same_inodes = [name for name in _roots_with_same_inodes(db, root) if not is_on_another_disk(require_root(db, name), root)]
-    return sorted({*same_inodes, *_roots_with_same_places(db, root, find_possible_shares(db, root))})
+    same_places = _roots_with_same_places(db, root, find_possible_shares(db, root))
+    return sorted({*same_inodes, *same_places, *_roots_behind_a_link(db, root)})
 
 
 def find_lookalike_pairs(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[tuple[str, str]]:
@@ -42,7 +47,7 @@ def find_lookalike_pairs(db: sqlite3.Connection, root_names: Sequence[str] = ())
     roots = {root.name: root for root in list_roots(db) if not root_names or root.name in root_names}
     pairs = set()
     for root in roots.values() if len(roots) > 1 else ():
-        if _can_be_the_smaller_one(db, root) or find_possible_shares(db, root):
+        if _can_be_the_smaller_one(db, root) or find_possible_shares(db, root) or _roots_behind_a_link(db, root):
             pairs |= {tuple(sorted((root.name, other))) for other in find_lookalike_roots(db, root) if other in roots}
     return sorted(pairs)
 
@@ -63,6 +68,15 @@ def find_possible_shares(db: sqlite3.Connection, root: Root) -> list[Root]:
         return [other for other in roots if is_network_disk(other)]
     remote_roots = [other for other in roots if other.is_remote]
     return remote_roots if remote_roots and is_network_disk(root) else []
+
+
+def _roots_behind_a_link(db: sqlite3.Connection, root: Root) -> list[str]:
+    """The names of other roots that this one really lies in, or that lie in it. No root lies in another one when it is made."""
+    if not is_connected(root):
+        return []
+    others = [other for other in list_roots(db) if other.id != root.id and is_connected(other)]
+    place, places = Path(os.path.realpath(root.path)), {other.name: Path(os.path.realpath(other.path)) for other in others}
+    return [name for name, other in places.items() if other.is_relative_to(place) or place.is_relative_to(other)]
 
 
 def is_same_place(path: str, other_path: str) -> bool:
