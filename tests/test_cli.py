@@ -454,6 +454,31 @@ def test_odd_input_is_explained_or_understood(tmp_path, monkeypatch, capsys):
     assert "data:~nobody/b.txt" in run_cli(catalog, "covered", "data:.//~nobody/").stdout
 
 
+ODD_VALUES = [
+    "", " ", ":", "::", "data:..", "data://sub//./", "data:missing/x", "a\nb", "data:a\nb", "\udcff", "data:\udcff", "%", "*", "[", "\\", "'", "²", "ü" * 3000,
+    "data:" + "x" * 3000, "9" * 30, "nan", "1e9", "5 KiB", "2026", "2026-13-01", "0001-01-01", "9999-12-31", "2026-01-01 25:00", "ssh://", "smb://nas/x", "last",
+]  # fmt: skip
+# Commands that only look, with "?" where the odd value goes.
+ONLY_LOOKING = """
+    scans ? / export ? / export data --at ? / diff ? / diff data --from ? / diff data --to ? / history ? / where ? / find ? / find a ? / find --from ? / find --until ?
+    find --min-size ? / find --max-size ? / find a -r ? / dupes -r ? / dupes --min-size ? / dupes --limit ? / dupes --by-folder --min-size ? / dirs -r ? / dirs --min-size ?
+    dirs --min-overlap ? / compare data:sub ? / compare ? data:sub / cleanup ? / cleanup data: --keep ? / cleanup data: --min-size ? / covered ? / covered data: --in ?
+    rescue ? copies / rescue data:sub ? / rescue data:sub copies --in ? / unique ? / unique data --other ? / unique data --min-size ? / lost -r ? / excludes ? / schedule ?
+"""
+
+
+@pytest.mark.parametrize("command", [part.strip() for line in ONLY_LOOKING.strip().splitlines() for part in line.split(" / ")])
+def test_odd_values_never_lead_to_an_unexpected_error(tmp_path, monkeypatch, capsys, command):
+    write_files(tmp_path / "data", {"a.txt": "a", "sub/b.txt": "a", "sub/c.txt": "c"})
+    (tmp_path / "copies").mkdir()
+    monkeypatch.chdir(tmp_path)
+    run_cli(tmp_path / "catalog.db", "scan", "data")
+    for value in ODD_VALUES:
+        arguments = [value if part == "?" else part for part in command.split()]
+        _, errors = run_program(monkeypatch, capsys, tmp_path / "catalog.db", *arguments)
+        assert "Traceback" not in errors, arguments
+
+
 def test_damaged_catalog_is_explained_in_one_line(tmp_path, monkeypatch, capsys):
     catalog = tmp_path / "catalog.db"
     write_files(tmp_path / "data", {f"{number}.txt": str(number) for number in range(300)})

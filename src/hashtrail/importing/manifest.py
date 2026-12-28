@@ -41,7 +41,7 @@ from hashtrail.catalog.lock import catalog_lock
 from hashtrail.catalog.roots import Root, create_root, forget_root, get_root
 from hashtrail.catalog.scans import COMPLETE, latest_scan_start, list_scans
 from hashtrail.errors import HashtrailError
-from hashtrail.paths import catalog_name, split
+from hashtrail.paths import catalog_name, split, without_surrogates
 from hashtrail.scan.excludes import ExcludeRules, rules_for_root
 from hashtrail.scan.hashing import EMPTY_FILE_SHA256
 from hashtrail.scan.listing import FolderListing, ObservedFile
@@ -364,7 +364,7 @@ def _was_imported(db: sqlite3.Connection, root: Root, path: Path) -> bool:
         scan["kind"] == "import"
         and scan["status"] == COMPLETE
         and scan["started_at"] == date
-        and Path(scan["source"]).name == path.name
+        and Path(scan["source"]).name == without_surrogates(path.name)
         for scan in list_scans(db, root.id)
     )
 

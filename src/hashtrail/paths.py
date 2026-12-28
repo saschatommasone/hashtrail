@@ -76,9 +76,13 @@ def catalog_name(name: str) -> str:
 
     The result is always the same for the same name, so a file keeps its identity.
     """
-    name = unicodedata.normalize("NFC", name)
+    return without_surrogates(unicodedata.normalize("NFC", name))
+
+
+def without_surrogates(text: str) -> str:
+    """The text with escapes for all bytes that aren't valid UTF-8 (see `catalog_name`). Neither SQLite nor a terminal takes them."""
     try:
-        name.encode("utf-8")
+        text.encode("utf-8")
     except UnicodeEncodeError:
-        return name.encode("utf-8", "backslashreplace").decode("utf-8")
-    return name
+        return text.encode("utf-8", "backslashreplace").decode("utf-8")
+    return text

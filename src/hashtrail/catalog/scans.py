@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 
 from hashtrail.errors import HashtrailError
-from hashtrail.paths import is_within
+from hashtrail.paths import is_within, without_surrogates
 from hashtrail.timestamps import parse_moment, to_utc_text, utc_now
 
 # Values of scan.status
@@ -25,7 +25,7 @@ def start_scan(
     db.execute(
         "INSERT INTO scan (id, root_id, subtree, kind, source, status, started_at)"
         " VALUES (?, ?, ?, ?, ?, ?, ?)",
-        (scan_id, root_id, subtree, kind, source, RUNNING, started_at),
+        (scan_id, root_id, subtree, kind, without_surrogates(source), RUNNING, started_at),
     )
     db.commit()
     return scan_id

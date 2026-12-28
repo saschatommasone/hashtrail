@@ -29,7 +29,7 @@ from hashtrail.catalog.roots import (
     suggest_root_name,
 )
 from hashtrail.errors import HashtrailError
-from hashtrail.paths import catalog_name
+from hashtrail.paths import catalog_name, without_surrogates
 
 log = structlog.get_logger(__name__)
 
@@ -149,6 +149,12 @@ def resolve_scan_target(
     if containing is not None and (root_name is None or known_root == containing):
         return ScanTarget(containing, path_in_root(folder, containing.path), folder)
 
+    if without_surrogates(str(folder)) != str(folder):
+        # Below a root, such names are no problem. But the folder of a root has to be found again.
+        raise HashtrailError(
+            f"{folder} can't be a root, because its path has a name in it that isn't valid UTF-8, as on old disks. Scan a folder "
+            "above it, or rename it."
+        )
     if known_root is None:
         root = _create_root(db, root_name or default_root_name(folder), folder, host)
         return ScanTarget(root, subtree="", folder=folder)

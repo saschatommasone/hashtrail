@@ -16,6 +16,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from hashtrail.paths import without_surrogates
+
 
 class OutputFormat(str, Enum):
     """How a report is printed."""
@@ -49,9 +51,9 @@ def print_rows(
     if output_format is OutputFormat.csv:
         writer = csv.writer(sys.stdout)
         writer.writerow(column.key for column in columns)
-        writer.writerows([row.get(column.key) for column in columns] for row in rows)
+        writer.writerows([_printable(row.get(column.key)) for column in columns] for row in rows)
     elif output_format is OutputFormat.json:
-        selected = [{column.key: row.get(column.key) for column in columns} for row in rows]
+        selected = [{column.key: _printable(row.get(column.key)) for column in columns} for row in rows]
         json.dump(selected, sys.stdout, indent=2, ensure_ascii=False)
         sys.stdout.write("\n")
     elif not rows:
@@ -66,14 +68,14 @@ def _print_table(rows: Sequence[dict], columns: Sequence[Column]) -> None:
         table.add_column(column.title, justify="right" if column.align_right else "left", overflow="fold")
     for row in rows:
         # Text(...) shows values literally: a folder named "[2019]" isn't read as markup.
-        table.add_row(*(Text(column.show(row.get(column.key))) for column in columns))
+        table.add_row(*(Text(_printable(column.show(row.get(column.key)))) for column in columns))
     # In a terminal, long paths are broken to fit its width. In a pipe or file, they aren't.
     Console(width=None if sys.stdout.isatty() else 100_000).print(table)
 
 
 def say(text: str, style: str = "") -> None:
     """Print a sentence for the user (on stdout), e.g. the result of a check."""
-    Console().print(Text(text, style), soft_wrap=True)
+    Console().print(Text(_printable(text), style), soft_wrap=True)
 
 
 def say_doubts(doubts: Sequence[str], output_format: OutputFormat) -> None:
@@ -85,4 +87,9 @@ def say_doubts(doubts: Sequence[str], output_format: OutputFormat) -> None:
 
 def say_aside(text: str, style: str = "") -> None:
     """Print something that isn't part of the result, e.g. an error: it goes to stderr."""
-    Console(stderr=True).print(Text(text, style), soft_wrap=True)
+    Console(stderr=True).print(Text(_printable(text), style), soft_wrap=True)
+
+
+def _printable(value: Any) -> Any:
+    """A path on the disk, or something that was typed, can have bytes in it that aren't valid UTF-8."""
+    return without_surrogates(value) if isinstance(value, str) else value

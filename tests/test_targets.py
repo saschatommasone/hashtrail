@@ -1,11 +1,12 @@
 """Tests for deciding which root a scanned folder belongs to."""
 
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
 from hashtrail.catalog.roots import create_root, list_roots
+from hashtrail.catalog.scans import list_scans, start_scan
 from hashtrail.errors import HashtrailError
 from hashtrail.scan.scanner import scan_address
 from hashtrail.scan.targets import address_to_scan, path_as_on_disk, resolve_location, resolve_scan_target
@@ -86,6 +87,19 @@ def test_folder_names_with_a_colon_get_a_usable_root_name(db, tmp_path):
     folder = tmp_path / "Backup 12:30"
     folder.mkdir()
     assert resolve_scan_target(db, folder).root.name == "Backup 12-30"
+
+
+def test_path_that_is_no_valid_text(db):
+    """On Linux, names are just bytes. Old disks and NAS boxes have names such as "B\\xfccher". Below a root, that is no problem."""
+    odd = "B\udcfccher"
+    for folder, host in ((Path("/mnt", odd), None), (PurePosixPath("/volume1", odd), "ssh://nas")):
+        with pytest.raises(HashtrailError, match="isn't valid UTF-8, as on old disks. Scan a folder above it"):
+            resolve_scan_target(db, folder, host=host)
+    assert resolve_scan_target(db, Path("/mnt")).root.name == "mnt"
+    target = resolve_scan_target(db, Path("/mnt", odd, "2019"))
+    assert (target.root.name, target.subtree) == ("mnt", "B\\udcfccher/2019")
+    start_scan(db, target.root.id, target.subtree, "scan", str(target.folder), "2026-01-01T00:00:00+00:00")
+    assert list_scans(db)[0]["source"].endswith("/B\\udcfccher/2019")
 
 
 def test_locations_can_be_written_as_paths(db, tmp_path):
