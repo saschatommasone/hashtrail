@@ -14,7 +14,9 @@ Empty files don't matter here: some disks (exFAT) have no fixed inode number for
 """
 
 import sqlite3
+from collections.abc import Sequence
 
+from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.roots import Root, is_connected, list_roots, require_root
 from hashtrail.catalog.sql import named_list
 from hashtrail.mounted_disks import are_different_disks, is_on_network_disk
@@ -30,6 +32,19 @@ def find_lookalike_roots(db: sqlite3.Connection, root: Root) -> list[str]:
     """Names of other roots that seem to contain the same files as `root`, not copies of them."""
     same_inodes = [name for name in _roots_with_same_inodes(db, root) if not is_on_another_disk(require_root(db, name), root)]
     return sorted({*same_inodes, *_roots_with_same_places(db, root, find_possible_shares(db, root))})
+
+
+def find_lookalike_pairs(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[tuple[str, str]]:
+    """The names of all roots that seem to contain the same files, two by two. If `root_names` are given: only among those.
+
+    That is the same as asking `find_lookalike_roots` for every root. But there are hardly ever any, and then this is much faster.
+    """
+    roots = {root.name: root for root in list_roots(db) if not root_names or root.name in root_names}
+    pairs = set()
+    for root in roots.values() if len(roots) > 1 else ():
+        if _can_be_the_smaller_one(db, root) or find_possible_shares(db, root):
+            pairs |= {tuple(sorted((root.name, other))) for other in find_lookalike_roots(db, root) if other in roots}
+    return sorted(pairs)
 
 
 def is_on_another_disk(one: Root, other: Root) -> bool:
@@ -85,6 +100,35 @@ def _roots_with_same_places(db: sqlite3.Connection, root: Root, candidates: list
         for other_id, versions in shared.items()
         if versions and len(versions) >= MIN_SHARED_FRACTION * min(my_files, _count_files(db, other_id))
     ]
+
+
+def _can_be_the_smaller_one(db: sqlite3.Connection, root: Root) -> bool:
+    """False if too many files of the root have no other one with the same inode number and content.
+
+    Then no root that is as big or bigger looks like it. That is mostly clear after a small part of its files.
+    """
+    count = count_current_files(db, root.id)
+    may_be_missing = count - MIN_SHARED_FRACTION * count + 1  # not exactly: the other functions decide
+    rows = db.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM file_version AS other
+            WHERE other.inode = mine.inode AND other.id != mine.id AND other.content_id = mine.content_id
+              AND other.removed_in_scan_id IS NULL
+        )
+        FROM folder       AS f
+        JOIN file_version AS mine ON mine.folder_id = f.id AND mine.removed_in_scan_id IS NULL
+        JOIN content      AS c    ON c.id = mine.content_id AND c.size IS NOT 0
+        WHERE f.root_id = ?
+        """,
+        (root.id,),
+    )
+    missing = 0
+    for (has_other_one,) in rows:
+        missing += not has_other_one
+        if missing > may_be_missing:
+            return False
+    return True
 
 
 def _count_files(db: sqlite3.Connection, root_id: int) -> int:

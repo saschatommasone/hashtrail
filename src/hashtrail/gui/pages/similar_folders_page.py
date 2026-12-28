@@ -3,6 +3,7 @@
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QLabel, QMenu, QPushButton
 
+from hashtrail.analysis.blind_spots import doubts_about_copies, doubts_about_places
 from hashtrail.analysis.similar_folders import SimilarFolders, find_similar_folders
 from hashtrail.gui.dialogs import add_place_actions
 from hashtrail.gui.jobs import Work
@@ -101,6 +102,9 @@ class SimilarFoldersPage(SearchPage):
             return find_similar_folders(db, **options, should_stop=should_stop)
 
         return work
+
+    def find_doubts(self):
+        return doubts_about_places if self.within_roots.isChecked() else doubts_about_copies
 
     def show_results(self, pairs: list[SimilarFolders]) -> None:
         shown = pairs[:MAX_ROWS]

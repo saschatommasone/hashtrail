@@ -1,6 +1,7 @@
 """What the pages "Duplicates" and "Similar folders" have in common: filters, and their results."""
 
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from PyQt6.QtCore import QTimer
@@ -45,6 +46,10 @@ class SearchPage(QWidget):
         """The search for the current filters, to be run in the background (see jobs.py)."""
         raise NotImplementedError
 
+    def find_doubts(self) -> Callable[[sqlite3.Connection, Sequence[str]], list[str]]:
+        """Finds out why the results for the current filters may be wrong (see analysis/blind_spots.py)."""
+        return doubts_about_places
+
     def show_results(self, results: Any) -> None:
         raise NotImplementedError
 
@@ -71,11 +76,11 @@ class SearchPage(QWidget):
         self._filter_timer.stop()
         self.show_message("Searching…")
         self._show_doubts([])
-        search, root_name = self.make_search(), self.root_choice.value()
+        search, find_doubts, root_name = self.make_search(), self.find_doubts(), self.root_choice.value()
 
         def work(db, report_progress, should_stop) -> tuple[Any, list[str]]:  # runs in the background
             results = search(db, report_progress, should_stop)
-            return results, doubts_about_places(db, [root_name] if root_name else [])
+            return results, find_doubts(db, [root_name] if root_name else [])
 
         self._search.start(work, self._search_finished, self._search_failed)
 

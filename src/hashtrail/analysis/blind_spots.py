@@ -11,6 +11,7 @@ from collections.abc import Sequence
 
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.files import count_current_files
+from hashtrail.catalog.lookalikes import find_lookalike_pairs
 from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
 from hashtrail.catalog.scans import complete_scans, last_scan_of, unfinished_parts
 from hashtrail.catalog.unreadable import list_unreadable, unreadable_version_ids
@@ -35,6 +36,16 @@ def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) 
     """Why the answer of `find_lost_contents` (with the same arguments) may be too good."""
     # A file that is gone can still be listed in any root. Then its content doesn't seem to be lost.
     return doubts_about_places(db) + _existing(_contents_not_readable_anymore(db, root_names))
+
+
+def doubts_about_copies(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
+    """Why files in these roots (or in all roots) that seem to exist more than once may be the same ones, or not be there anymore."""
+    same_folders = [
+        f"{one} and {other} look like the same folder, reached in two ways. Then their files are not copies of each other: if you delete "
+        "one, both are gone! Remove one of the two roots from the catalog. (If it is a cloned disk, connect both of them.)"
+        for one, other in find_lookalike_pairs(db, root_names)
+    ]
+    return same_folders + doubts_about_places(db, root_names)
 
 
 def doubts_about_places(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:

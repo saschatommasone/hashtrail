@@ -1,27 +1,34 @@
 """Tests for recognising that two roots are the same folder, reached in two ways."""
 
 import os
+import random
 import subprocess
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from typer.testing import CliRunner
 
 from hashtrail import mounted_disks
 from hashtrail.analysis import coverage, disk_check
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.catalog import lookalikes
-from hashtrail.catalog.lookalikes import find_lookalike_roots, is_same_place
-from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.database import open_catalog
+from hashtrail.catalog.files import add_file_version, get_or_create_content_id, get_or_create_folder_id
+from hashtrail.catalog.lookalikes import find_lookalike_pairs, find_lookalike_roots, is_same_place
+from hashtrail.catalog.roots import create_root, list_roots, require_root
+from hashtrail.catalog.scans import start_scan
+from hashtrail.cli import app
 from hashtrail.mounted_disks import are_different_disks, is_on_network_disk, is_on_system_disk
 from hashtrail.remote.helper import InodeNumbers
 from hashtrail.scan import scanner
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.walker import walk_folders
 
-from helpers import OddStat, copy_folder, scan_tree, unplug, write_files
+from helpers import OddStat, copy_folder, scan_tree, sha256, unplug, write_files
 
 
 @pytest.fixture
@@ -41,6 +48,7 @@ def test_share_is_recognised_by_the_places_of_its_files(db, share, monkeypatch):
     assert "looks like the same folder as root 'over-ssh'" in result.notes[0]
     as_disk, over_ssh = require_root(db, "as-disk"), require_root(db, "over-ssh")
     assert (find_lookalike_roots(db, as_disk), find_lookalike_roots(db, over_ssh)) == (["over-ssh"], ["as-disk"])
+    assert find_lookalike_pairs(db) == [("as-disk", "over-ssh")]
     assert len(check_coverage(db, as_disk, "Photos").uncovered) == 9
     assert len(files_without_copy_in_other_roots(db, as_disk)) == 9
     assert check_coverage(db, as_disk, "Photos", copy_roots=["over-ssh"]).is_covered  # if the user knows better
@@ -91,6 +99,44 @@ def test_empty_files_do_not_matter(db, tmp_path):
     db.execute("UPDATE file_version SET inode = inode + 1000000 WHERE name LIKE 'empty%'")
     db.commit()
     assert "looks like the same folder as root 'usb'" in scan_tree(db, tmp_path / "usb", "usb 1").notes[0]
+
+
+def test_same_folder_under_two_names_is_mentioned_wherever_there_seem_to_be_copies(tmp_path):
+    """Somebody could delete one of the two "copies", and then both are gone."""
+    def call(*arguments, expects=0):
+        result = CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), *map(str, arguments)])
+        assert result.exit_code == expects, result.output
+        return result.output
+
+    write_files(tmp_path / "share", {f"{number}.jpg": f"photo {number}" for number in range(3)})
+    call("scan", tmp_path / "share", "--root", "nas")
+    with closing(open_catalog(tmp_path / "catalog.db")) as db:
+        db.execute("UPDATE root SET path = '/Volumes/nas'")
+        db.commit()
+    call("scan", tmp_path / "share", "--root", "nas 1")
+    warning = "But: nas and nas 1 look like the same folder, reached in two ways."
+    for command in (["dupes"], ["dupes", "--by-folder"], ["dirs"], ["dupes", "-f", "json"]):
+        assert warning in call(*command)
+        assert warning not in call(*command, "--root", "nas 1")
+    assert warning not in call("dirs", "--within-roots")
+    call("forget", "nas", "--yes")
+    assert "look like" not in call("dupes")
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_pairs_are_the_same_as_if_every_root_was_asked(db, seed):
+    rng = random.Random(seed)
+    files = list(range(60))
+    for name in "abcd":
+        chosen = rng.sample(files, rng.choice([5, 30, 55, 60]))
+        root = create_root(db, name, Path("/", name), "mac")
+        folder, scan = get_or_create_folder_id(db, root.id, ""), start_scan(db, root.id, "", "scan", "/", "2026-01-01T00:00:00+00:00")
+        for number in chosen + [1000 + ord(name) * 100 + extra for extra in range(rng.choice([0, 1, 5, 40]))]:
+            content = get_or_create_content_id(db, sha256(str(number)), 5 if number % 9 else 0)  # some are empty
+            add_file_version(db, folder, str(number), content, number, number + 1 if number % 9 else rng.randrange(10**6), 1, scan)
+    asked = {tuple(sorted((root.name, other))) for root in list_roots(db) for other in find_lookalike_roots(db, root)}
+    assert find_lookalike_pairs(db) == sorted(asked)
+    assert find_lookalike_pairs(db, ["a", "b"]) == sorted(asked & {("a", "b")})
 
 
 def test_same_place():

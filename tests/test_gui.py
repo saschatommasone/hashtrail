@@ -654,6 +654,23 @@ def test_doubts_about_the_results_are_shown(window, tmp_path):
         assert page.doubts_label.isHidden()
 
 
+def test_same_folder_under_two_names_is_mentioned(window, tmp_path):
+    with window.session.catalog() as db:
+        db.execute("UPDATE root SET path = '/Volumes/data'")
+        db.commit()
+        scan_tree(db, tmp_path / "data", "data 1")
+    window.session.catalog_changed.emit()
+    similar = window.similar_folders_page
+    for page in (window.duplicates_page, similar):
+        page.find()
+        wait_for_quiet(window)
+        assert "data and data 1 look like the same folder, reached in two ways." in page.doubts_label.text()
+    similar.within_roots.setChecked(True)  # these are pairs in the same root
+    wait_until(lambda: not similar._filter_timer.isActive())
+    wait_for_quiet(window)
+    assert "look like" not in similar.doubts_label.text()
+
+
 def test_changing_a_filter_searches_again(window):
     page = window.duplicates_page
     page.find()
