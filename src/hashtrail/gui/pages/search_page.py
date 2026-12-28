@@ -56,7 +56,12 @@ class SearchPage(QWidget):
         """Search again whenever one of these widgets is changed."""
         for widget in (self.root_choice, *filters):
             changed = widget.toggled if isinstance(widget, QCheckBox) else widget.currentIndexChanged
-            changed.connect(lambda: self._filter_timer.start())
+            changed.connect(self.filter_changed)
+
+    def filter_changed(self) -> None:
+        """Search again in a moment. A search that is running is dropped now: its results don't belong to the new filters."""
+        self._search.drop()
+        self._filter_timer.start()
 
     # --- searching ---------------------------------------------------------------------------
 

@@ -83,11 +83,11 @@ class FileSearchTab(SearchPage):
         layout.addWidget(self.table, stretch=1)
 
         self.watch_filters(self.size, self.changed, self.also_gone)
-        self.words.textChanged.connect(lambda: self._filter_timer.start())
+        self.words.textChanged.connect(self.filter_changed)
         self.words.returnPressed.connect(self.find)
         self.changed.currentIndexChanged.connect(self._show_fields)
         for field in (self.first_day, self.last_day):
-            field.dateChanged.connect(lambda: self._filter_timer.start())
+            field.dateChanged.connect(self.filter_changed)
         QShortcut(QKeySequence(QKeySequence.StandardKey.Find), self, self.words.setFocus)
         self._show_fields()
 

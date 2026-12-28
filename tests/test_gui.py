@@ -663,6 +663,24 @@ def test_only_the_latest_search_counts(window):
     assert results == ["second"]
 
 
+def test_search_is_dropped_as_soon_as_a_filter_changes(window, monkeypatch):
+    """Its results would look as if they belonged to what is chosen now. Files were even taken for folders, which failed."""
+    search_tab = window.find_file_page.search_tab
+    search_tab.words.setText("txt")
+    for page, change_filter in (
+        (window.duplicates_page, lambda: window.duplicates_page.view.choose("folders")),
+        (search_tab, lambda: search_tab.words.setText("a.txt")),
+    ):
+        shown = []
+        monkeypatch.setattr(page, "show_results", shown.append)
+        page.find()
+        change_filter()  # the search is still running, and it ends before the next one begins
+        wait_for_quiet(window)
+        assert not shown and page._filter_timer.isActive()
+        wait_until(lambda: shown)  # only those of the new one
+    assert shown[0].count == 1
+
+
 def test_similar_folders_page_finds_the_copied_folder(window, tmp_path):
     write_files(tmp_path / "data", {"x/1.txt": "one", "x/2.txt": "two", "y/1.txt": "one", "y/2.txt": "two"})
     scan_again(window)
