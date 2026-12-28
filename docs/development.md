@@ -147,6 +147,12 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - 39,000 random clicks in the window, while files were changing and scans were running, and the random tests above with 3,800 other random numbers.
 - 75,000 more random actions in the window while automatic scans were running, another program changed the catalog, other catalogs were opened, and dialogs
   stayed open for a while.
+- 120,000 more of them with the pages that are new since version 1.0.0, while other programs were scanning slowly, went back to backups, and renamed, removed
+  or extended roots. 1,600 times, a page was compared with a fresh calculation.
+- 4,000 simulated users who did what hashtrail told them: they deleted folders after a green answer, and ran the scripts for cleaning up and for copying. No
+  content got lost. And 30,000 other small worlds as in `test_traps.py`, until every green answer was true.
+- 560 programs that were killed while they made backups, went back to one, scanned, or removed a root, and 87 scripts. Nothing got lost.
+- Lists of hashes for files with odd names, made by `shasum` and `sha256sum` of macOS and imported, or exported and checked by `shasum`.
 - The page "Logs": 27,000 random actions during scans, while the log file was deleted or damaged, compared with a simple reading of the file. A log with a
   million entries. A scan of 30,000 files that are only in the cloud. (Only macOS can really put a file there, so another mark on the files stood in for it.)
 - Backups of the catalog on real exFAT and FAT disks (images): made, looked at, and old ones deleted. (A Mac adds files such as `._catalog.db` there.) A
@@ -155,7 +161,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   are commands.
 - Finding files by name in a catalog with a million files (1 second), and adding up the waste of its folders (2 seconds).
 - The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
-  through a link.
+  through a link. The automatic tests inside of it (apart from those that start Python itself or read the source code), and 30,000 random clicks there,
+  without a screen.
 
 **Not tested yet:**
 
@@ -165,8 +172,7 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   stand-in for hashtrail.
 - Downloading real files from iCloud or another cloud (`--download`). Other files stood in for them.
 - Moving files to the real Trash with a script for cleaning up, and starting the script with a double-click. The tests use a stand-in for the Trash.
-- Clicking through the pages and dialogs that are new since version 1.0.0 in the app. There, only their commands were tested, and that an open window does
-  what another program asks it for.
+- The pages and dialogs of the app that are new since version 1.0.0, on a real screen and by a person.
 - Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
   it: without a terminal, and with an almost empty environment.)
 - The questions of macOS about protected folders and the local network.
