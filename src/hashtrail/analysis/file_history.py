@@ -5,8 +5,9 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
+from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_same_folders
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.roots import is_connected, is_gone, list_roots
@@ -35,6 +36,7 @@ class FileVersion:
 
 # Is a content still in a place where the catalog has seen it?
 THERE = "there"  # it was seen there just now
+SAME_FILE = "the same file"  # as in another one of these places, only reached in another way, e.g. through a link: no copy
 LAST_SEEN = "there at the last scan"  # its disk isn't connected, or it is on another machine
 IN_MANIFEST = "in a manifest"  # no scan has ever seen it there, only an imported list says so
 IN_CLOUD = "only in the cloud"
@@ -117,7 +119,16 @@ def sightings_of_content(
         copy = Copy(row["id"], root, location, row["size"], row["mtime_ns"], row["inode"], row["added_at"])
         state = places.state_of(copy) if row["removed_at"] is None else GONE
         sightings.append(Sighting(location, state, row["added_at"], row["removed_at"]))
-    return sightings
+    same_files = places.find_same_files(sighting.location for sighting in sightings if sighting.state == THERE)
+    return [replace(sighting, state=SAME_FILE) if sighting.location in same_files else sighting for sighting in sightings]
+
+
+def doubts_about_sightings(db: sqlite3.Connection, sightings: Sequence[Sighting]) -> list[str]:
+    """Why the content may not be in all of these places (see blind_spots.py)."""
+    seen_now = {sighting.location.root_name for sighting in sightings if sighting.state == THERE}
+    seen_before = {sighting.location.root_name for sighting in sightings if sighting.state == LAST_SEEN}
+    doubts = doubts_about_same_folders(db, sorted(seen_now | seen_before)) if seen_before else []
+    return doubts + (doubts_about_places(db, sorted(seen_before)) if seen_before else [])
 
 
 class _PlacesNow:
@@ -129,6 +140,7 @@ class _PlacesNow:
         self._gone = {root.id for root in self.roots.values() if is_gone(root)}
         self._unreadable_ids = unreadable_version_ids(db)
         self._disk = DiskCheck(db, checked_folder=None)
+        self.find_same_files = self._disk.find_same_places
 
     def state_of(self, file: Copy) -> str:
         if file.mtime_ns is None:
@@ -150,7 +162,7 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
         return "The catalog has never seen this content."
     counts = Counter(sighting.state for sighting in sightings)
     former_count = counts[GONE] + counts[CHANGED]
-    current_count = len(sightings) - former_count
+    current_count = len(sightings) - former_count - counts[SAME_FILE]
     if current_count == 0:
         return f"This content exists nowhere anymore. It was in {plural(former_count, 'place')}."
     remarks = [
@@ -168,6 +180,8 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
         text += f" ({', '.join(remarks)})"
     if former_count:
         text += f", and was in {plural(former_count, 'other place')} before"
+    if counts[SAME_FILE]:
+        text += f". {plural(counts[SAME_FILE], 'more is no copy, but', 'more are no copies, but')} the same file, reached in another way"
     return f"{text}."
 
 

@@ -5,15 +5,18 @@ import shutil
 
 import pytest
 
+from hashtrail.analysis import disk_check
 from hashtrail.analysis.file_history import (
     CHANGED,
     GONE,
     IN_MANIFEST,
     LAST_SEEN,
+    SAME_FILE,
     THERE,
     UNREADABLE,
     describe_copies,
     describe_sightings,
+    doubts_about_sightings,
     resolve_content_hash,
     sightings_of_content,
     versions_of_file,
@@ -21,9 +24,10 @@ from hashtrail.analysis.file_history import (
 from hashtrail.catalog.roots import require_root
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
+from hashtrail.remote.helper import InodeNumbers
 from hashtrail.scan.results import ScanCancelled
 
-from helpers import FIXED_MTIME, scan_tree, set_mtime, sha256, unplug, write_files
+from helpers import FIXED_MTIME, OddStat, scan_tree, set_mtime, sha256, unplug, write_files
 
 
 def test_every_version_of_a_file(db, tmp_path):
@@ -99,6 +103,53 @@ def test_places_are_looked_at_right_now(db, tmp_path):
     )
     with pytest.raises(ScanCancelled):
         sightings_of_content(db, sha256("pixels"), should_stop=lambda: True)
+
+
+def test_one_file_that_is_reached_in_two_ways_is_one_place(db, tmp_path):
+    """Before somebody deletes a single file, they look here where the others are. If that is the same one, both are gone."""
+    write_files(tmp_path, {"nas/x": "x", "photos/a.jpg": "pixels", "usb/b.jpg": "pixels"})
+    scan_tree(db, tmp_path / "photos", "photos")
+    (tmp_path / "photos").rename(tmp_path / "nas/photos")
+    (tmp_path / "photos").symlink_to(tmp_path / "nas/photos")  # so that programs still find it
+    for name in ("nas", "usb"):
+        scan_tree(db, tmp_path / name, name)
+    sightings = sightings_of_content(db, sha256("pixels"))
+    assert {sighting.location.label: sighting.state for sighting in sightings} == {
+        "nas:photos/a.jpg": THERE,
+        "photos:a.jpg": SAME_FILE,
+        "usb:b.jpg": THERE,
+    }
+    assert describe_sightings(sightings) == (
+        "This content is in 2 places now. 1 more is no copy, but the same file, reached in another way."
+    )
+    assert describe_copies(db, sha256("pixels")) == "nas:photos/a.jpg, usb:b.jpg"
+    os.link(tmp_path / "usb/b.jpg", tmp_path / "usb/c.jpg")  # another name of a file is a place, too: the content stays there
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert "in 3 places now" in describe_sightings(sightings_of_content(db, sha256("pixels")))
+
+
+@pytest.mark.parametrize("are_different", [True, False])
+def test_share_that_is_mounted_twice_is_one_place(db, tmp_path, monkeypatch, are_different):
+    """The system gives the two places different numbers, but the file has the same one. The same goes for a cloned disk."""
+    for name in ("pool", "pool-1"):
+        write_files(tmp_path / name, {"a.jpg": "pixels"})
+    monkeypatch.setattr(InodeNumbers, "unique", lambda self, info, folder: 7)
+    for name in ("pool", "pool-1"):
+        scan_tree(db, tmp_path / name, name)
+    monkeypatch.setattr(disk_check, "details_of", lambda place: OddStat(os.lstat(place), st_dev=place.parent.name, st_ino=7))
+    monkeypatch.setattr(disk_check, "are_different_disks", lambda one, other: are_different)
+    states = [sighting.state for sighting in sightings_of_content(db, sha256("pixels"))]
+    assert states == ([THERE, THERE] if are_different else [THERE, SAME_FILE])
+
+
+def test_doubt_if_a_place_cannot_be_looked_at_and_may_be_the_same_folder(db, tmp_path):
+    write_files(tmp_path / "share", {"a.jpg": "pixels", "b.jpg": "b"})
+    scan_tree(db, tmp_path / "share", "nas")
+    db.execute("UPDATE root SET path = '/Volumes/nas'")
+    db.commit()
+    scan_tree(db, tmp_path / "share", "nas 1")
+    [doubt] = doubts_about_sightings(db, sightings_of_content(db, sha256("pixels")))
+    assert doubt.startswith("nas and nas 1 look like the same folder, reached in two ways.")
 
 
 def test_content_can_be_given_as_hash_file_or_location(db, tmp_path):

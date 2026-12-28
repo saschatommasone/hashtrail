@@ -41,6 +41,8 @@ Fixed:
   two Macs of the same person. Now, hashtrail says where the file is.
 - A file in a recycle bin or in a snapshot doesn't count as a copy anymore, when you check a folder or look for files without a backup. That was only possible
   if you had scanned a recycle bin itself, or without the usual exceptions.
+- "Every place and version of this file" (`hashtrail where`) counted one file as two places if it can be reached in two ways, e.g. through a link that was
+  left where a folder was, or because a share is connected twice. So it seemed that one of them can be deleted.
 - "Duplicates" and "Similar folders" (`hashtrail dupes` and `dirs`) warn you if two roots look like one and the same folder, e.g. a share that is connected
   twice. Before, only the first scan of the second one said so, and after that, everything in there looked like a copy that can go.
 - An address such as `ssh://@-…/photos` was taken for an option of the program `ssh`.

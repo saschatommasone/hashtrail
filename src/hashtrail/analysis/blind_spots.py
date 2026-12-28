@@ -40,12 +40,16 @@ def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) 
 
 def doubts_about_copies(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why files in these roots (or in all roots) that seem to exist more than once may be the same ones, or not be there anymore."""
-    same_folders = [
+    return doubts_about_same_folders(db, root_names) + doubts_about_places(db, root_names)
+
+
+def doubts_about_same_folders(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
+    """Which of these roots (or of all roots) are probably one and the same folder."""
+    return [
         f"{one} and {other} look like the same folder, reached in two ways. Then their files are not copies of each other: if you delete "
         "one, both are gone! Remove one of the two roots from the catalog. (If it is a cloned disk, connect both of them.)"
         for one, other in find_lookalike_pairs(db, root_names)
     ]
-    return same_folders + doubts_about_places(db, root_names)
 
 
 def doubts_about_places(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:

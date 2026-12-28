@@ -1,5 +1,6 @@
 """Page "Find a file": by its name, size or date (see file_search_tab.py), or every place where a content is or was."""
 
+from collections.abc import Sequence
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
@@ -22,6 +23,7 @@ from hashtrail.analysis.file_history import (
     FileVersion,
     Sighting,
     describe_sightings,
+    doubts_about_sightings,
     resolve_content_hash,
     sightings_of_content,
     versions_of_file,
@@ -96,7 +98,10 @@ class FilePlacesTab(QWidget):
         query_row.setStretch(0, 1)
         layout.addLayout(query_row)
         self.verdict = VerdictLabel()
+        self.doubts_label = hint_label()  # why the file may not be in all of these places
+        self.doubts_label.hide()
         layout.addWidget(self.verdict)
+        layout.addWidget(self.doubts_label)
 
         self.places = DataTable(
             [
@@ -148,8 +153,9 @@ class FilePlacesTab(QWidget):
         if not what.strip():
             return
 
-        def work(db, report_progress, should_stop) -> list[Sighting]:  # in the background: hashing can take a while
-            return sightings_of_content(db, resolve_content_hash(db, what, should_stop), should_stop)
+        def work(db, report_progress, should_stop) -> tuple[list[Sighting], list[str]]:  # in the background: hashing takes a while
+            sightings = sightings_of_content(db, resolve_content_hash(db, what, should_stop), should_stop)
+            return sightings, doubts_about_sightings(db, sightings)
 
         self._show_places([])
         self.verdict.show_verdict("Searching…")
@@ -168,13 +174,16 @@ class FilePlacesTab(QWidget):
 
     # --- places ------------------------------------------------------------------------------
 
-    def _show_result(self, sightings: list[Sighting]) -> None:
+    def _show_result(self, result: tuple[list[Sighting], list[str]]) -> None:
+        sightings, doubts = result
         states = {sighting.state for sighting in sightings}
         tone = "good" if THERE in states else "bad" if states <= {GONE, CHANGED} else "neutral"
         self.verdict.show_verdict(describe_sightings(sightings), tone)
-        self._show_places(sightings)
+        self._show_places(sightings, doubts)
 
-    def _show_places(self, sightings: list[Sighting]) -> None:
+    def _show_places(self, sightings: Sequence[Sighting], doubts: Sequence[str] = ()) -> None:
+        self.doubts_label.setText("\n".join(f"But: {doubt}" for doubt in doubts))
+        self.doubts_label.setVisible(bool(doubts))
         rows = [
             {
                 "location": sighting.location.label,

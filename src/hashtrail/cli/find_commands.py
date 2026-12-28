@@ -5,7 +5,7 @@ from typing import Annotated, Optional
 import typer
 
 from hashtrail.analysis.blind_spots import doubts_about_places
-from hashtrail.analysis.file_history import LAST_SEEN, describe_sightings, resolve_content_hash, sightings_of_content
+from hashtrail.analysis.file_history import describe_sightings, doubts_about_sightings, resolve_content_hash, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
 from hashtrail.catalog.roots import known_names
 from hashtrail.cli.app import FIND, app, catalog_connection
@@ -94,13 +94,12 @@ def where(
     """Show every place where a file's content is now, or was before, under any name.
 
     Places on connected disks are looked at right now ("there"). The others are only known from the last
-    scan ("there at the last scan").
+    scan ("there at the last scan"). "The same file" is no copy: it is one of the others, reached in another way.
     """
     with catalog_connection(ctx) as db:
         sha256 = resolve_content_hash(db, what)
         sightings = sightings_of_content(db, sha256)
-        not_seen_now = {sighting.location.root_name for sighting in sightings if sighting.state == LAST_SEEN}
-        doubts = doubts_about_places(db, sorted(not_seen_now)) if not_seen_now else []
+        doubts = doubts_about_sightings(db, sightings)
 
     rows = [
         {

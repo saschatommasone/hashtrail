@@ -8,6 +8,8 @@ copies are looked at once more: are they still there, and still the same files?
 import os
 import sqlite3
 import stat
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -180,6 +182,32 @@ class DiskCheck:
         if details.st_ino != other_details.st_ino:
             return False
         return details.st_dev == other_details.st_dev or not self.are_on_different_disks(one, other)
+
+    def find_same_places(self, locations: Iterable[Location]) -> set[Location]:
+        """If several of these places lead to one and the same file: all but one of them, preferably those behind a link.
+
+        A share can also be mounted in two places. Then the system gives these different numbers (st_dev), but the file has the same
+        one. Two names of a file (hard links) are two places: if one of them is deleted, the content stays.
+        """
+        same = set()
+        seen: dict[int, list[tuple[Path, int]]] = defaultdict(list)  # inode number -> (where it really is, number of the disk)
+        for location in sorted(locations, key=self._is_behind_link):
+            place = self.without_links(self.place_of(location))
+            details = details_of(place)
+            if details is None:
+                continue
+            if any(
+                place == other or (details.st_dev != other_disk and not are_different_disks(place, other))
+                for other, other_disk in seen[details.st_ino]
+            ):
+                same.add(location)
+            else:
+                seen[details.st_ino].append((place, details.st_dev))
+        return same
+
+    def _is_behind_link(self, location: Location) -> bool:
+        place = self.place_of(location)
+        return self.without_links(place) != place
 
     def place_of(self, location: Location) -> Path:
         """Where a file is on the disk.
