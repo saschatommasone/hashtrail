@@ -33,6 +33,11 @@
   "Logs") leads right to it. Before, the log said `errors=3` at the end of a scan, but the entries of these files had another name, and thousands of
   files that are only in the cloud could hide them. The number is called `unreadable` in the log now, like the entries.
 
+Fixed:
+
+- If you said that a root is in another folder now, and that was the wrong one, hashtrail left the root where it was, but noted what it could not read in the
+  wrong folder. Files of the root with the same names didn't count as copies anymore, until the next scan.
+
 ## 1.0.0
 
 The first version.

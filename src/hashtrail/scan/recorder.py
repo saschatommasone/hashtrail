@@ -660,7 +660,10 @@ class SnapshotRecorder:
                 continue  # not read, or not to its end
             self._store_outcome(item, outcome)
         self._waiting.clear()
-        record_unreadable(self._db, self._root.id, self._subtree, self.unreadable, complete=False)
+        # If the root was said to be in a new place, it only is there as soon as something is read. Until then, it can be the
+        # wrong folder: what is in there has nothing to do with the root.
+        if not self._is_new_place or self._reading_since is not None:
+            record_unreadable(self._db, self._root.id, self._subtree, self.unreadable, complete=False)
         self._finish_scan(scans.ABORTED, {**asdict(self.stats), "reason": reason, "was_cancelled": was_cancelled})
 
     def give_up(self, reason: str) -> None:

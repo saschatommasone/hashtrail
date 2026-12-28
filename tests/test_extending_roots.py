@@ -122,6 +122,7 @@ def test_scan_that_is_stopped_leaves_no_file_in_two_places(db, tmp_path):
 def test_refused_or_interrupted_extension_changes_nothing(db, tmp_path, monkeypatch):
     write_files(tmp_path / "disks/usb/Photos", {f"{letter}.jpg": letter for letter in "abcdef"})
     write_files(tmp_path / "disks/other", {"x.txt": "x"})
+    (tmp_path / "disks/Letters").mkdir(mode=0)  # can't be read, but it isn't in the root
     scan_tree(db, tmp_path / "disks/usb/Photos", "Photos")
 
     def everything() -> list[tuple]:

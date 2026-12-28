@@ -389,10 +389,13 @@ def test_umlauts_are_recorded_the_same_way_however_the_disk_writes_them(db, tmp_
 def test_root_stays_where_it_was_if_the_new_folder_is_the_wrong_one(db, tmp_path):
     write_files(tmp_path / "disk", {f"file{number}.txt": f"content {number}" for number in range(120)})
     write_files(tmp_path / "wrong", {"x.txt": "x"})
+    (tmp_path / "wrong/file7.txt").mkdir(mode=0)
     scan_tree(db, tmp_path / "disk")
     with pytest.raises(DifferentFolder):
         scan_tree(db, tmp_path / "wrong", allow_relocation=True)
-    assert require_root(db, "test").path == (tmp_path / "disk").resolve()
+    root = require_root(db, "test")
+    assert root.path == (tmp_path / "disk").resolve()
+    assert list_unreadable(db, root.id) == []  # what can't be read in the wrong folder has nothing to do with the root
 
     (tmp_path / "disk").rename(tmp_path / "new place")
     assert scan_tree(db, tmp_path / "new place", allow_relocation=True).stats.unchanged == 120
