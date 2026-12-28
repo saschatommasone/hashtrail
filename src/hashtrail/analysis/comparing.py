@@ -9,6 +9,7 @@ Both folders can be anywhere, also on disks that aren't connected: this is what 
 People delete one of two folders that are the same. So if both could be one folder, reached in two ways, that is said.
 """
 
+import heapq
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable
@@ -17,12 +18,18 @@ from dataclasses import dataclass
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
-from hashtrail.catalog.lookalikes import MIN_SHARED_FRACTION, find_lookalike_roots, is_on_another_disk
+from hashtrail.catalog.lookalikes import (
+    FILES_TO_LOOK_AT,
+    MIN_SHARED_FRACTION,
+    find_lookalike_roots,
+    is_on_another_disk,
+    were_moved,
+)
 from hashtrail.catalog.roots import Root
 from hashtrail.catalog.sql import within_folder
 from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
-from hashtrail.paths import is_within, join, path_inside
+from hashtrail.paths import is_within, join, path_inside, put_into
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.units import format_size, plural
 
@@ -152,7 +159,7 @@ def compare_folders(
         len(same),
         count_missing(places_a, in_a, places_b),
         count_missing(places_b, in_b, places_a),
-        _doubts_about_two_folders(db, root_a, root_b, in_a, in_b, same)
+        _doubts_about_two_folders(db, (root_a, path_a), (root_b, path_b), in_a, in_b, same)
         + _doubts(db, (root_a, path_a, folder_a), (root_b, path_b, folder_b)),
     )
 
@@ -198,12 +205,17 @@ def _places_of_contents(files: dict[str, _File], without: dict[str, _File] | Non
 
 
 def _doubts_about_two_folders(
-    db: sqlite3.Connection, root_a: Root, root_b: Root, in_a: dict[str, _File], in_b: dict[str, _File], same: set[str]
+    db: sqlite3.Connection,
+    folder_a: tuple[Root, str],
+    folder_b: tuple[Root, str],
+    in_a: dict[str, _File],
+    in_b: dict[str, _File],
+    same: set[str],
 ) -> list[str]:
     """Why these may not be two folders on two disks, each with its own files. That matters most of all, so it comes first."""
-    doubts = []
+    doubts, (root_a, _), (root_b, _) = [], folder_a, folder_b
     if root_a.id != root_b.id and (
-        root_b.name in find_lookalike_roots(db, root_a) or _have_same_inodes(root_a, root_b, in_a, in_b, same)
+        root_b.name in find_lookalike_roots(db, root_a) or _are_same_files(folder_a, folder_b, in_a, in_b, same)
     ):
         doubts.append(
             "A and B are probably one and the same folder, reached in two ways, and not copies of each other. If you delete one "
@@ -227,8 +239,14 @@ def _doubts_about_two_folders(
     return doubts
 
 
-def _have_same_inodes(root_a: Root, root_b: Root, in_a: dict[str, _File], in_b: dict[str, _File], same: set[str]) -> bool:
-    """True if nearly all files that both have are the same on the disk. The rest of the two roots can be different."""
+def _are_same_files(
+    folder_a: tuple[Root, str], folder_b: tuple[Root, str], in_a: dict[str, _File], in_b: dict[str, _File], same: set[str]
+) -> bool:
+    """True if nearly all files that both have are the same on the disk. The rest of the two roots can be different.
+
+    Not if they were moved from one to the other: that is another doubt.
+    """
+    (root_a, path_a), (root_b, path_b) = folder_a, folder_b
 
     def is_one_file(path: str) -> bool:
         one, other = in_a[path], in_b[path]
@@ -237,8 +255,11 @@ def _have_same_inodes(root_a: Root, root_b: Root, in_a: dict[str, _File], in_b: 
         return one.inode == other.inode and one.mtime_ns // 1000 == other.mtime_ns // 1000  # as in lookalikes.py
 
     filled = [path for path in same if in_a[path].size != 0]
-    count = sum(map(is_one_file, filled))
-    return count > 0 and count >= MIN_SHARED_FRACTION * len(filled) and not is_on_another_disk(root_a, root_b)
+    shared = list(filter(is_one_file, filled))
+    if not shared or len(shared) < MIN_SHARED_FRACTION * len(filled) or is_on_another_disk(root_a, root_b):
+        return False
+    some = heapq.nsmallest(FILES_TO_LOOK_AT, shared)  # always the same ones
+    return not were_moved(root_a, root_b, [(put_into(path_a, path), put_into(path_b, path)) for path in some])
 
 
 def _doubts(db: sqlite3.Connection, *folders: tuple[Root, str, Location]) -> list[str]:

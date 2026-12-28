@@ -5,8 +5,8 @@ That matters, because each file would then count as its own backup. hashtrail ca
 that these are the same files, but there are signs for it:
 
 - Nearly all files have the same inode, content and modification time. A disk that was
-  cloned block by block looks the same. That can only be told apart as long as both disks are
-  connected to this computer.
+  cloned block by block looks the same, and so do two roots on one disk if the files were moved
+  from one to the other. That can only be told apart as long as both are connected to this computer.
 - One root is reached over SSH, the other one is on a network disk, and nearly all files are
   in the same places. Many NAS don't tell a Mac the real inode numbers of their files.
 - The folder of one root is now a symbolic link that leads into the other one. That happens if a
@@ -17,7 +17,7 @@ Empty files don't matter here: some disks (exFAT) have no fixed inode number for
 
 import os
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from hashtrail.catalog.database import about_one_moment
@@ -28,6 +28,7 @@ from hashtrail.mounted_disks import are_different_disks, is_on_network_disk
 from hashtrail.paths import join
 
 MIN_SHARED_FRACTION = 0.9  # of the smaller root's files
+FILES_TO_LOOK_AT = 50  # on the disk, to see whether they were moved
 
 # Disks and networks round modification times in different ways, FAT even to two seconds.
 MAX_TIME_DIFFERENCE_NS = 2 * 10**9
@@ -36,7 +37,10 @@ MAX_TIME_DIFFERENCE_NS = 2 * 10**9
 @about_one_moment
 def find_lookalike_roots(db: sqlite3.Connection, root: Root) -> list[str]:
     """Names of other roots that seem to contain the same files as `root`, not copies of them."""
-    same_inodes = [name for name in _roots_with_same_inodes(db, root) if not is_on_another_disk(require_root(db, name), root)]
+    same_inodes = []
+    for other in [require_root(db, name) for name in _roots_with_same_inodes(db, root)]:
+        if not is_on_another_disk(other, root) and not were_moved(root, other, _some_shared_files(db, root, other)):
+            same_inodes.append(other.name)
     same_places = _roots_with_same_places(db, root, find_possible_shares(db, root))
     return sorted({*same_inodes, *same_places, *_roots_behind_a_link(db, root)})
 
@@ -58,6 +62,17 @@ def find_lookalike_pairs(db: sqlite3.Connection, root_names: Sequence[str] = ())
 def is_on_another_disk(one: Root, other: Root) -> bool:
     """True if the folders of two roots are certainly on different disks, so that their files can't be the same."""
     return is_connected(one) and is_connected(other) and are_different_disks(one.path, other.path)
+
+
+def were_moved(one: Root, other: Root, files: Iterable[tuple[str, str]]) -> bool:
+    """True if files that two roots have in common were moved from one to the other: right now, none of them is in both.
+
+    `files` are some of them, as (path in the one, path in the other). False if nobody can tell.
+    """
+    if not is_connected(one) or not is_connected(other):
+        return False
+    found = {(os.path.lexists(one.path / path), os.path.lexists(other.path / other_path)) for path, other_path in files}
+    return (True, True) not in found and not found <= {(False, False)}
 
 
 def find_possible_shares(db: sqlite3.Connection, root: Root) -> list[Root]:
@@ -185,3 +200,22 @@ def _roots_with_same_inodes(db: sqlite3.Connection, root: Root) -> list[str]:
         for row in rows
         if row["shared"] >= MIN_SHARED_FRACTION * min(my_files, _count_files(db, row["id"]))
     ]
+
+
+def _some_shared_files(db: sqlite3.Connection, root: Root, other: Root) -> list[tuple[str, str]]:
+    """Files with the same inode, content and modification time in two roots, as (path in the root, path in the other one)."""
+    rows = db.execute(
+        """
+        SELECT my_folder.path AS folder, mine.name, other_folder.path AS other_folder, other.name AS other_name
+        FROM folder       AS my_folder
+        JOIN file_version AS mine         ON mine.folder_id = my_folder.id AND mine.removed_in_scan_id IS NULL
+        JOIN content      AS c            ON c.id = mine.content_id AND c.size IS NOT 0
+        JOIN file_version AS other        ON other.inode = mine.inode AND other.removed_in_scan_id IS NULL
+        JOIN folder       AS other_folder ON other_folder.id = other.folder_id
+        WHERE my_folder.root_id = :root_id AND other_folder.root_id = :other_id
+          AND other.content_id = mine.content_id AND other.mtime_ns / 1000 = mine.mtime_ns / 1000
+        LIMIT :limit
+        """,
+        {"root_id": root.id, "other_id": other.id, "limit": FILES_TO_LOOK_AT},
+    )
+    return [(join(row["folder"], row["name"]), join(row["other_folder"], row["other_name"])) for row in rows]

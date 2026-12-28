@@ -265,3 +265,32 @@ def test_only_disks_of_this_computer_are_certainly_different(tmp_path, monkeypat
     assert not are_different_disks(Path("/local1/a"), Path("/union/a"))  # shows the files of other disks once more
     monkeypatch.undo()
     assert not are_different_disks(tmp_path / "missing", tmp_path)
+
+
+@pytest.mark.parametrize("since_then", ["", "old is unplugged", "all files are deleted", "one file is in both"])
+def test_files_that_were_moved_to_another_root_do_not_make_it_the_same_folder(db, tmp_path, since_then):
+    """Both roots list nearly the same files with the same inode numbers. But if one looks there, each one is only in one place."""
+    files = {f"{number:02}.jpg": f"photo {number}" for number in range(20)}
+    old, new = tmp_path / "disks/old", tmp_path / "new"
+    write_files(old, files)
+    write_files(new, {"note.txt": "a note"})
+    scan_tree(db, old, "old")
+    for name in files:
+        (old / name).rename(new / name)
+    if since_then == "one file is in both":
+        os.link(new / "07.jpg", old / "07.jpg")
+    result = scan_tree(db, new, "new")
+    can_be_the_same = since_then == "one file is in both"
+    assert bool(result.notes) == can_be_the_same
+    if since_then == "old is unplugged":
+        unplug(old)
+        can_be_the_same = True  # nobody can look there
+    elif since_then == "all files are deleted":
+        for name in files:
+            (new / name).unlink()
+        can_be_the_same = True  # that says nothing
+    assert find_lookalike_roots(db, require_root(db, "old")) == (["new"] if can_be_the_same else [])
+    assert find_lookalike_roots(db, require_root(db, "new")) == (["old"] if can_be_the_same else [])
+    assert find_lookalike_pairs(db) == ([("new", "old")] if can_be_the_same else [])
+    doubts = compare_folders(db, require_root(db, "old"), "", require_root(db, "new"), "").doubts
+    assert doubts[0].startswith("A and B are probably one and the same folder" if can_be_the_same else "20 files of old were probably moved to new")
