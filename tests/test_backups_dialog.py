@@ -156,7 +156,7 @@ def test_going_back_to_a_backup(window, tmp_path, monkeypatch, errors):
     wait_for_quiet(window)
 
 
-@pytest.mark.parametrize("problem", ["damaged", "gone"])
+@pytest.mark.parametrize("problem", ["damaged", "gone", "empty"])
 @pytest.mark.parametrize("answer", ["Go back to it", "Quit", "Begin a new catalog"])
 def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_path, monkeypatch, errors, problem, answer):
     if problem == "damaged" and answer == "Begin a new catalog":
@@ -170,6 +170,8 @@ def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_pa
     (tmp_path / "catalog.db").write_bytes(b"x" * 10_000)
     if problem == "gone":
         (tmp_path / "catalog.db").unlink()
+    elif problem == "empty":  # e.g. after the disk was full
+        (tmp_path / "catalog.db").write_bytes(b"")
 
     def click(box):
         [button] = [button for button in box.buttons() if button.text() == answer]
@@ -184,7 +186,7 @@ def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_pa
         assert len(list_roots(db)) == (1 if answer == "Go back to it" else 0)
         db.close()
     else:
-        assert (tmp_path / "catalog.db").exists() == (problem == "damaged")
+        assert (tmp_path / "catalog.db").exists() == (problem != "gone")
     assert len(errors) == (problem == "damaged" and answer == "Go back to it")
 
 

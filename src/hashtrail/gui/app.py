@@ -48,10 +48,12 @@ def main(catalog_path: Path | None = None, request: Request | None = None) -> in
 
 def _prepare_catalog(catalog: Path) -> bool:
     """Look whether the catalog can be opened. If it is damaged or gone, but has backups, offer to go back to one. False: quit."""
-    if not catalog.exists():
+    is_empty = _is_empty(catalog)  # SQLite would take that for a new one, without a word
+    if is_empty or not catalog.exists():
         backups = find_backups(catalog)
         if backups:
-            text = f"There is no catalog at {catalog} anymore, but there are backups of it."
+            what = f"The catalog {catalog} is empty" if is_empty else f"There is no catalog at {catalog} anymore"
+            text = f"{what}, but there are backups of it."
             answer = _ask_about_backup(text, backups[0], other_choice="Begin a new catalog")
             return answer is not None and (answer == "other" or _go_back(catalog, backups[0]))
     try:
@@ -63,6 +65,13 @@ def _prepare_catalog(catalog: Path) -> bool:
         QMessageBox.critical(None, "hashtrail", text)
         return False
     return True
+
+
+def _is_empty(catalog: Path) -> bool:
+    """True if there is nothing in the file, e.g. after the disk was full. Not if the content is still in SQLite's second file."""
+    latest_changes = catalog.with_name(f"{catalog.name}-wal")
+    has_changes = latest_changes.exists() and latest_changes.stat().st_size > 0
+    return catalog.exists() and catalog.stat().st_size == 0 and not has_changes
 
 
 def _ask_about_backup(text: str, backup: Backup, other_choice: str = "") -> str | None:
