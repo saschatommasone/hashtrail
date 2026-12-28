@@ -216,6 +216,15 @@ def resolve_location(db: sqlite3.Connection, text: str) -> tuple[Root, str]:
     raise HashtrailError(f"{text} is not in any scanned folder. {describe_known_roots(db)}")
 
 
+def folder_outside(db: sqlite3.Connection, text: str) -> Path | None:
+    """The folder on this computer that is meant by `text`, if it isn't in the catalog. Else None: `resolve_location` knows it."""
+    root_name, colon, _ = text.partition(":")
+    if get_root(db, text) is not None or (colon and get_root(db, root_name) is not None):
+        return None
+    folder = path_as_on_disk(local_path(text))
+    return folder if folder.is_dir() and find_root_containing(db, folder) is None else None
+
+
 def _tidy_path(path: str) -> str:
     """The path of a file or folder in a root, without needless parts: "/a//b/./c/" is "a/b/c"."""
     path = posixpath.normpath(path.strip("/") or ".")

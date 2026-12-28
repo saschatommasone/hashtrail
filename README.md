@@ -12,6 +12,7 @@ every file (its SHA-256 hash) in a catalog. With that, it can answer:
   one. Also on disks that aren't connected right now.
 - **Can I delete this folder?** For every single file in it, hashtrail looks for a copy somewhere else, and checks
   on the disk that this copy is still there.
+- **Can I empty this memory card?** The same for a card or a USB stick that isn't in the catalog: its files are read right then.
 - **How do I get rid of the duplicates?** hashtrail lists the files of a folder that could go, each with the copy that stays, and writes a script for
   that. You look through it and run it yourself.
 - **What is still in the way?** If a folder has to stay because of a few files, hashtrail writes a script that copies them to another folder first.

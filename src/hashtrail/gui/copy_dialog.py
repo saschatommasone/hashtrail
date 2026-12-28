@@ -3,13 +3,14 @@
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.analysis.copying import CopyPlan, FileToCopy, folder_for_copies, plan_copying
+from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import PathLabel, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
-from hashtrail.scan.targets import resolve_location
+from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.units import format_size, plural
 
 MAX_ROWS = 2000  # more files than this are in the script, but not in the list
@@ -89,6 +90,7 @@ class CopyDialog(QDialog):
 
     def _look(self) -> None:
         folder_text, target, copy_roots = self._folder, self._target, [self._copy_root] if self._copy_root else []
+        known = self.session.outside_folder
         self.target_label.setText(target)
         if not target:
             self._search.drop()
@@ -96,6 +98,10 @@ class CopyDialog(QDialog):
             return
 
         def work(db, report_progress, should_stop) -> CopyPlan:  # runs in the background
+            path = folder_outside(db, folder_text)
+            if path is not None:
+                outside = read_outside_folder(db, path, known, should_stop=should_stop)
+                return plan_copying(db, outside.root, "", folder_for_copies(db, target), copy_roots, should_stop, outside)
             root, folder = resolve_location(db, folder_text)
             return plan_copying(db, root, folder, folder_for_copies(db, target), copy_roots, should_stop)
 

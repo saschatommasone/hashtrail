@@ -24,17 +24,19 @@ folders because of this answer, so it is careful:
   moved, and the scan that found its new name was stopped before it noted that the old one is gone.
 """
 
+import json
 import os
 import shlex
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
 
 from hashtrail.analysis.blind_spots import skipped_patterns
 from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck
 from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.catalog.database import about_one_moment, catalog_file
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
 from hashtrail.catalog.lookalikes import (
@@ -253,6 +255,37 @@ def check_coverage(
         _compare_with_disk(db, root, folder, files_by_folder, report, should_stop)
 
     copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks)
+    _find_copies(report, files_by_folder, lambda path: Location(root.name, root.path, path), copy_finder, should_stop)
+    return report
+
+
+@about_one_moment
+def check_outside_folder(
+    db: sqlite3.Connection, outside: OutsideFolder, copy_roots: Sequence[str] = (), should_stop: StopCheck = lambda: False
+) -> CoverageReport:
+    """The same for a folder that isn't in the catalog, and was read just now (see outside.py), e.g. a memory card."""
+    report = CoverageReport(
+        outside.place(),
+        last_scan=None,
+        unreadable=list(outside.unreadable),
+        own_catalog=_catalog_in(db, outside.root, "", look_at_disks=True),
+        checked_now=True,
+    )
+    files_by_folder = outside.files_with_contents(db)
+    contents = {file.content_id for files in files_by_folder.values() for file in files.values()}
+    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, contents=contents)
+    _find_copies(report, files_by_folder, outside.place, copy_finder, should_stop)
+    return report
+
+
+def _find_copies(
+    report: CoverageReport,
+    files_by_folder: Mapping[str, Mapping[str, CatalogFile]],
+    place_of: Callable[[str], Location],
+    copy_finder: "_CopyFinder",
+    should_stop: StopCheck,
+) -> None:
+    """Look for a copy of each file, and note in the report what was found."""
     copies_by_place: dict[str, list[Copy]] = defaultdict(list)
     for folder_path, files in files_by_folder.items():
         for file in files.values():
@@ -262,7 +295,7 @@ def check_coverage(
             report.total_bytes += file.size or 0
             if file.size == 0:
                 continue  # an empty file holds nothing that could be lost
-            where = Location(root.name, root.path, join(folder_path, file.name))
+            where = place_of(join(folder_path, file.name))
             copy, why_not = copy_finder.find_copy(file, where)
             if copy is not None:
                 copies_by_place[copy.root.name].append(copy)
@@ -272,7 +305,6 @@ def check_coverage(
     report.copy_places = [copy_finder.describe_place(copies) for copies in copies_by_place.values()]
     report.copy_places.sort(key=lambda place: -place.file_count)
     report.maybe_same_disk = sorted(copy_finder.maybe_same_disk)
-    return report
 
 
 def _catalog_in(db: sqlite3.Connection, root: Root, folder: str, look_at_disks: bool) -> str:
@@ -338,8 +370,15 @@ class _CopyFinder:
     """Finds copies outside of the folder that can be relied on."""
 
     def __init__(
-        self, db: sqlite3.Connection, root: Root, folder: str, copy_roots: Sequence[str], look_at_disks: bool
+        self,
+        db: sqlite3.Connection,
+        root: Root,
+        folder: str,
+        copy_roots: Sequence[str],
+        look_at_disks: bool,
+        contents: Collection[int] | None = None,
     ):
+        """`contents`: what is in the folder, if it isn't in the catalog."""
         self._db = db
         self._root = root
         self._only_named_roots = bool(copy_roots)
@@ -356,7 +395,7 @@ class _CopyFinder:
         self._disk = DiskCheck(
             db, path_as_on_disk(Location(root.name, root.path, folder).disk_path) if self._can_see_folder else None
         )
-        self._copies = self._copies_outside(folder)
+        self._copies = self._copies_outside(folder, contents)
 
     def find_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
         """A copy of the file (which is at `where`) that can be relied on. If there is none: None, and why (if known)."""
@@ -450,18 +489,21 @@ class _CopyFinder:
             return False
         return self._disk.are_hard_links(where, copy.location) or self._disk.are_on_different_disks(where, copy.location)
 
-    def _copies_outside(self, folder: str) -> dict[int, list[Copy]]:
+    def _copies_outside(self, folder: str, contents: Collection[int] | None) -> dict[int, list[Copy]]:
         """For each content in the folder: the files outside of the folder that have it too."""
+        content_in_folder = f"""
+            SELECT DISTINCT v.content_id
+            FROM file_version AS v
+            JOIN folder AS f ON f.id = v.folder_id
+            WHERE f.root_id = :root_id AND {within_folder("f.path")} AND v.removed_in_scan_id IS NULL
+        """
+        if contents is not None:
+            content_in_folder = "SELECT value AS content_id FROM json_each(:contents)"
         roots_by_id = {other.id: other for other in self._roots.values()}
         root_filter, root_params = named_list("copy_root", list(roots_by_id))
         rows = self._db.execute(
             f"""
-            WITH content_in_folder AS (
-                SELECT DISTINCT v.content_id
-                FROM file_version AS v
-                JOIN folder AS f ON f.id = v.folder_id
-                WHERE f.root_id = :root_id AND {within_folder("f.path")} AND v.removed_in_scan_id IS NULL
-            )
+            WITH content_in_folder AS ({content_in_folder})
             SELECT copy.id, copy.content_id, f.root_id, f.path AS folder, copy.name, c.size, copy.mtime_ns, copy.inode,
                    found.started_at AS found_at
             FROM content_in_folder
@@ -474,7 +516,7 @@ class _CopyFinder:
               AND f.root_id IN ({root_filter})
             ORDER BY copy.id
             """,
-            {"root_id": self._root.id, "folder": folder, **root_params},
+            {"root_id": self._root.id, "folder": folder, "contents": json.dumps(sorted(contents or ())), **root_params},
         )
         copies: dict[int, list[Copy]] = defaultdict(list)
         for row in rows:

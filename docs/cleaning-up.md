@@ -67,6 +67,18 @@ two scripts that clean up two folders in both directions do no harm: the second 
 hashtrail can't know whether a program needs a file in its place, e.g. a music player whose collection is a normal folder. So only clean up folders that
 you have filled yourself.
 
+## Can I empty this memory card?
+
+You don't have to add a card or a USB stick to the catalog, just to know whether all that is on it was copied. On the page "Backup check", "Can I delete a
+folder?", choose the card, or drag it there (or: `hashtrail covered /Volumes/CARD`). hashtrail reads its files right then, and stores nothing of that. The answer
+follows the same rules as for a scanned folder, see [What counts as a copy](#what-counts-as-a-copy).
+
+- Scan the folder with the copies first. Only what is in the catalog counts.
+- If something wasn't copied yet, "Copy these first…" (`hashtrail rescue /Volumes/CARD /Volumes/nas/Photos -o copy.sh`) makes
+  [a script for that](#when-a-few-files-have-to-be-copied-first). Run it, scan the folder with the copies, and check the card once more.
+- It is mostly fast: a file that has another size than all files in the catalog can't have a copy, so it isn't read.
+- To check the copies themselves, and not what the Mac remembers of them, eject the disk with the copies and connect it again before you scan it.
+
 ## A sorted folder and a heap
 
 You have sorted your photos into folders, but they are also still in a big folder with downloads. Then "Similar folders" says that all of the sorted folder is

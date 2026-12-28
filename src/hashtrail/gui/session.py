@@ -9,6 +9,7 @@ from typing import Any
 
 from PyQt6.QtCore import QDeadlineTimer, QObject, pyqtSignal
 
+from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.jobs import BackgroundJob, Work
@@ -39,6 +40,7 @@ class Session(QObject):
         self.catalog_path = catalog_path
         self._first_catalog = os.path.realpath(catalog_path)  # the one that the window was opened with
         self._running_jobs: set[BackgroundJob] = set()
+        self.outside_folder: OutsideFolder | None = None  # the last one that was read, e.g. a memory card, see analysis/outside.py
 
     @contextmanager
     def catalog(self) -> Iterator[sqlite3.Connection]:
@@ -135,7 +137,13 @@ class LatestSearch:
         self._session = session
         self._job: BackgroundJob | None = None
 
-    def start(self, work: Work, on_success: Callable[[Any], None], on_failure: Callable[[Exception], None]) -> None:
+    def start(
+        self,
+        work: Work,
+        on_success: Callable[[Any], None],
+        on_failure: Callable[[Exception], None],
+        on_progress: Callable[[Any], None] = lambda progress: None,
+    ) -> None:
         self.drop()
 
         def if_latest(callback: Callable[[Any], None]) -> Callable[[Any], None]:
@@ -146,7 +154,11 @@ class LatestSearch:
 
             return deliver
 
-        job = self._session.run_in_background(work, if_latest(on_success), if_latest(on_failure))
+        def show_progress(progress: Any) -> None:
+            if self._job is job:
+                on_progress(progress)
+
+        job = self._session.run_in_background(work, if_latest(on_success), if_latest(on_failure), show_progress)
         self._job = job
 
     def is_running(self) -> bool:

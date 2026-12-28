@@ -9,7 +9,7 @@ from pathlib import Path
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMenu, QMessageBox, QVBoxLayout, QWidget
 
-from hashtrail.analysis.locations import Location
+from hashtrail.analysis.locations import Location, PlaceOutside
 from hashtrail.catalog.roots import get_root, require_root
 from hashtrail.errors import HashtrailError
 from hashtrail.export import write_manifest_file
@@ -92,7 +92,7 @@ def show_on_disk(parent: QWidget, path: Path) -> None:
 def show_place(parent: QWidget, session: Session, place: Location) -> None:
     """The same for a place in the catalog. If it is on another machine, say so: here, another file can have the same path."""
     with session.catalog() as db:
-        root = get_root(db, place.root_name)
+        root = None if isinstance(place, PlaceOutside) else get_root(db, place.root_name)
     if root is not None and root.is_remote:
         QMessageBox.information(
             parent, "hashtrail", f"This is not on this computer, but on another machine ({root.host}). Its path there:\n\n{place.disk_path}"

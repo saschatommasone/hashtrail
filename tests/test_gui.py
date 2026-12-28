@@ -935,6 +935,31 @@ def test_places_are_drawn_with_a_bold_name(window, tmp_path):
         assert base_line == plain_base_line, (size, height)  # at the same height as the text in the other columns
 
 
+def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "data", {"P/1": "one", "P/2": "two"})
+    scan_again(window)
+    write_files(tmp_path / "CARD", {"DCIM/1.JPG": "one", "DCIM/3.JPG": "new"})
+    card = str((tmp_path / "CARD").resolve())
+    tab, dialog = window.backup_check_page.folder_tab, window.copy_dialog
+    window.check_folder(card)
+    wait_for_quiet(window)
+    assert f"Don't delete {card}: 1 of its 2 files" in tab.verdict.text() and column_texts(tab.table) == [f"{card}/DCIM/3.JPG"]
+    assert tab.cleanup_button.isHidden() and not tab.copy_button.isHidden()
+    (tmp_path / "new").mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *arguments: str(tmp_path / "new"))
+    tab.copy_button.click()
+    dialog.target_button.click()
+    wait_for_quiet(window)
+    assert column_texts(dialog.table) == [f"{card}/DCIM/3.JPG"] and dialog.save_button.isEnabled()
+    dialog.close()
+    (tmp_path / "CARD/DCIM/3.JPG").unlink()
+    tab.check()
+    wait_for_quiet(window)
+    assert f"Everything in {card}" in tab.verdict.text() and tab.verdict.property("tone") == "good"
+    with window.session.catalog() as db:
+        assert [root.name for root in list_roots(db)] == ["data"]
+
+
 def test_folder_is_rebuilt_as_it_was(window, tmp_path, monkeypatch):
     write_files(tmp_path / "data", {"P/a": "one", "P/b": "two", "copy": "one"})
     scan_again(window)

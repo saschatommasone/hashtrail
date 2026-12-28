@@ -13,9 +13,10 @@ from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEd
 
 from hashtrail.analysis.backup_checks import LostContent, files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
-from hashtrail.analysis.coverage import CoverageReport, check_coverage
+from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
 from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.analysis.outside import OutsideFolder, ReadingProgress, read_outside_folder
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog, show_place
@@ -34,7 +35,7 @@ from hashtrail.gui.widgets import (
 from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.repair_script import save_script, what_next
-from hashtrail.scan.targets import resolve_location
+from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
 
@@ -101,9 +102,9 @@ class _CheckTab(QWidget):
         if self.verdict.text():
             self._show(OUTDATED, "neutral")
 
-    def start_check(self, work: Work, on_success) -> None:
+    def start_check(self, work: Work, on_success, on_progress=lambda progress: None) -> None:
         self._show("Checking…", "neutral")
-        self._search.start(work, on_success, on_failure=lambda error: self._show(error_text(error), "bad"))
+        self._search.start(work, on_success, lambda error: self._show(error_text(error), "bad"), on_progress)
 
     def _show(
         self,
@@ -130,7 +131,7 @@ class _FolderTab(_CheckTab):
 
     def __init__(self, session: Session):
         self.folder = QLineEdit()
-        self.folder.setPlaceholderText("A scanned folder: choose it, drag it here, or type e.g. pool:old/2015")
+        self.folder.setPlaceholderText("Choose a folder or drag it here, also one that was never scanned, e.g. a memory card")
         self.folder.setClearButtonEnabled(True)
         choose_button = QPushButton("Choose folder…")
         self.copies_in = RootChoice(session, first_choice="anywhere", entry="in {}")
@@ -165,12 +166,27 @@ class _FolderTab(_CheckTab):
         if not text.strip():
             return
         copy_root = self.copies_in.value()
+        copy_roots, known = [copy_root] if copy_root else [], self.session.outside_folder
 
-        def work(db, report_progress, should_stop) -> CoverageReport:  # runs in the background
+        def work(db, report_progress, should_stop) -> tuple[CoverageReport, OutsideFolder | None]:  # runs in the background
+            path = folder_outside(db, text)
+            if path is not None:  # e.g. a memory card
+                outside = read_outside_folder(db, path, known, report_progress, should_stop)
+                return check_outside_folder(db, outside, copy_roots, should_stop), outside
             root, folder = resolve_location(db, text)
-            return check_coverage(db, root, folder, [copy_root] if copy_root else [], should_stop=should_stop)
+            return check_coverage(db, root, folder, copy_roots, should_stop=should_stop), None
 
-        self.start_check(work, lambda report: self._show_report(report, copy_root))
+        def show_progress(progress: ReadingProgress) -> None:
+            self.verdict.show_verdict(f"Reading its files: {format_size(progress.bytes_read)} of {format_size(progress.bytes_to_read)}…")
+
+        self.start_check(work, lambda answer: self._show_answer(*answer, copy_root), show_progress)
+
+    def _show_answer(self, report: CoverageReport, outside: OutsideFolder | None, copy_root: str) -> None:
+        if outside is not None:
+            self.session.outside_folder = outside  # so that its files aren't read again right after that
+        self._show_report(report, copy_root)
+        if outside is not None:
+            self.cleanup_button.hide()  # only possible in folders that the catalog knows
 
     def _show(self, *answer, **details) -> None:
         super()._show(*answer, **details)

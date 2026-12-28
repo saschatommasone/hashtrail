@@ -127,7 +127,9 @@ class PlacePainter(QStyledItemDelegate):
 
 
 def _split_place(text: str) -> tuple[str, str]:
-    """ "nas:Photos/2024" -> ("nas", ":Photos/2024")."""
+    """ "nas:Photos/2024" -> ("nas", ":Photos/2024"). A place that isn't in the catalog has no name."""
+    if text.startswith("/"):
+        return "", text
     name, colon, path = text.partition(":")
     return name, colon + path
 

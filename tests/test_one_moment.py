@@ -21,11 +21,12 @@ from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_co
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
-from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
+from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.analysis.rebuilding import folder_states, plan_rebuilding
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import find_wasteful_folders
@@ -108,9 +109,13 @@ def change_something(db: sqlite3.Connection, top: Path, rng: random.Random) -> N
 def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sqlite3.Connection], object]]:
     """Everything that people ask, with the roots as they were when they asked."""
     one, two = require_root(db, "one"), require_root(db, "two")
+    for number, text in enumerate(TEXTS):
+        write(top / f"card/{number}.txt", text)
+    card = read_outside_folder(db, top / "card")
     return {
         "covered": lambda db: check_coverage(db, one, "a"),
         "covered, catalog only": lambda db: check_coverage(db, one, "", look_at_disks=False),
+        "a memory card": lambda db: check_outside_folder(db, card),
         "cleanup": lambda db: plan_cleanup(db, one, "a", also_inside=True),
         "rescue": lambda db: plan_copying(db, one, "a", top / "target"),
         "states of a folder": lambda db: folder_states(db, two, ""),

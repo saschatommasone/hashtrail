@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Can I empty this memory card?** "Can I delete a folder?" (and `hashtrail covered`) works for folders that aren't in the catalog, too. Their files are read right
+  then, and nothing of that is stored. Before, you had to add every card first. "Copy these first…" and `hashtrail rescue` work there as well. See
+  [Can I empty this memory card?](docs/cleaning-up.md#can-i-empty-this-memory-card).
 - **Bring back a folder that is gone,** or as it was after an earlier scan: "Rebuild a folder…" on the page "Backup check", "Lost files" (or
   `hashtrail rebuild`) finds copies of its files on all disks, under any name, and makes a script that puts the folder together again. See
   [Bringing back a folder that is gone](docs/cleaning-up.md#bringing-back-a-folder-that-is-gone).

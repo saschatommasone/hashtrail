@@ -1,6 +1,7 @@
 """Commands that check whether data is safe: covered, rescue, unique, lost, rebuild and damaged."""
 
 import shlex
+import sqlite3
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -10,8 +11,9 @@ from hashtrail import rebuild_script, repair_script
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.copying import folder_for_copies, plan_copying
-from hashtrail.analysis.coverage import CoverageReport, check_coverage
+from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
+from hashtrail.analysis.outside import OutsideFolder, read_outside_folder
 from hashtrail.analysis.rebuilding import folder_states, fullest, plan_rebuilding
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.scans import resolve_scan_reference
@@ -19,8 +21,8 @@ from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
 from hashtrail.copy_script import save_script, what_next
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
-from hashtrail.scan.targets import resolve_location
+from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
+from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_count, format_size, parse_size, plural
 
@@ -34,7 +36,11 @@ VERDICT_COLORS = {"good": "green", "neutral": "yellow", "bad": "red"}
 def covered(
     ctx: typer.Context,
     folder_text: Annotated[
-        str, typer.Argument(metavar="FOLDER", help="A scanned folder: ROOT:PATH (e.g. pool:old/2015) or a normal path.")
+        str,
+        typer.Argument(
+            metavar="FOLDER",
+            help="A scanned folder: ROOT:PATH (e.g. pool:old/2015) or a normal path. Or any other folder, e.g. a memory card: its files are read then.",
+        ),
     ],
     copies_in: Annotated[
         Optional[list[str]],
@@ -56,8 +62,12 @@ def covered(
     said about it. (With --catalog-only, 0 also means: according to the last scans.)
     """
     with catalog_connection(ctx) as db:
-        root, folder = resolve_location(db, folder_text)
-        report = check_coverage(db, root, folder, copies_in or [], look_at_disks=not catalog_only)
+        outside = _read_if_outside(db, folder_text)
+        if outside is not None:
+            report = check_outside_folder(db, outside, copies_in or [])
+        else:
+            root, folder = resolve_location(db, folder_text)
+            report = check_coverage(db, root, folder, copies_in or [], look_at_disks=not catalog_only)
 
     shown = report.uncovered[:limit] if limit else report.uncovered
     rows = [{"location": file.location.label, "size": file.size, "note": file.note} for file in shown]
@@ -70,6 +80,15 @@ def covered(
         raise typer.Exit(1)
     if not (report.was_checked_completely or catalog_only):
         raise typer.Exit(EXIT_CODE_NOT_SEEN_NOW)
+
+
+def _read_if_outside(db: sqlite3.Connection, text: str) -> OutsideFolder | None:
+    """What is in a folder that isn't in the catalog, e.g. on a memory card. None for the others."""
+    folder = folder_outside(db, text)
+    if folder is None:
+        return None
+    say_aside(f"{folder} isn't in the catalog. Its files are read now, but nothing of that is stored.", style="dim")
+    return read_outside_folder(db, folder)
 
 
 def _print_coverage(report: CoverageReport, rows: list[dict], columns: list[Column]) -> None:
@@ -107,8 +126,9 @@ def rescue(
     file, and compares each copy with the file, byte by byte.
     """
     with catalog_connection(ctx) as db:
-        root, folder = resolve_location(db, folder_text)
-        plan = plan_copying(db, root, folder, folder_for_copies(db, target), copies_in or [])
+        outside = _read_if_outside(db, folder_text)
+        root, folder = (outside.root, "") if outside is not None else resolve_location(db, folder_text)
+        plan = plan_copying(db, root, folder, folder_for_copies(db, target), copies_in or [], outside=outside)
     if output is not None:
         save_script(plan, output)
     shown = plan.files[:limit] if limit else plan.files

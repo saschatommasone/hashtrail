@@ -18,9 +18,10 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hashtrail.analysis.cleanup import refuse_what_cannot_be_looked_at
-from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.disk_check import DiskCheck, identity_of
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import current_files_by_folder
 from hashtrail.catalog.roots import Root, list_roots
@@ -82,22 +83,27 @@ def plan_copying(
     target: Path,
     copy_roots: Sequence[str] = (),
     should_stop: Callable[[], bool] = lambda: False,
+    outside: OutsideFolder | None = None,
 ) -> CopyPlan:
     """Find the files in `folder` (or below it) that exist nowhere else, and a place for each of them in `target`.
 
     `copy_roots` are the only roots whose copies count, as for `check_coverage`. If `should_stop` returns True,
-    ScanCancelled is raised.
+    ScanCancelled is raised. `outside`: the folder isn't in the catalog, and this is what is in it. Then `root` is `outside.root`.
     """
-    place = Location(root.name, root.path, folder)
+    place = outside.place() if outside else Location(root.name, root.path, folder)
     refuse_what_cannot_be_looked_at(place, root)
     target = path_as_on_disk(target)
     _refuse_target(target, place)
-    report = check_coverage(db, root, folder, copy_roots, should_stop=should_stop)
+    if outside:
+        report = check_outside_folder(db, outside, copy_roots, should_stop)
+    else:
+        report = check_coverage(db, root, folder, copy_roots, should_stop=should_stop)
 
     disk = DiskCheck(db, checked_folder=None)
+    # Without a hash, it wasn't read, because the catalog has nothing of its size. Then nobody knows whether two of them are the same.
     content_of = {
-        join(folder_path, name): file.sha256
-        for folder_path, files in current_files_by_folder(db, root.id, folder).items()
+        join(folder_path, name): file.sha256 or join(folder_path, name)
+        for folder_path, files in (outside.files if outside else current_files_by_folder(db, root.id, folder)).items()
         for name, file in files.items()
     }
     top = disk.place_of(place)
@@ -132,7 +138,9 @@ def plan_copying(
     if there_count:
         remarks.append(f"{plural(there_count, 'file is', 'files are')} in {target} already, but no scan has seen that yet.")
     unknown = len(report.changed_since_scan) + len(report.unreadable) + len(report.skipped)
-    if unknown:
+    if unknown and outside:
+        remarks.append(f"{plural(unknown, 'more file or folder', 'more files or folders')} can't be read, and can't be in this list.")
+    elif unknown:
         remarks.append(
             f"{plural(unknown, 'more file isn’t', 'more files aren’t')} in the catalog as {'it is' if unknown == 1 else 'they are'} now (new, "
             f"changed, not readable or skipped by scans), and can't be in this list. Scan {root.name} again, then make a new one."

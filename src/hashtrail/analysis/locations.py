@@ -35,6 +35,14 @@ class Location:
         return self.root_folder / self.path if self.path else self.root_folder
 
 
+class PlaceOutside(Location):
+    """A folder that isn't in the catalog, such as a memory card, or a file in it. `root_folder` is that folder."""
+
+    @property
+    def label(self) -> str:
+        return str(self.disk_path)
+
+
 @dataclass(frozen=True)
 class FileInfo:
     """A file in a report."""

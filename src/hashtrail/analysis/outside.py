@@ -1,0 +1,142 @@
+"""Reading a folder that isn't in the catalog, e.g. on a memory card, to compare it with the catalog. Nothing of that is stored.
+
+Before a card is emptied, somebody wants to know whether all that is on it was copied. To add every card as a root would be
+a nuisance: they all have the same name, and are empty right after that. So its files are read once, and coverage.py checks them
+like those of a root.
+
+A file can only have a copy if the catalog knows a content of the same size. So the others don't have to be read.
+"""
+
+import sqlite3
+from collections import deque
+from collections.abc import Callable, Iterator
+from concurrent.futures import Future
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from hashtrail.analysis.locations import PlaceOutside
+from hashtrail.catalog.files import CatalogFile
+from hashtrail.catalog.roots import Root, current_host, suggest_root_name
+from hashtrail.catalog.unreadable import SAME_NAME_REASON, UnreadablePath
+from hashtrail.errors import HashtrailError
+from hashtrail.paths import join
+from hashtrail.scan.excludes import ExcludeRules, own_files
+from hashtrail.scan.hashing import HashOutcome, LocalHasher
+from hashtrail.scan.listing import ObservedFile
+from hashtrail.scan.results import ScanCancelled
+from hashtrail.scan.walker import walk_folders
+
+UNKNOWN_CONTENT = -1  # instead of a content's id
+JOBS = 4  # files read at the same time
+FILES_WAITING = 64
+WAIT_SECONDS = 0.2
+
+
+@dataclass(frozen=True)
+class ReadingProgress:
+    bytes_read: int
+    bytes_to_read: int
+
+
+@dataclass
+class OutsideFolder:
+    """What is in a folder that isn't in the catalog."""
+
+    root: Root  # not in the catalog: it only stands for the folder
+    # Folder path -> name -> file. The hash is b"" if it wasn't read. Ids of contents aren't in here: the catalog can change after that.
+    files: dict[str, dict[str, CatalogFile]] = field(default_factory=dict)
+    unreadable: list[UnreadablePath] = field(default_factory=list)
+
+    def place(self, path: str = "") -> PlaceOutside:
+        return PlaceOutside(self.root.name, self.root.path, path)
+
+    def files_with_contents(self, db: sqlite3.Connection) -> dict[str, dict[str, CatalogFile]]:
+        """The files, with the ids that their contents have in the catalog right now."""
+
+        def with_content(file: CatalogFile) -> CatalogFile:
+            row = db.execute("SELECT id FROM content WHERE sha256 = ?", (file.sha256,)).fetchone() if file.sha256 else None
+            return replace(file, content_id=row[0] if row else UNKNOWN_CONTENT)
+
+        return {folder: {name: with_content(file) for name, file in files.items()} for folder, files in self.files.items()}
+
+
+def read_outside_folder(
+    db: sqlite3.Connection,
+    folder: Path,
+    known: OutsideFolder | None = None,
+    on_progress: Callable[[ReadingProgress], None] = lambda progress: None,
+    should_stop: Callable[[], bool] = lambda: False,
+) -> OutsideFolder:
+    """List the files of a folder, and read those that could have a copy in the catalog.
+
+    `known` is what was found in it a moment ago: files that look the same since then aren't read once more.
+    """
+    if not folder.is_dir():
+        raise HashtrailError(f"{folder} is not a folder. Is its disk connected?")
+    outside = OutsideFolder(Root(0, suggest_root_name(folder, ()), folder, current_host()))
+    sizes = {row[0] for row in db.execute("SELECT DISTINCT size FROM content")}
+    before = known.files if known is not None and known.root.path == folder else {}
+    to_read: deque[tuple[str, ObservedFile]] = deque()
+    bytes_to_read = 0
+    for listing in walk_folders(folder, "", ExcludeRules(), skip_files=own_files(db)):
+        if should_stop():
+            raise ScanCancelled("The check was cancelled.")
+        if listing.error is not None:
+            if listing.path == "":
+                raise HashtrailError(f"{folder} can't be read: {listing.error}.")
+            outside.unreadable.append(UnreadablePath(listing.path, listing.error))
+            continue
+        outside.unreadable += [UnreadablePath(join(listing.path, name), reason) for name, reason in listing.unreadable.items()]
+        files = outside.files.setdefault(listing.path, {})
+        for observed in listing.files:
+            if observed.name in files:
+                outside.unreadable.append(UnreadablePath(join(listing.path, observed.name), SAME_NAME_REASON))
+                continue
+            old = before.get(listing.path, {}).get(observed.name)
+            is_same = old is not None and (old.inode, old.size, old.mtime_ns) == observed.identity
+            sha256 = old.sha256 if is_same else b""
+            files[observed.name] = _file(observed, sha256)
+            if not sha256 and observed.size and observed.size in sizes:
+                to_read.append((listing.path, observed))
+                bytes_to_read += observed.size
+
+    hasher = LocalHasher(JOBS)
+    try:
+        for path, observed, outcome in _read(hasher, to_read, lambda: on_progress(ReadingProgress(hasher.bytes_read, bytes_to_read)), should_stop):
+            if outcome.sha256 is not None and (outcome.size, outcome.mtime_ns) == observed.size_and_time:
+                outside.files[path][observed.name] = _file(observed, outcome.sha256)
+            else:
+                del outside.files[path][observed.name]
+                if not outcome.vanished:
+                    outside.unreadable.append(UnreadablePath(join(path, observed.name), outcome.error or "changed while it was read"))
+    finally:
+        hasher.close()
+    if not outside.unreadable and not any(outside.files.values()):
+        raise HashtrailError(f"There are no files in {folder}.")
+    return outside
+
+
+def _read(
+    hasher: LocalHasher, to_read: deque[tuple[str, ObservedFile]], report: Callable[[], None], should_stop: Callable[[], bool]
+) -> Iterator[tuple[str, ObservedFile, HashOutcome]]:
+    """Read these files, a few at the same time."""
+    waiting: deque[tuple[str, ObservedFile, Future[HashOutcome]]] = deque()
+    while to_read or waiting:
+        while to_read and len(waiting) < FILES_WAITING:
+            path, file = to_read.popleft()
+            waiting.append((path, file, hasher.submit(file)))
+        path, file, future = waiting[0]
+        try:
+            outcome = future.result(timeout=WAIT_SECONDS)
+        except TimeoutError:
+            pass
+        else:
+            waiting.popleft()
+            yield path, file, outcome
+        report()
+        if should_stop():
+            raise ScanCancelled("The check was cancelled.")
+
+
+def _file(observed: ObservedFile, sha256: bytes) -> CatalogFile:
+    return CatalogFile(0, observed.name, UNKNOWN_CONTENT, sha256, observed.size, observed.mtime_ns, observed.inode, observed.links)
