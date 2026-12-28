@@ -219,11 +219,11 @@ class MainWindow(QMainWindow):
         about_action.setMenuRole(QAction.MenuRole.AboutRole)  # a Mac shows it in the menu with the name of the app
 
     def _show_notifications_state(self) -> None:
-        self.notifications_action.setChecked(notifications.are_on(self.session.catalog_path))
+        self.notifications_action.setChecked(notifications.are_on(self.first_catalog))
 
     def _switch_notifications(self) -> None:
         """If they are switched on, macOS shows one right away: then the user sees whether it allows that."""
-        catalog, is_on = self.session.catalog_path, self.notifications_action.isChecked()
+        catalog, is_on = self.first_catalog, self.notifications_action.isChecked()  # never a backup that is only looked at
 
         def work(db, report_progress, should_stop) -> bool:  # runs in the background
             notifications.switch(catalog, is_on)
@@ -392,7 +392,6 @@ class MainWindow(QMainWindow):
         self._show_catalog_name()
         self._show_last_backup()
         self.backups_action.setEnabled(not self.session.shows_other_catalog())
-        self._show_notifications_state()
         return True
 
     def _start_logging(self) -> None:

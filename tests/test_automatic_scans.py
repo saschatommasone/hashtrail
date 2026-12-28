@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox  # n
 
 from hashtrail import launch_agent, notifications  # noqa: E402
 from hashtrail.background_scans import scan_what_is_due  # noqa: E402
+from hashtrail.backups import back_up  # noqa: E402
 from hashtrail.catalog.database import open_catalog, save_copy  # noqa: E402
 from hashtrail.catalog.lock import catalog_lock  # noqa: E402
 from hashtrail.catalog.roots import (  # noqa: E402
@@ -31,9 +32,11 @@ from hashtrail.catalog.scans import list_scans  # noqa: E402
 from hashtrail.gui import automatic_backups, automatic_scans, automatic_scans_bar, main_window, scan_runner  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.pages import roots_page  # noqa: E402
+from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 from hashtrail.importing.manifest import import_manifests  # noqa: E402
 from hashtrail.remote import connection  # noqa: E402
 from hashtrail.scan import scanner  # noqa: E402
+from hashtrail.settings import notification_file_for  # noqa: E402
 
 from helpers import let_days_pass, scan_tree, sha256, write_files  # noqa: E402
 
@@ -202,6 +205,26 @@ def test_notifications_are_switched_in_the_menu(window, tmp_path, notified):
     action.trigger()
     wait_for_quiet(window)
     assert notifications.are_on(tmp_path / "catalog.db") and notified[0][0] == "This is how it looks"
+
+
+def test_switch_for_notifications_is_never_about_a_backup(window, tmp_path, notified, monkeypatch):
+    """Something in the folder of a backup would keep it from ever being deleted. And the user would still be disturbed."""
+    with window.session.catalog() as db:
+        backup = back_up(db)
+    window.open_catalog(backup.catalog)
+    window.notifications_action.trigger()
+    wait_for_quiet(window)
+    assert not notifications.are_on(tmp_path / "catalog.db") and not window.notifications_action.isChecked()
+    window.notifications_action.trigger()
+    monkeypatch.setattr(scan_runner, "is_somebody_looking", lambda: False)
+    window.roots_page.scans.run([ScanRequest(str(tmp_path / "missing"))])
+    wait_for_quiet(window)
+    assert "is not a folder" in card_text(window)
+    window.open_catalog(tmp_path / "catalog.db")
+    wait_for_quiet(window)
+    assert [title for title, _ in notified] == ["This is how it looks"]
+    assert not notification_file_for(backup.catalog).exists()
+    assert notifications.are_on(tmp_path / "catalog.db") and window.notifications_action.isChecked()
 
 
 def test_nothing_starts_by_itself_after_the_user_has_stopped_a_scan(window):

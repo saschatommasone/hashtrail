@@ -182,6 +182,8 @@ class ScanRunner(QObject):
 
     def _notify(self, tell: Callable[..., None], *news: object) -> None:
         """In the background, because macOS can take a moment. If something goes wrong with that, it doesn't matter."""
+        if self.session.shows_other_catalog():
+            return  # e.g. a backup. Whoever looks at that has started the scan, and nothing may be written next to it
         catalog, is_watched = self.session.catalog_path, is_somebody_looking()
         self.session.run_in_background(
             lambda db, report_progress, should_stop: tell(catalog, *news, is_watched),
