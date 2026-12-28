@@ -290,6 +290,26 @@ def test_folder_that_was_replaced_with_a_link_to_its_copy(db, tmp_path):
     assert not check_coverage(db, require_root(db, "pool"), "old").is_covered
 
 
+@pytest.mark.parametrize("has_inode_numbers", [True, False])
+def test_folder_that_was_moved_into_the_checked_one_and_replaced_with_a_link(db, tmp_path, monkeypatch, has_inode_numbers):
+    """Its files are there under both paths, with the same size and date. But each one is there only once."""
+    if not has_inode_numbers:
+        simulate_inodes(monkeypatch, lambda number: 0)
+    scan(db, tmp_path, "usb", {"old/a.jpg": "a", "b.jpg": "b", "c.jpg": "c"})
+    scan(db, tmp_path, "pool", {"photos/b.jpg": "b"})
+    (tmp_path / "usb/old").rename(tmp_path / "pool/photos/old")
+    (tmp_path / "usb/old").symlink_to(tmp_path / "pool/photos/old")
+    scan_tree(db, tmp_path / "pool", "pool")  # and the catalog doesn't know yet that it isn't on the other disk anymore
+    pool = require_root(db, "pool")
+    report = check_coverage(db, pool, "photos")
+    assert (labels(report.uncovered), report.covered_count) == (["pool:photos/old/a.jpg"], 1)
+    reason = "probably the same file, reached in another way, not a copy"
+    if not has_inode_numbers:
+        reason = "the copy is gone or has changed since the last scan"  # the next scan of the other disk will say so, too
+    assert report.uncovered[0].note == f"{reason}: usb:old/a.jpg"
+    assert [file.file.label for file in plan_cleanup(db, pool, "photos").files] == ["pool:photos/b.jpg"]
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
 def test_copy_that_could_not_be_read_anymore_is_no_copy(db, tmp_path):
     scan(db, tmp_path, "laptop", {"a.jpg": "a", "sub/b.jpg": "b", "c.jpg": "c"})

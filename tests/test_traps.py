@@ -26,8 +26,12 @@ from hashtrail.scan.scanner import scan_address
 
 from helpers import FIXED_MTIME, sha256, simulate_inodes
 
-# Each one is another small world. In the last two, two copies in the list of files that could go once vouched for each other.
-SEEDS = [*range(126), 15467, 17387]
+# Each one is another small world. The last ones are there for a reason:
+# - 742 and 1252: a file that was moved, and is still found through a link in its old place, would count as its own copy if nobody
+#   looked for links.
+# - 15467 and 17387: two copies in the list of files that could go once vouched for each other. Now, two checks prevent that, so the
+#   test only fails if both are broken: `_roots_behind_a_link` in lookalikes.py and `sort_out_copies_that_go` in cleanup.py.
+SEEDS = [*range(124), 742, 1252, 15467, 17387]
 TESTS = 8  # that share them
 NAMES = ("1", "2", "3", "new")
 
@@ -143,8 +147,11 @@ class World:
             shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
 
     def event_move_folder_and_leave_a_link(self) -> None:
+        """Only the new place is scanned after that. So the catalog says that the files are in both."""
         folder = self.rng.choice([folder for folder in self.folders() if folder not in self.disks])
-        folder.symlink_to(self._move_to_free_place(folder))
+        new_place = self._move_to_free_place(folder)
+        folder.symlink_to(new_place)
+        self._scan(new_place.parent, steps=10_000)
 
     def event_move_root_and_leave_a_link(self) -> None:
         folder = self.rng.choice([root.path for root in list_roots(self.db) if root.path not in self.disks])
