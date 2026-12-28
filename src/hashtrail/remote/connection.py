@@ -32,7 +32,7 @@ from hashtrail.scan.results import ScanCancelled
 log = structlog.get_logger(__name__)
 
 HELPER_SOURCE = (Path(__file__).parent / "helper.py").read_bytes()
-PROTOCOL = 5  # must match PROTOCOL in helper.py
+PROTOCOL = 6  # must match PROTOCOL in helper.py
 
 # What the other machine runs: read the helper's code from stdin (first its length in
 # bytes, on a line of its own), then run it. After that, stdin and stdout carry the
@@ -159,7 +159,7 @@ class RemoteConnection:
         self._pending_hashes: dict[int, Future[HashOutcome]] = {}
         self._next_hash_id = 0
         self._connection_lost = False
-        self._replies: queue.Queue = queue.Queue()  # answers to hello and realpath
+        self._replies: queue.Queue = queue.Queue()  # answers to hello, realpath and find_gone
         self._walk_messages: queue.Queue = queue.Queue()  # the folders of a running walk
         # What ssh and the other machine say, if there is no terminal to show it.
         self._error_output = None if settings.has_terminal else tempfile.TemporaryFile()
@@ -195,6 +195,11 @@ class RemoteConnection:
     def has_content(self, path: str) -> bool:
         """False if the folder isn't there, or is empty (see helper.py)."""
         return self._ask_about(path)["has_content"]
+
+    def find_gone(self, root_folder: PurePosixPath, paths: Sequence[str]) -> list[str]:
+        """Which of these files in the root are certainly not there anymore (see helper.py)."""
+        self._send({"command": "find_gone", "root": str(root_folder), "paths": list(paths)})
+        return self._next_reply()["paths"]
 
     def _ask_about(self, path: str) -> dict:
         self._send({"command": "realpath", "path": path})

@@ -28,6 +28,9 @@ deleted file to a new one. So hashtrail only relies on that if no other file has
 fractions of a second or the file still has its name. Otherwise it reads the file. This matters e.g. for uncompressed photos of a burst: they all have
 the same size, and were taken in the same second.
 
+If only a part of a root is scanned, and there is a file in it that was in another part before, hashtrail also looks whether it is still there. So a file
+that was moved isn't in the catalog twice, as if there were two copies.
+
 ## Versions
 
 The catalog is a SQLite file. Every version of a file is one row, valid from the scan that first saw it until the scan that no longer saw it

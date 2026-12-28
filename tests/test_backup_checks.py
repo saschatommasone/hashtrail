@@ -21,7 +21,6 @@ from hashtrail.catalog.scans import list_scans
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
 from hashtrail.scan.excludes import ExcludeRules
-from hashtrail.scan.results import ScanCancelled
 
 from helpers import (
     FIXED_MTIME,
@@ -234,17 +233,12 @@ def test_symbolic_link_into_the_folder_is_no_copy(db, tmp_path):
     assert not check_coverage(db, require_root(db, "a"), "old").is_covered
 
 
-def test_moved_file_is_not_its_own_copy_after_a_stopped_scan(db, tmp_path):
+def test_moved_file_that_is_listed_in_both_places_is_not_its_own_copy(db, tmp_path):
     scan(db, tmp_path, "pool", {"old/x.txt": "x"})
     folder = tmp_path / "pool"
     (folder / "old").rename(folder / "new")
-
-    def moved_file_is_stored() -> bool:
-        return db.execute("SELECT COUNT(*) FROM file_version").fetchone()[0] == 2
-
-    with pytest.raises(ScanCancelled):  # before it could note that the old name is gone
-        scan_tree(db, folder, "pool", should_stop=moved_file_is_stored)
-
+    scan_tree(db, folder, "pool", allow_mass_removal=True)
+    db.execute("UPDATE file_version SET removed_in_scan_id = NULL")  # as version 1.0.0 left it if the scan was stopped
     report = check_coverage(db, require_root(db, "pool"), "new", look_at_disks=False)
     assert [file.note for file in report.uncovered] == ["the same file under another name, not a copy: pool:old/x.txt"]
 

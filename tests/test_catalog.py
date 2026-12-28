@@ -161,7 +161,7 @@ def test_versions_are_current_until_removed(db):
     assert root_summaries(db)[0]["files"] == 1
 
     # Same inode, size and mtime: that seems to be the same file.
-    assert files.find_same_file(db, root.id, 42, 5, 111) == [(current["a.jpg"].version_id, "a.jpg", HASH_A)]
+    assert files.find_same_file(db, root.id, 42, 5, 111) == [(current["a.jpg"].version_id, "photos", "a.jpg", HASH_A)]
     assert files.find_same_file(db, root.id, 42, 5, 222) == []
 
     second_scan = scans.start_scan(db, root.id, "", "scan", "/mnt/pool", "2026-01-02T00:00:00+00:00")

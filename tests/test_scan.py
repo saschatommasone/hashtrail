@@ -11,6 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from hashtrail.analysis.duplicates import find_duplicates
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import list_roots, require_root
 from hashtrail.catalog.scans import ABORTED, list_scans
@@ -166,6 +167,77 @@ def test_subtree_scan_only_changes_that_part(db, tree):
     state = catalog_state(db, "test")
     assert "a.txt" in state  # outside the scanned part, so not looked at
     assert "photos/b.jpg" not in state
+
+
+def test_moved_file_is_only_in_its_new_place_if_that_is_all_that_is_scanned(db, tree):
+    """In both places, it would look like two copies, and somebody could delete the only one that there is."""
+    give_own_times(tree)
+    scan_tree(db, tree)
+    (tree / "sub").mkdir()
+    (tree / "a.txt").rename(tree / "sub/a.txt")
+    (tree / "photos/2024/c.jpg").rename(tree / "photos/c.jpg")
+    stats = scan_address(db, str(tree / "sub")).stats
+    assert (stats.added, stats.moved, stats.removed, stats.files_hashed) == (1, 1, 1, 0)
+    assert catalog_state(db, "test").keys() == {"sub/a.txt", "photos/b.jpg", "photos/2024/c.jpg"}  # nobody has looked at the photos
+    assert catalog_state(db, "test", after_scan=1).keys() == {"a.txt", "photos/b.jpg", "photos/2024/c.jpg"}
+    assert find_duplicates(db) == []
+
+
+@pytest.mark.parametrize("why", ["hard link", "copy", "unreadable", "link to its new place", "link to its new folder", "odd name"])
+def test_file_outside_of_the_scanned_part_stays_in_the_catalog_unless_it_is_certainly_gone(db, tree, why):
+    give_own_times(tree)
+    scan_tree(db, tree)
+    (tree / "sub").mkdir()
+    photos = tree / "photos"
+    if why == "hard link":
+        os.link(photos / "b.jpg", tree / "sub/b.jpg")
+    elif why == "copy":
+        shutil.copy2(photos / "b.jpg", tree / "sub/b.jpg")
+    elif why == "unreadable":
+        (photos / "b.jpg").rename(tree / "sub/b.jpg")
+        photos.chmod(0)
+    elif why.startswith("link"):  # scans don't follow links, so for them, nothing is there
+        (photos / "b.jpg").rename(tree / "sub/b.jpg")
+        if why == "link to its new place":
+            (photos / "b.jpg").symlink_to(tree / "sub/b.jpg")
+        else:
+            shutil.rmtree(photos)
+            photos.symlink_to(tree / "sub")
+    else:  # a hard link whose name is written differently on the disks of Linux machines than in the catalog
+        (photos / "b.jpg").rename(photos / unicodedata.normalize("NFD", "ü.jpg"))
+        scan_tree(db, tree)
+        os.link(photos / unicodedata.normalize("NFD", "ü.jpg"), tree / "sub/b.jpg")
+    try:
+        scan_address(db, str(tree / "sub"))
+    finally:
+        photos.chmod(0o755)
+    is_gone = why.startswith("link") or (why == "unreadable" and os.geteuid() == 0)
+    state = catalog_state(db, "test")
+    assert "sub/b.jpg" in state and ("photos/b.jpg" not in state and "photos/ü.jpg" not in state) == is_gone
+
+
+def test_folder_whose_name_has_an_upper_case_letter_now(db, tree):
+    """On a Mac, its old path still leads to it. But it is only one folder."""
+    give_own_times(tree)
+    scan_tree(db, tree)
+    (tree / "photos").rename(tree / "for a moment")
+    (tree / "for a moment").rename(tree / "Photos")
+    scan_address(db, str(tree / "Photos"))
+    assert catalog_state(db, "test").keys() == {"a.txt", "Photos/b.jpg", "Photos/2024/c.jpg"}
+
+
+def test_stopped_scan_leaves_no_moved_file_in_two_places(db, tmp_path):
+    folder = tmp_path / "many"
+    write_files(folder, {f"old/file{number}.txt": f"content {number}" for number in range(50)})
+    scan_tree(db, folder)
+    (folder / "old").rename(folder / "new")
+    with pytest.raises(ScanCancelled):
+        scan_tree(db, folder, should_stop=lambda: version_count(db) >= 70)
+    state = catalog_state(db, "test")
+    assert len(state) == 50 and len({name for name in state if name.startswith("new/")}) >= 20
+    assert find_duplicates(db) == []
+    last = list_scans(db)[-1]
+    assert last["status"] == ABORTED and last["removed"] == last["moved"] == last["added"] >= 20
 
 
 class FakeHasher:

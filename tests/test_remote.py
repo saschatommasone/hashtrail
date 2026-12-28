@@ -207,6 +207,19 @@ def test_scan_over_ssh_finds_the_root_of_a_subfolder_on_the_same_machine_only(lo
     assert scan_address(db, str(folder / "sub")).root_name == "local"
 
 
+def test_moved_file_is_only_in_its_new_place_if_only_that_is_scanned_over_ssh(local_ssh, db, tmp_path):
+    folder = tmp_path.resolve() / "nas"
+    write_files(folder, {"a.txt": "alpha", "linked.txt": "linked", "old/1.txt": "one", "old/2.txt": "two", "new/x.txt": "x"})
+    give_own_times(folder)
+    scan_address(db, f"ssh://testhost{folder}", root_name="nas")
+    (folder / "a.txt").rename(folder / "new/a.txt")
+    os.link(folder / "linked.txt", folder / "new/linked.txt")
+    (folder / "old").rename(folder / "new/old")
+    stats = scan_address(db, f"ssh://testhost{folder}/new").stats
+    assert (stats.added, stats.moved, stats.removed, stats.files_hashed) == (4, 3, 3, 0)
+    assert catalog_state(db, "nas").keys() == {"linked.txt", "new/a.txt", "new/linked.txt", "new/old/1.txt", "new/old/2.txt", "new/x.txt"}
+
+
 def test_hard_links_are_read_once_over_ssh(local_ssh, db, tmp_path):
     write_files(tmp_path / "nas", {"a.txt": "alpha"})
     os.link(tmp_path / "nas/a.txt", tmp_path / "nas/b.txt")

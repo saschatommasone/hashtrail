@@ -33,7 +33,7 @@ from hashtrail.remote.connection import (
     is_ssh_address,
     parse_ssh_address,
 )
-from hashtrail.remote.helper import folder_is_gone, has_content
+from hashtrail.remote.helper import find_gone, folder_is_gone, has_content
 from hashtrail.scan.excludes import own_files, rules_for_root
 from hashtrail.scan.recorder import ProgressCallback, StopCheck, record_snapshot
 from hashtrail.scan.results import FolderIsGone, NoLongerDue, ScanResult
@@ -121,6 +121,7 @@ def scan_address(
                 is_new_place=target.is_relocated,
                 former_folder=target.former_folder,
                 is_still_there=lambda: has_content(folder),
+                find_gone=lambda paths: find_gone(str(target.root.path), paths),
                 download_to=folder if download else None,
                 **record_options,
             )
@@ -154,6 +155,7 @@ def scan_address(
                     is_new_place=target.is_relocated,
                     former_folder=target.former_folder,
                     is_still_there=lambda: remote.has_content(ssh_address.path),
+                    find_gone=lambda paths: remote.find_gone(target.root.path, paths),
                     **record_options,
                 )
         no_longer_readable = known_but_unreadable(db, target.root.id) - unreadable_before

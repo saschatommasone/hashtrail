@@ -9,17 +9,19 @@ It talks with hashtrail over stdin and stdout, one JSON object per line. hashtra
     {"command": "realpath", "path": "/volume1/photos"}
     {"command": "walk", "top": "/volume1/photos", "depth": 0, "excludes": ["@eaDir", ...], "jobs": 4}
     {"command": "hash", "id": 7, "path": "/volume1/photos/a.jpg"}
+    {"command": "find_gone", "root": "/volume1/photos", "paths": ["old/a.jpg", ...]}
     {"command": "quit"}
 
 and the helper answers:
 
-    {"type": "hello", "protocol": 5, "python": "3.11.2"}           when it starts
+    {"type": "hello", "protocol": 6, "python": "3.11.2"}           when it starts
     {"type": "realpath", "path": "/volume1/photos", "is_dir": true, "is_gone": false, "has_content": true}
     {"type": "folder", "path": "2019", "files": [["a.jpg", 123, 456, 789, 1], ...], "disk": "",
      "unreadable": [["b.jpg", "Permission denied"], ...]}           one per folder, then
     {"type": "walk_done"}                                           (or "walk_failed")
     {"type": "hash", "id": 7, "sha256": "ab12...", "size": 123, "mtime_ns": 456}
     {"type": "progress", "bytes_read": 1234567}                     now and then
+    {"type": "gone", "paths": ["old/a.jpg"]}                        those that a scan wouldn't find anymore
 
 Folder paths are relative to "top" and use "/". "top" lies "depth" folders below the folder of its
 root (0: it is the root's folder). A file is [name, size, modification time in nanoseconds, inode
@@ -43,7 +45,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-PROTOCOL = 5  # must match PROTOCOL in connection.py
+PROTOCOL = 6  # must match PROTOCOL in connection.py
 CHUNK_SIZE = 1024 * 1024
 REPORT_EVERY_SECONDS = 0.25
 # Folders in which disks appear when they are connected, and disappear again afterwards.
@@ -115,6 +117,8 @@ def main():
         elif command == "hash":
             hash_workers = hash_workers or ThreadPoolExecutor(max_workers=4)
             hash_workers.submit(send_hash, request, output, counter)
+        elif command == "find_gone":
+            output.send({"type": "gone", "paths": find_gone(request["root"], request["paths"])})
         elif command == "quit":
             break
     # Stop right away, even if files are still being read: nothing is ever written, so that's safe.
@@ -142,6 +146,59 @@ def folder_is_gone(path):
         return os.path.ismount(above) or bool(os.listdir(above))
     except OSError:
         return False
+
+
+def find_gone(root_folder, paths):
+    """Which of these files (paths as in the catalog) a scan of the root certainly wouldn't find anymore.
+
+    It looks at the names that are really in the folders, and doesn't follow symbolic links, like a scan. So a file is also gone if
+    only the case of a letter in its path was changed, or if it is only reached through a link, because its folder was moved.
+
+    Also used for the folders on hashtrail's own computer (scan/scanner.py).
+    """
+    known = {}  # path of a folder -> its subfolders {name: place on the disk}, and the names of its files. None: nobody knows
+
+    def look_into(folder):
+        if folder not in known:
+            place = root_folder
+            if folder:
+                above, _, name = folder.rpartition("/")
+                around = look_into(above)
+                place = around and around[0].get(name)
+                if place is None:
+                    known[folder] = around and ({}, set())  # it isn't there
+                    return known[folder]
+            known[folder] = names_in(place)
+        return known[folder]
+
+    gone = []
+    for path in paths:
+        folder, _, name = path.rpartition("/")
+        found = look_into(folder)
+        if found is not None and name not in found[1]:
+            gone.append(path)
+    return gone
+
+
+def names_in(folder):
+    """The subfolders {name: place on the disk} and the names of the files in a folder. Names are written as in the catalog.
+
+    None if the folder can't be opened.
+    """
+    subfolders, files = {}, set()
+    try:
+        with os.scandir(folder) as entries:
+            for entry in entries:
+                name = unicodedata.normalize("NFC", entry.name).encode("utf-8", "backslashreplace").decode("utf-8")
+                if entry.is_dir(follow_symlinks=False):
+                    subfolders[name] = entry.path
+                elif entry.is_file(follow_symlinks=False):
+                    files.add(name)
+    except (FileNotFoundError, NotADirectoryError):
+        return {}, set()
+    except OSError:
+        return None
+    return subfolders, files
 
 
 def has_content(folder):

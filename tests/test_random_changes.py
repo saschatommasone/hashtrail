@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 
 from hashtrail.analysis.changes import ADDED, MOVED, REMOVED, changes_between
+from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder
 from hashtrail.catalog.roots import require_root
 from hashtrail.paths import join
@@ -147,6 +148,43 @@ def test_catalog_equals_the_disk_while_the_root_changes(db, tmp_path, seed, monk
         assert require_root(db, "test").path == top
         for scan_id, state in history:
             assert catalog_state(db, "test", after_scan=scan_id) == state
+
+
+@pytest.mark.parametrize("part", range(6))
+def test_file_that_is_found_in_a_new_place_is_not_listed_where_it_is_gone(tmp_path, monkeypatch, part):
+    """Not even if only a part of the root is scanned, or if the scan is stopped: else, it would look like two copies."""
+    found_elsewhere = 0
+    for seed in range(part, 60, 6):
+        with contextlib.closing(open_catalog(tmp_path / f"{seed}.db")) as db, monkeypatch.context() as patch:
+            found_elsewhere += move_files_and_scan_parts(db, tmp_path.resolve() / f"world {seed}", random.Random(seed), patch)
+    assert found_elsewhere >= 4  # else, this test would say nothing
+
+
+def move_files_and_scan_parts(db: sqlite3.Connection, world: Path, rng: random.Random, monkeypatch) -> int:
+    """Returns how many files were found in a new place."""
+    disk = ReusingDisk(rng) if rng.random() < 0.5 else None
+    if disk:
+        simulate_inodes(monkeypatch, disk.number_of)
+    write_files(world / "stable", {f"{number}.txt": f"stable {number}" for number in range(12)})
+    found_elsewhere = 0
+    for step in range(8):
+        for _ in range(rng.randint(1, 6)):
+            change_without_new_times(rng, world, keep=world / "stable")
+            if disk:
+                disk.notice_changes(world)
+        known = current_versions(db) if step else {}
+        part = rng.choice([Path(folder) for folder, _, _ in os.walk(world)]) if step else world
+        moments_left = iter(range(rng.choice([10, 30, 10_000, 10_000]) if step else 10_000))
+        with contextlib.suppress(ScanCancelled):
+            scan_tree(db, part, allow_mass_removal=True, use_default_excludes=False, should_stop=lambda: next(moments_left, None) is None)
+        listed = current_versions(db)
+        for path in listed.keys() - known.keys():
+            identity = listed[path].inode, listed[path].mtime_ns, listed[path].sha256
+            for other, version in listed.items():
+                if other != path and (version.inode, version.mtime_ns, version.sha256) == identity:
+                    assert (world / other).is_file(), f"after step {step}, {path} is still listed as {other}, too"
+            found_elsewhere += any(identity == (version.inode, version.mtime_ns, version.sha256) for version in known.values())
+    return found_elsewhere
 
 
 def change_without_new_times(rng: random.Random, top: Path, keep: Path) -> None:

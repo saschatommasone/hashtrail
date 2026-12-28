@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import NamedTuple
 
 from hashtrail.catalog.sql import within_folder
+from hashtrail.paths import join
 
 
 @dataclass(frozen=True)
@@ -191,8 +192,13 @@ class KnownName(NamedTuple):
     """A current file in the catalog that seems to be a certain file on the disk."""
 
     version_id: int
+    folder: str
     name: str
     sha256: bytes
+
+    @property
+    def path(self) -> str:
+        return join(self.folder, self.name)
 
 
 def find_same_file(
@@ -204,7 +210,7 @@ def find_same_file(
     """
     rows = db.execute(
         """
-        SELECT v.id, v.name, c.sha256
+        SELECT v.id, f.path, v.name, c.sha256
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id
         JOIN content AS c ON c.id = v.content_id

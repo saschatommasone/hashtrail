@@ -13,7 +13,9 @@ three steps:
    Moved files are recognised by their inode and don't have to be read (see known_files.py), and
    a file with several names (hard links) is read only once. The inode also tells if a file was
    replaced by another one with the same size and modification time.
-3. Finish: the files that are gone are marked as removed.
+3. Finish: the files that are gone are marked as removed. For a moved file, that is done as soon as its new place is stored: if the
+   scan was stopped before the end, it would be in both places, like two copies. If only a part of the root is scanned, a file can
+   have come from another part. Then the disk is asked whether it is still there.
 
 With `verify`, every file goes on the to-do list. A file whose content changed although
 its size and modification time didn't is a "silent change": nobody saved it, so it may be
@@ -44,7 +46,7 @@ from hashtrail.paths import is_within, join, path_inside, put_into
 from hashtrail.scan.compare import FileToCheck, compare_folder
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.hashing import Hasher, HashOutcome, LocalHasher
-from hashtrail.scan.known_files import FEW_FILES, KnownFiles
+from hashtrail.scan.known_files import FEW_FILES, KnownFile, KnownFiles
 from hashtrail.scan.listing import FileIdentity, FolderListing, ObservedFile
 from hashtrail.scan.progress import ScanProgress
 from hashtrail.scan.results import (
@@ -100,6 +102,7 @@ def record_snapshot(
     is_new_place: bool = False,
     former_folder: str = "",
     is_still_there: Callable[[], bool] = lambda: True,
+    find_gone: Callable[[Sequence[str]], Iterable[str]] = lambda paths: (),
     download_to: Path | None = None,
 ) -> ScanResult:
     """Record a snapshot of `subtree` of `root` ("" = all of it) as a new scan.
@@ -123,6 +126,8 @@ def record_snapshot(
     a bigger folder. Until `before_reading` is called, the catalog's paths are still relative to it.
     `is_still_there` is asked at the end if files have disappeared or couldn't be read: whether the
     folder itself still exists. If it doesn't, its disk was probably unplugged, and the scan fails.
+    `find_gone` says which files of the root (their paths) are certainly not there anymore. It is asked about some outside of
+    `subtree` that seem to have been moved into it.
     `download_to` is the folder, if there can be files in the listings that are only in the cloud. Reading them
     downloads them, so there has to be enough space.
 
@@ -143,6 +148,7 @@ def record_snapshot(
         is_automatic=is_automatic,
         is_new_place=is_new_place,
         former_folder=former_folder,
+        find_gone=find_gone,
         on_progress=on_progress,
         should_stop=should_stop,
     )
@@ -271,6 +277,7 @@ class SnapshotRecorder:
         is_automatic: bool,
         is_new_place: bool,
         former_folder: str,
+        find_gone: Callable[[Sequence[str]], Iterable[str]],
         on_progress: ProgressCallback | None,
         should_stop: StopCheck | None,
     ):
@@ -287,6 +294,7 @@ class SnapshotRecorder:
         self._is_automatic = is_automatic
         self._is_new_place = is_new_place
         self._former_folder = former_folder
+        self._find_gone = find_gone
         self._on_progress = on_progress
         self._should_stop = should_stop
 
@@ -310,6 +318,8 @@ class SnapshotRecorder:
 
         # For each file that was found under a new name: the versions with its former names.
         self._found_again: list[set[int]] = []
+        self._known_to_be_gone: set[int] = set()  # versions, also outside of the subtree; complete after looking
+        self._moved_away: set[int] = set()  # those of them that are marked as removed already
 
         # Used while reading: files being hashed, in the order in which they are stored.
         self._hasher = hasher
@@ -334,6 +344,7 @@ class SnapshotRecorder:
         self._plan_reading()
         self._note_vanished_folders()
         self._refuse_mass_removal()
+        self._known_to_be_gone.update(self._removed_version_ids)
 
     def _look_at_folder(self, listing: FolderListing) -> None:
         if listing.error is not None:
@@ -393,6 +404,7 @@ class SnapshotRecorder:
             if item.known_sha256 is None and not item.check.is_still_there  # (it is, if it is only verified)
         ]
         known_files = self._known_files.recognise([to_check[place].check.observed for place in places], self._keep_going)
+        self._look_for_them_elsewhere(known_files.values())
         for index, known_file in known_files.items():
             place = places[index]
             self._explained_version_ids.update(name.version_id for name in known_file.other_names)
@@ -402,6 +414,13 @@ class SnapshotRecorder:
             to_check[place] = replace(
                 to_check[place], other_names=known_file.other_names, **{what_for: known_file.sha256}
             )
+
+    def _look_for_them_elsewhere(self, known_files: Iterable[KnownFile]) -> None:
+        """Find out which files were moved from another part of the root into the scanned one. Hard links are still there, too."""
+        names = (name for known_file in known_files for name in known_file.other_names)
+        outside = {name.path: name.version_id for name in names if not is_within(name.folder, self._subtree)}
+        if outside:
+            self._known_to_be_gone.update(outside[path] for path in self._find_gone(sorted(outside)))
 
     def _add_to_do(self, item: _FileToStore) -> None:
         observed = item.check.observed
@@ -597,6 +616,10 @@ class SnapshotRecorder:
             self._add_version(item.folder_path, observed, content_id)
             self.stats.modified += 1
             log.debug("file.modified", path=item.path)
+        old_places = {known.version_id for known in item.other_names if known.sha256 == sha256} & self._known_to_be_gone
+        if old_places:
+            catalog_files.mark_versions_removed(self._db, old_places, self._scan_id)
+            self._moved_away |= old_places
 
     def _add_version(self, folder_path: str, observed: ObservedFile, content_id: int) -> None:
         if folder_path not in self._folder_ids:
@@ -625,8 +648,7 @@ class SnapshotRecorder:
         """Record the removals and mark the scan as complete."""
         self._hasher.close()
         catalog_files.mark_versions_removed(self._db, self._removed_version_ids, self._scan_id)
-        self.stats.removed = len(self._removed_version_ids)
-        self.stats.moved = self._count_moved_files()
+        self._count_removed({*self._removed_version_ids, *self._moved_away})
         record_unreadable(self._db, self._root.id, self._subtree, self.unreadable, complete=True)
         own_patterns = list(self._excludes.own_patterns)  # names this scan has skipped, although they may matter
         self._finish_scan(scans.COMPLETE, {**asdict(self.stats), "own_patterns": own_patterns})
@@ -635,21 +657,20 @@ class SnapshotRecorder:
         origin = {"is_automatic": True} if self._is_automatic else {}
         scans.finish_scan(self._db, self._scan_id, status, {**stats, **origin})
 
-    def _count_moved_files(self) -> int:
-        """How many files disappeared from one place and were found again in another."""
-        removed = set(self._removed_version_ids)
-        moved_count = 0
+    def _count_removed(self, removed: set[int]) -> None:
+        """Note how many files are gone, and how many of these were found again in another place."""
+        self.stats.removed = len(removed)
+        self.stats.moved = 0
         for former_names in self._found_again:
             old_name = next((version_id for version_id in former_names if version_id in removed), None)
             if old_name is not None:
                 removed.remove(old_name)  # each old name explains only one new name
-                moved_count += 1
-        return moved_count
+                self.stats.moved += 1
 
     def abort(self, reason: str, was_cancelled: bool) -> None:
         """End the scan early, because something went wrong, or because somebody wanted that (`was_cancelled`).
 
-        Everything stored so far is kept, because it is all true. But no removals are
+        Everything stored so far is kept, because it is all true. But no more removals are
         recorded: a moved file could still be on the to-do list, and look lost.
         """
         self._hasher.close()
@@ -660,6 +681,7 @@ class SnapshotRecorder:
                 continue  # not read, or not to its end
             self._store_outcome(item, outcome)
         self._waiting.clear()
+        self._count_removed(set(self._moved_away))
         # If the root was said to be in a new place, it only is there as soon as something is read. Until then, it can be the
         # wrong folder: what is in there has nothing to do with the root.
         if not self._is_new_place or self._reading_since is not None:
