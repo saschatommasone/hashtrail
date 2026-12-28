@@ -49,9 +49,16 @@ def test_ssh_addresses():
     assert parse_ssh_address("ssh://me@nas:/photos") == parse_ssh_address("ssh://me@nas/photos")  # as for scp
     assert parse_ssh_address("ssh://[fe80::1]:22/x").ssh_arguments() == ["-p", "22", "fe80::1"]
 
-    for wrong in ("nas:/volume1", "ssh://nas", "ssh://nas:port/x", "http://nas/x", "ssh:///x", "ssh://-oProxyCommand=x/y", "ssh://[::1/x", "ssh://nas#1/x", "ssh://smb://nas/x"):
+    for wrong in ("nas:/volume1", "ssh://nas", "ssh://nas:port/x", "http://nas/x", "ssh:///x", "ssh://[::1/x", "ssh://nas#1/x", "ssh://smb://nas/x"):
         with pytest.raises(HashtrailError):
             parse_ssh_address(wrong)
+
+
+@pytest.mark.parametrize("host", ["-oProxyCommand=x", "@-oProxyCommand=x", "me@-oProxyCommand=x", "-l@nas", "-p:22", "@-F:22"])
+def test_address_can_never_become_an_option_of_ssh(host):
+    """The program ssh runs what is in some of its options. An address can come from somebody else, also in a catalog."""
+    with pytest.raises(HashtrailError, match="Not an SSH address"):
+        parse_ssh_address(f"ssh://{host}/photos")
 
 
 def test_helper_lists_folders_and_hashes_files(local_ssh, tmp_path):

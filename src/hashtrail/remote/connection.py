@@ -109,12 +109,12 @@ def parse_ssh_address(text: str) -> SshAddress:
         parts.port  # noqa: B018 (raises ValueError for a port that isn't a number)
     except ValueError:
         raise HashtrailError(problem) from None
-    # A host that starts with "-" would be taken for an option by the ssh command.
+    # A user or host that starts with "-" would be taken for an option by the ssh command, also in "ssh://@-x/photos".
     if (
         not is_ssh_address(text)
         or not parts.hostname
         or parts.netloc != netloc
-        or netloc.startswith("-")
+        or any(part.startswith("-") for part in netloc.split("@"))
         or not path
     ):
         raise HashtrailError(problem)
