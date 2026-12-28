@@ -1,6 +1,6 @@
 # Changelog
 
-## Not released yet
+## 1.1.0
 
 - **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the
   copy that stays, and writes a script that you look through and run yourself. hashtrail still deletes nothing. The script compares each file with its
