@@ -102,9 +102,25 @@ def test_name_of_a_root_that_no_file_can_have(db, tmp_path, root_name):
 def test_names_that_only_differ_in_case(db, tmp_path):
     scan(db, tmp_path, usb={"x/a.jpg": "1", "X2/A.JPG": "2"}, nas={})
     # Such names can come from a disk that tells them apart. Here, both files are made to want the same place.
-    names = copying._Names(tmp_path / "nas", "usb", lambda: False)
+    names = copying._Names(tmp_path / "nas", "usb", tmp_path / "usb", lambda: False)
     places = [names.find_free_one(tmp_path / "usb" / path, Path(wanted)) for path, wanted in (("x/a.jpg", "a.jpg"), ("X2/A.JPG", "A.JPG"))]
     assert [place.name for place in places] == ["a.jpg", "A (from usb).JPG"]
+
+
+def test_folders_that_cannot_hold_the_copies(db, tmp_path):
+    """Scans don't follow links, so nothing behind one would count as a copy. This one even leads back to the original."""
+    scan(db, tmp_path, usb={"old/old/a": "a", "old/link/b": "b", "old/file/c": "c", "old/file/sub/d": "d", "old/fine/e": "e"}, nas={"fine/x": "x"})
+    (tmp_path / "nas/link").symlink_to(tmp_path / "usb/old/link")
+    write_files(tmp_path / "nas", {"file": "a file, not a folder"})
+    assert pairs(plan(db, "usb:old", tmp_path / "nas")) == {
+        "old/old/a": "old/a",
+        "old/link/b": "link (from usb)/b",
+        "old/file/c": "file (from usb)/c",
+        "old/file/sub/d": "file (from usb)/sub/d",
+        "old/fine/e": "fine/e",
+    }
+    # Next to the folder itself: its subfolder "old" would become "old", so the copies would be deleted, too.
+    assert pairs(plan(db, "usb:old", tmp_path / "usb"))["old/old/a"] == "old (from usb)/a"
 
 
 def test_places_that_make_no_sense(db, tmp_path, monkeypatch):
@@ -116,6 +132,8 @@ def test_places_that_make_no_sense(db, tmp_path, monkeypatch):
     assert pairs(plan(db, "usb:old", tmp_path / "usb")) == {"old/x/a": "x/a"}  # next to it: that is fine
     with pytest.raises(HashtrailError, match="is not a folder"):
         plan(db, "usb:old", tmp_path / "missing")
+    with pytest.raises(HashtrailError, match="The catalog has no files in usb:missing"):
+        plan(db, "usb:missing", tmp_path / "nas")
     (tmp_path / "line\nbreak").mkdir()
     with pytest.raises(HashtrailError, match="line break"):
         plan(db, "usb:old", tmp_path / "line\nbreak")
@@ -287,7 +305,7 @@ def test_after_the_script_the_folder_can_go(db, tmp_path, seed):
             place.unlink()
         else:
             write_files(place.parent, {place.name: rng.choice(texts)})
-            set_mtime(place, FIXED_MTIME + rng.randrange(9))
+            set_mtime(place, FIXED_MTIME + 1 + rng.randrange(9))  # without a new time, only a verify would notice it
     before = files_in(tmp_path / "one") | {f"two/{path}": content for path, content in files_in(tmp_path / "two").items()}
     if made.files:
         save_script(made, tmp_path / "copy.sh")
@@ -298,10 +316,41 @@ def test_after_the_script_the_folder_can_go(db, tmp_path, seed):
     for root in ("one", "two"):
         scan_tree(db, tmp_path / root, root, allow_mass_removal=True)
     top = tmp_path / "one" / folder
-    if top.exists() and check_coverage(db, require_root(db, "one"), folder).is_covered:
+    if top.exists() and files_in(top) and check_coverage(db, require_root(db, "one"), folder).is_covered:
         contents = set(files_in(tmp_path / "one").values()) | set(files_in(tmp_path / "two").values())
         shutil.rmtree(top)
         assert set(files_in(tmp_path / "one").values() if top.parent.exists() and (tmp_path / "one").exists() else ()) | set(files_in(tmp_path / "two").values()) == contents
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_copying_really_helps(db, tmp_path, seed):
+    """If nothing changes in the meantime, the folder can go after the script and a scan, whatever is in the other folder."""
+    rng = random.Random(seed)
+    names = ["old/a", "old/old/b", "x/a", "x/y/b", "x/y/c.txt", "b", "y"]
+    write_files(tmp_path / "usb", {f"old/{name}": f"content {rng.randrange(9)}" for name in rng.sample(names, 5)})
+    write_files(tmp_path / "nas", {"always": "?"})
+    target = tmp_path / rng.choice(["usb", "nas", "nas"])
+    for name in rng.sample(["old", "old/old", "x", "x/y", "a", "b", "y"], 4):
+        place = target / name
+        if place.exists() or place.is_symlink() or place.parent.is_symlink() or not place.parent.is_dir() or target / "old" in place.parents:
+            continue
+        kind = rng.choice(["link", "dead link", "file", "folder"])
+        if kind == "folder":
+            write_files(place, {"b": "content 1"})
+        elif kind == "file":
+            write_files(target, {name: "content 2"})
+        else:
+            place.symlink_to(tmp_path / "usb/old" / (name if kind == "link" else "nowhere"))
+    for root in ("usb", "nas"):
+        scan_tree(db, tmp_path / root, root)
+    made = plan(db, "usb:old", target)
+    if made.files:
+        save_script(made, tmp_path / "copy.sh")
+        result = run(tmp_path / "copy.sh", shell=rng.choice(SHELLS))
+        assert result.returncode == 0 and ", 0 not copied" in result.stdout, result.stdout
+        scan_tree(db, target, target.name)
+    report = check_coverage(db, require_root(db, "usb"), "old")
+    assert report.is_covered, (report.verdict, report.remarks, pairs(made))
 
 
 def test_rescue_command(tmp_path):

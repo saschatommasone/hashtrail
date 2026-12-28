@@ -5,7 +5,7 @@ them, and says where in another folder they could go. hashtrail doesn't copy the
 
 - Of several files with the same content, one is copied: that is enough so that nothing gets lost.
 - They keep their places: "old/Letters/a.pdf" becomes "Letters/a.pdf" in the other folder. If there is another file with
-  this name, the copy gets a name of its own.
+  this name, the copy gets a name of its own. So does its folder, if there is a file or a link with the name of the folder.
 - After that, the copies only count when a scan has seen them. So before the folder is deleted, it has to be checked once
   more, and nothing relies on the script.
 """
@@ -13,7 +13,7 @@ them, and says where in another folder they could go. hashtrail doesn't copy the
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -100,7 +100,7 @@ def plan_copying(
     top = disk.place_of(place)
     files: list[FileToCopy] = []
     remarks = []
-    seen_contents, names = set(), _Names(target, root.name, should_stop)
+    seen_contents, names = set(), _Names(target, root.name, top, should_stop)
     same_count = there_count = 0
     odd_names: list[str] = []
     # What the catalog says about these isn't true anymore. If one of them stood for a content, another file that still has it
@@ -170,8 +170,13 @@ def _refuse_target(target: Path, folder: Location) -> None:
     if not fits_into_script(target):
         raise HashtrailError(f"There is a line break or the like in the name of {str(target)!r}. Please choose another folder.")
     top = path_as_on_disk(folder.disk_path)
-    if any(identity_of(parent) == identity_of(top) or _are_probably_one_folder(parent, top) for parent in (target, *target.parents)):
+    if any(_is_the_folder(parent, top) for parent in (target, *target.parents)):
         raise HashtrailError(f"{target} is in {folder.label} itself. The copies would be deleted together with it.")
+
+
+def _is_the_folder(place: Path, folder: Path) -> bool:
+    """True if a place is this folder, however it is reached."""
+    return identity_of(place) == identity_of(folder) or _are_probably_one_folder(place, folder)
 
 
 def _are_probably_one_folder(one: Path, other: Path) -> bool:
@@ -179,43 +184,69 @@ def _are_probably_one_folder(one: Path, other: Path) -> bool:
 
     That alone says nothing: the top folders of most shares have the same one.
     """
-    details, other_details = os.stat(one), os.stat(other)
-    if (details.st_ino, details.st_mtime_ns) != (other_details.st_ino, other_details.st_mtime_ns) or are_different_disks(one, other):
-        return False
     try:
+        details, other_details = os.stat(one), os.stat(other)
+        if (details.st_ino, details.st_mtime_ns) != (other_details.st_ino, other_details.st_mtime_ns) or are_different_disks(one, other):
+            return False
         return sorted(os.listdir(one)) == sorted(os.listdir(other))
-    except OSError:
+    except OSError:  # one of them isn't there, or can't be read
         return False
 
 
-def _name_with(addition: str, file: Path) -> str:
-    """The name of the file with something added before its ending. If that is too long for a disk, the name is shortened."""
-    stem = file.stem
-    while addition and len(stem) > 1 and len(os.fsencode(f"{stem}{addition}{file.suffix}")) > LONGEST_NAME:
+def _name_with(addition: str, name: str) -> str:
+    """The name of a file with something added before its ending. If that is too long for a disk, the name is shortened."""
+    stem, ending = os.path.splitext(name)
+    while len(stem) > 1 and len(os.fsencode(f"{stem}{addition}{ending}")) > LONGEST_NAME:
         stem = stem[:-1]
-    return f"{stem}{addition}{file.suffix}"
+    return f"{stem}{addition}{ending}"
 
 
 class _Names:
-    """Finds places for copies, so that no other file is in the way, and no two copies get the same name."""
+    """Finds places for copies, so that nothing else is in the way, and no two copies get the same name."""
 
-    def __init__(self, target: Path, root_name: str, should_stop: Callable[[], bool]):
-        self._target, self._should_stop = target, should_stop
+    def __init__(self, target: Path, root_name: str, original: Path, should_stop: Callable[[], bool]):
+        """`original` is the folder that the copies are made of."""
+        self._original, self._should_stop = original, should_stop
         self._origin = for_comment(root_name).replace("/", "-")[:LONGEST_ORIGIN]  # a root can be called "old/usb", but no file
-        self._taken: set[str] = set()
+        self._taken: set[str] = set()  # places of copies and of new folders
+        self._folders: dict[Path, Path] = {Path(): target}  # folder in the original, relative to it: where its copies go
 
     def find_free_one(self, source: Path, wanted: Path) -> Path | None:
         """The wanted place in the target folder, or a similar one. None if the file is there already."""
-        for number in range(1, 10_000):
-            addition = "" if number == 1 else f" (from {self._origin}{f' {number - 1}' if number > 2 else ''})"
-            place = self._target / wanted.with_name(_name_with(addition, wanted))
+        for place in self._similar_places(wanted):
             if os.path.lexists(place):
                 if place.is_file() and not place.is_symlink() and self._is_same(source, place):
                     return None
-            elif comparable(str(place)) not in self._taken:  # many disks don't tell "a.jpg" and "A.jpg" apart
-                self._taken.add(comparable(str(place)))
+            elif self._take(place):
                 return place
-        raise HashtrailError(f"There is no free name for {wanted} in {self._target}.")
+        raise HashtrailError(f"There is no free name for {wanted} in {self._folders[Path()]}.")
+
+    def _folder_for(self, wanted: Path) -> Path:
+        """The folder with this name, or, if it can't hold any copies, a similar one."""
+        if wanted not in self._folders:
+            self._folders[wanted] = next(filter(self._can_hold_copies, self._similar_places(wanted)))
+        return self._folders[wanted]
+
+    def _can_hold_copies(self, place: Path) -> bool:
+        """False if there is something else than a folder. Also for a link to one: scans don't follow links, so nothing behind it
+        counts as a copy, and it can lead back to the original. And the original itself can lie in the target folder.
+        """
+        if not os.path.lexists(place):
+            return self._take(place)
+        return place.is_dir() and not place.is_symlink() and not _is_the_folder(place, self._original)
+
+    def _similar_places(self, wanted: Path) -> Iterator[Path]:
+        """The place itself, then "a (from usb).jpg", "a (from usb 2).jpg", and so on."""
+        folder = self._folder_for(wanted.parent)
+        yield folder / wanted.name
+        for number in range(1, 10_000):
+            yield folder / _name_with(f" (from {self._origin}{f' {number}' if number > 1 else ''})", wanted.name)
+
+    def _take(self, place: Path) -> bool:
+        """False if something else gets this place already. Many disks don't tell "a.jpg" and "A.jpg" apart."""
+        is_free = comparable(str(place)) not in self._taken
+        self._taken.add(comparable(str(place)))
+        return is_free
 
     def _is_same(self, one: Path, other: Path) -> bool:
         if one.stat().st_size != other.stat().st_size or os.path.samefile(one, other):
