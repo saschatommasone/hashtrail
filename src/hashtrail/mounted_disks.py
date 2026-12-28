@@ -1,10 +1,17 @@
-"""On what kind of disk a folder is: the computer's own, one that is connected to it, or a network disk."""
+"""On what kind of disk a folder is: the computer's own, one that is connected to it, or a network disk. And on which one."""
 
 import os
+import plistlib
 import re
 import subprocess
+import sys
 import time
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
+from urllib.parse import urlsplit
+
+from hashtrail.remote.helper import PLACES_OF_DISKS
 
 NETWORK_FILE_SYSTEMS = {
     "smbfs", "cifs", "smb2", "smb3", "nfs", "nfs4", "afpfs", "webdav", "davfs", "ftp", "9p",
@@ -23,7 +30,9 @@ LOCAL_FILE_SYSTEMS = {
 SECONDS_TO_REMEMBER = 1.0
 
 _LINUX_LIST = Path("/proc/self/mounts")
-_MOUNT_LINE = re.compile(r".+? on (?P<place>/.*) \((?P<kind>[^,)]+).*\)")  # as the `mount` command of a Mac prints it
+_MOUNT_LINE = re.compile(r"(?P<source>.+?) on (?P<place>/.*) \((?P<kind>[^,)]+).*\)")  # as the `mount` command of a Mac prints it
+_LINUX_DEVICES = Path("/sys/class/block")
+_PLACES_WITH_USERS = ("/media", "/run/media")  # /media/USER/DISK
 
 
 def is_on_network_disk(folder: Path) -> bool:
@@ -62,6 +71,94 @@ def number_of_disk(folder: str) -> int | None:
         return None
 
 
+@dataclass(frozen=True)
+class DiskBehind:
+    """What would have to break so that a folder is gone: a disk with everything on it, or a whole NAS."""
+
+    key: str  # the same for all folders on it
+    name: str  # for people: "usb-disk", "nas"
+    is_this_computer: bool = False
+    is_machine: bool = False  # another one: a NAS or a server
+
+
+def disk_behind(folder: Path, is_there: bool) -> DiskBehind:
+    """The disk that a folder is on, as far as that can be found out.
+
+    Several volumes of one disk belong together, and so do all shares of a NAS. `is_there`: the folder can be looked at right now.
+    If not, only its path tells, e.g. "/Volumes/usb/Photos": then its disk may be the same as another one, and nobody knows.
+    """
+    place_in_name = _place_of_removable_disk(folder)
+    mounts = _mounts()
+    real_folder = Path(os.path.realpath(folder)) if is_there else folder
+    around = [mount for mount in mounts if real_folder.is_relative_to(mount[1])]
+    source, place, kind = max(around, key=lambda mount: len(Path(mount[1]).parts), default=("", "", ""))
+    if place_in_name is not None and not is_there and not Path(place).is_relative_to(place_in_name):
+        return DiskBehind(f"volume:{place_in_name}", place_in_name.name)
+    if not place:
+        number = number_of_disk(str(folder)) if is_there else None
+        return DiskBehind(f"path:{folder}" if number is None else f"number:{number}", folder.name or str(folder))
+    if kind in NETWORK_FILE_SYSTEMS:
+        host = machine_name(source)
+        return DiskBehind(f"machine:{host}", host, is_machine=True)
+    disk = _physical_disk(source)
+    if disk == _physical_disk(next((source for source, place, _ in mounts if place == "/"), "")):
+        return DiskBehind(f"disk:{disk}", "this computer", is_this_computer=True)
+    return DiskBehind(f"disk:{disk}", Path(place).name)
+
+
+def machine_name(address: str) -> str:
+    """The name of the machine in the address of a share, or in ssh://USER@HOST:PORT. One machine can have several names, though."""
+    if "//" in address:
+        host = urlsplit(address if "://" in address else f"smb:{address}").netloc.rpartition("@")[2]
+        host = host[: host.index("]") + 1] if host.startswith("[") and "]" in host else host.partition(":")[0]
+    else:  # nas:/volume1/photos
+        host = address.partition(":")[0].rpartition("@")[2]
+    return re.sub(r"(\._\w+\._tcp)?(\.local)?\.?$", "", host.lower()) or address
+
+
+def _place_of_removable_disk(folder: Path) -> Path | None:
+    """ "/Volumes/usb/Photos" -> "/Volumes/usb". None for folders that aren't in a place where disks appear."""
+    for top in map(Path, PLACES_OF_DISKS):
+        if folder.is_relative_to(top):
+            depth = len(top.parts) + (2 if str(top) in _PLACES_WITH_USERS and len(folder.parts) > len(top.parts) + 1 else 1)
+            return Path(*folder.parts[:depth]) if len(folder.parts) >= depth else None
+    return None
+
+
+def _physical_disk(device: str) -> str:
+    """The disk that a device belongs to: "/dev/disk4s2" -> "disk4". Two volumes on it break together."""
+    if not device.startswith("/dev/"):
+        return device.partition("/")[0] or device  # e.g. the name of a ZFS pool
+    if sys.platform == "darwin":
+        whole = re.sub(r"^/dev/(disk\d+).*", r"\1", device)
+        return _physical_disks_of_containers().get(whole, whole)
+    name = os.path.basename(os.path.realpath(device))
+    for _ in range(10):  # an encrypted disk, or one of LVM or RAID, lies on another one
+        below = sorted(path.name for path in (_LINUX_DEVICES / name / "slaves").glob("*"))
+        if not below:
+            break
+        name = below[0]
+    place = Path(os.path.realpath(_LINUX_DEVICES / name))
+    return place.parent.name if (place / "partition").exists() else name
+
+
+def _physical_disks_of_containers() -> dict[str, str]:
+    """On a Mac, the volumes of APFS are on a disk that only seems to exist, e.g. "disk3". Which real one is it on?"""
+    return _ask_diskutil(int(time.monotonic() // 60))
+
+
+@lru_cache(maxsize=1)
+def _ask_diskutil(minute: int) -> dict[str, str]:
+    """`minute`: the answer is remembered for a minute."""
+    try:
+        output = subprocess.run(["diskutil", "list", "-plist"], capture_output=True, timeout=10, check=True).stdout
+        disks = plistlib.loads(output)["AllDisksAndPartitions"]
+        stores = {disk["DeviceIdentifier"]: disk.get("APFSPhysicalStores") for disk in disks}
+        return {name: re.sub(r"s\d+$", "", store[0]["DeviceIdentifier"]) for name, store in stores.items() if store}
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, KeyError, ValueError):
+        return {}
+
+
 def _disk_of(folder: Path) -> tuple[str, str]:
     """The disk that a folder is on: (where it is mounted, kind of file system). ("", "") if that isn't known."""
     real_folder = Path(os.path.realpath(folder))
@@ -69,27 +166,32 @@ def _disk_of(folder: Path) -> tuple[str, str]:
     return max(disks_around, key=lambda disk: len(Path(disk[0]).parts), default=("", ""))  # the innermost one
 
 
-_remembered: tuple[float, list[tuple[str, str]]] = (float("-inf"), [])  # when the system was asked, and its answer
+_remembered: tuple[float, list[tuple[str, str, str]]] = (float("-inf"), [])  # when the system was asked, and its answer
 
 
 def _mounted_disks() -> list[tuple[str, str]]:
     """(folder where it is mounted, kind of file system) for every disk, as it was a moment ago at most."""
+    return [(place, kind) for _, place, kind in _mounts()]
+
+
+def _mounts() -> list[tuple[str, str, str]]:
+    """(device or share, folder where it is mounted, kind of file system)."""
     global _remembered
     if time.monotonic() - _remembered[0] >= SECONDS_TO_REMEMBER:
         _remembered = time.monotonic(), _ask_for_disks()
     return _remembered[1]
 
 
-def _ask_for_disks() -> list[tuple[str, str]]:
+def _ask_for_disks() -> list[tuple[str, str, str]]:
     if _LINUX_LIST.exists():
         lines = [line.split(" ") for line in _LINUX_LIST.read_text(errors="surrogateescape").splitlines()]
-        return [(_unescape(place), kind) for _, place, kind, *_ in lines]
+        return [(_unescape(source), _unescape(place), kind) for source, place, kind, *_ in lines]
     try:
         output = subprocess.run(["mount"], capture_output=True, text=True, errors="surrogateescape", timeout=10).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     matches = map(_MOUNT_LINE.fullmatch, output.splitlines())
-    return [(match["place"], match["kind"]) for match in matches if match]
+    return [(match["source"], match["place"], match["kind"]) for match in matches if match]
 
 
 def _unescape(place: str) -> str:

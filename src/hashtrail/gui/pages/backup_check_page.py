@@ -12,9 +12,10 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from hashtrail.analysis.backup_checks import LostContent, files_without_copy_in_other_roots, find_lost_contents
-from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
+from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses, doubts_about_places
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
+from hashtrail.analysis.disk_risks import DiskRisk, describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder, ReadingProgress, read_outside_folder
 from hashtrail.catalog.roots import require_root
@@ -37,7 +38,7 @@ from hashtrail.paths import location, split
 from hashtrail.repair_script import save_script, what_next
 from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.timestamps import format_local
-from hashtrail.units import format_size, plural
+from hashtrail.units import format_count, format_size, plural
 
 MAX_ROWS = 2000  # more files than this are counted, but not listed
 OUTDATED = "The catalog has changed since. Please check again."
@@ -52,17 +53,19 @@ class BackupCheckPage(QWidget):
             self,
             "Backup check",
             "Is your data safe? Check a folder before you delete it, look for files without a backup, and for files "
-            "that got lost or damaged.",
+            "that got lost or damaged. And what would be gone if a disk broke?",
         )
         self.folder_tab = _FolderTab(session)
         self.without_backup_tab = _WithoutBackupTab(session)
         self.lost_tab = _LostFilesTab(session)
         self.damaged_tab = _DamagedFilesTab(session)
+        self.disks_tab = _DisksTab(session)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.folder_tab, "Can I delete a folder?")
         self.tabs.addTab(self.without_backup_tab, "Files without backup")
         self.tabs.addTab(self.lost_tab, "Lost files")
         self.tabs.addTab(self.damaged_tab, "Damaged files")
+        self.tabs.addTab(self.disks_tab, "If a disk dies")
         layout.addWidget(self.tabs, stretch=1)
 
     def check_folder(self, folder: str | Path) -> None:
@@ -388,3 +391,64 @@ class _DamagedFilesTab(_CheckTab):
             what_it_does="replaces anything",
             what_next=what_next(report),
         )
+
+
+class _DisksTab(_CheckTab):
+    """What would be lost if a disk broke? The disks are above, and the files that are only on the selected one below."""
+
+    def __init__(self, session: Session):
+        self.check_button = primary_button("Check")
+        controls = row_of(QLabel("What exists only on one disk, and would be gone with it?"), None, self.check_button)
+        self.disks = DataTable(
+            [
+                Column("name", "Disk"),
+                Column("roots", "Roots on it"),
+                Column("only_here", "Only there", format_count, align_right=True),
+                Column("only_here_bytes", "Size", format_size, align_right=True),
+                Column("contents", "Contents on it", format_count, align_right=True),
+                Column("state", "State"),
+            ],
+            stretch=["roots"],
+        )
+        self.disks.setMaximumHeight(210)
+        self._files = LatestSearch(session)
+        columns = [Column("location", "Only there"), Column("size", "Size", format_size, align_right=True)]
+        super().__init__(session, controls, DataTable(columns, stretch=["location"], places=["location"]))
+        self.layout().insertWidget(self.layout().count() - 1, self.disks)
+        self.check_button.clicked.connect(self.check)
+        self.disks.itemSelectionChanged.connect(self._list_files)
+
+    def check(self) -> None:
+        def work(db, report_progress, should_stop) -> tuple[list[DiskRisk], list[str]]:  # runs in the background
+            risks = what_if_disks_die(db)
+            return risks, doubts_about_risks(db, risks) + doubts_about_places(db)
+
+        self.start_check(work, lambda answer: self._show_risks(*answer))
+
+    def _show(self, *answer, **details) -> None:
+        super()._show(*answer, **details)
+        self._files.drop()
+        self.disks.set_rows([])
+
+    def _show_risks(self, risks: list[DiskRisk], doubts: list[str]) -> None:
+        is_bad = any(risk.only_here for risk in risks)
+        self._show(describe_risks(risks), "bad" if is_bad else "neutral" if doubts or not risks else "good", doubts)
+        rows = [
+            {**vars(risk), "roots": ", ".join(risk.roots), "state": "" if risk.is_connected else "another machine" if risk.is_machine else "not connected"}
+            for risk in risks
+        ]
+        self.disks.set_rows(rows, keys=risks)
+        if is_bad:
+            self.disks.selectRow(0)
+
+    def _list_files(self) -> None:
+        risk: DiskRisk | None = self.disks.selected_key()
+        self.table.set_rows([])
+        if risk is None or not risk.only_here:
+            self._files.drop()
+            return
+
+        def show(files: list[FileInfo]) -> None:
+            self.table.set_rows([{"location": file.location.label, "size": file.size} for file in files], keys=[file.location for file in files])
+
+        self._files.start(lambda db, report_progress, should_stop: files_only_on(db, risk.name, MAX_ROWS), show, lambda error: self._show(error_text(error), "bad"))

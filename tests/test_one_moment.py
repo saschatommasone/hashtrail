@@ -23,6 +23,7 @@ from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
+from hashtrail.analysis.disk_risks import files_only_on, what_if_disks_die
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
@@ -112,6 +113,7 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
     for number, text in enumerate(TEXTS):
         write(top / f"card/{number}.txt", text)
     card = read_outside_folder(db, top / "card")
+    disk = what_if_disks_die(db)[0].name
     return {
         "covered": lambda db: check_coverage(db, one, "a"),
         "covered, catalog only": lambda db: check_coverage(db, one, "", look_at_disks=False),
@@ -121,6 +123,8 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "states of a folder": lambda db: folder_states(db, two, ""),
         "rebuild": lambda db: plan_rebuilding(db, two, "", top / "target"),
         "compare": lambda db: compare_folders(db, one, "", two, ""),
+        "what if a disk dies": lambda db: what_if_disks_die(db),
+        "what is only there": lambda db: files_only_on(db, disk),
         "unique": lambda db: files_without_copy_in_other_roots(db, one),
         "lost": lambda db: find_lost_contents(db),
         "damaged": lambda db: find_damaged_files(db),

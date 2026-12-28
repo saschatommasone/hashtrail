@@ -26,6 +26,7 @@ hashtrail covered /Volumes/CARD                 # the same for a folder that isn
 hashtrail cleanup usb:old                       # which of its files could go, because a copy stays elsewhere
 hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which you run yourself
 hashtrail rescue usb:old /Volumes/nas/old -o copy.sh   # a script that copies what exists only there, so that it can go
+hashtrail disks                                 # what if a disk dies: how much exists only there?
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
 hashtrail rebuild usb:Photos                    # the former states of a folder, also of one that is gone

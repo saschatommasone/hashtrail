@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **What if a disk dies?** The new tab "If a disk dies" on the page "Backup check" (or `hashtrail disks`) says for each disk, and each NAS, how much exists only
+  there. A copy in another root on the same disk doesn't count. See [What if a disk dies?](docs/cleaning-up.md#what-if-a-disk-dies).
 - **Can I empty this memory card?** "Can I delete a folder?" (and `hashtrail covered`) works for folders that aren't in the catalog, too. Their files are read right
   then, and nothing of that is stored. Before, you had to add every card first. "Copy these first…" and `hashtrail rescue` work there as well. See
   [Can I empty this memory card?](docs/cleaning-up.md#can-i-empty-this-memory-card).

@@ -25,11 +25,13 @@ from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QFont, QFontMetrics  # noqa
 from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox  # noqa: E402
 
 from hashtrail import __version__  # noqa: E402
+from hashtrail.analysis import disk_risks  # noqa: E402
 from hashtrail.catalog import roots  # noqa: E402
 from hashtrail.catalog.database import open_catalog  # noqa: E402
 from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noqa: E402
 from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
+from hashtrail.mounted_disks import DiskBehind  # noqa: E402
 from hashtrail.gui import app, dialogs, log_view, main_window, scan_runner, session  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
@@ -958,6 +960,26 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
     assert f"Everything in {card}" in tab.verdict.text() and tab.verdict.property("tone") == "good"
     with window.session.catalog() as db:
         assert [root.name for root in list_roots(db)] == ["data"]
+
+
+def test_what_would_be_gone_with_a_disk(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, f"disk {root.name}"))
+    write_files(tmp_path / "usb", {"1": "aaa", "2": "only here"})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "usb", "usb")
+    window.session.catalog_changed.emit()
+    tab = window.backup_check_page.disks_tab
+    window.show_page(window.backup_check_page)
+    window.backup_check_page.tabs.setCurrentWidget(tab)
+    tab.check()
+    wait_for_quiet(window)
+    assert set(column_texts(tab.disks)) == {"disk data", "disk usb"} and "2 disks hold something" in tab.verdict.text()
+    row = column_texts(tab.disks).index("disk usb")
+    tab.disks.selectRow(row)
+    wait_for_quiet(window)
+    assert set(column_texts(tab.table)) <= {"usb:1", "usb:2"} and "usb:2" in column_texts(tab.table)
+    window.session.catalog_changed.emit()
+    assert tab.disks.rowCount() == 0 and "Please check again" in tab.verdict.text()
 
 
 def test_folder_is_rebuilt_as_it_was(window, tmp_path, monkeypatch):

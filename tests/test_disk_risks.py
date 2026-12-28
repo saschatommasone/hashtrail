@@ -1,0 +1,197 @@
+"""Tests of what would be lost if a disk broke: which roots are on one disk, and what exists only there."""
+
+import json
+import os
+import plistlib
+import random
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from hashtrail import mounted_disks
+from hashtrail.analysis import disk_risks
+from hashtrail.analysis.disk_risks import describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
+from hashtrail.cli import app
+from hashtrail.errors import HashtrailError
+from hashtrail.importing.manifest import import_manifests
+from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name
+
+from helpers import scan_tree, sha256, unplug, write_files
+
+MOUNTS = [
+    ("/dev/disk3s1s1", "/", "apfs"),
+    ("/dev/disk3s5", "/System/Volumes/Data", "apfs"),
+    ("/dev/disk5s1", "/Volumes/usb", "apfs"),
+    ("/dev/disk5s2", "/Volumes/usb too", "apfs"),
+    ("/dev/disk4s3", "/Volumes/second part", "exfat"),
+    ("/dev/disk6s1", "/Volumes/stick", "msdos"),
+    ("//me@NAS._smb._tcp.local/photos", "/Volumes/photos", "smbfs"),
+    ("//me@nas.local/music", "/Volumes/music", "smbfs"),
+    ("other:/export", "/Volumes/nfs", "nfs"),
+]
+
+
+@pytest.fixture
+def mounts(monkeypatch):
+    monkeypatch.setattr(mounted_disks, "_ask_for_disks", lambda: MOUNTS)
+    monkeypatch.setattr(mounted_disks, "SECONDS_TO_REMEMBER", 0)
+    monkeypatch.setattr(mounted_disks, "_physical_disks_of_containers", lambda: {"disk3": "disk0", "disk5": "disk4"})
+    monkeypatch.setattr(mounted_disks.sys, "platform", "darwin")
+    monkeypatch.setattr(os.path, "realpath", str)
+
+
+def test_which_folders_are_on_one_disk(mounts):
+    def key(folder: str, is_there: bool = True) -> str:
+        return disk_behind(Path(folder), is_there).key
+
+    assert key("/Users/me") == key("/System/Volumes/Data/x") and disk_behind(Path("/Users/me"), True).is_this_computer
+    assert key("/Volumes/usb/a") == key("/Volumes/usb too/b") == key("/Volumes/second part") == "disk:disk4"  # three volumes of one disk
+    assert key("/Volumes/stick") == "disk:disk6" and disk_behind(Path("/Volumes/stick/x"), True).name == "stick"
+    assert key("/Volumes/photos/x") == key("/Volumes/music") == "machine:nas" != key("/Volumes/nfs")
+    # Not connected: only the name tells.
+    assert key("/Volumes/old/a", False) == key("/Volumes/old/b", False) == "volume:/Volumes/old" and disk_behind(Path("/Volumes/old/a"), False).name == "old"
+    assert key("/media/me/old/a", False) == "volume:/media/me/old" and key("/mnt/old/a", False) == "volume:/mnt/old"
+    assert key("/Volumes/usb/folder that is gone", False) == "disk:disk4"  # its disk is there
+
+
+def test_names_of_machines():
+    addresses = ["//me@NAS._smb._tcp.local/photos", "//nas.local/x", "nas:/volume1", "ssh://me@nas:22", "me@nas:/x", "smb://NAS/x"]
+    assert {machine_name(address) for address in addresses} == {"nas"}
+    assert machine_name("ssh://[fe80::1]:22") == "[fe80::1]" and machine_name("//DOMAIN;me@10.0.0.9/x") == "10.0.0.9"
+
+
+def test_answer_of_diskutil(monkeypatch):
+    disks = [
+        {"DeviceIdentifier": "disk0", "Partitions": [{"DeviceIdentifier": "disk0s2"}]},
+        {"DeviceIdentifier": "disk3", "APFSPhysicalStores": [{"DeviceIdentifier": "disk0s2"}], "APFSVolumes": []},
+    ]
+    monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps({"AllDisksAndPartitions": disks})))
+    assert mounted_disks._ask_diskutil(-1) == {"disk3": "disk0"}
+    monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=b"Unable to run"))
+    assert mounted_disks._ask_diskutil(-2) == {}
+
+
+def test_disks_of_linux(monkeypatch, tmp_path):
+    devices = tmp_path / "devices"
+    for disk in ("sda/sda1", "sda/sda2", "nvme0n1/nvme0n1p1", "dm-0/slaves"):
+        (devices / disk).mkdir(parents=True)
+        if "/s" not in disk[3:] or disk.startswith("sda"):
+            (devices / disk / "partition").write_text("1")
+    (tmp_path / "class").mkdir()
+    for place in ("sda", "sda/sda1", "sda/sda2", "nvme0n1", "nvme0n1/nvme0n1p1", "dm-0"):
+        (tmp_path / "class" / place.split("/")[-1]).symlink_to(devices / place)
+    (devices / "dm-0/slaves/sda2").symlink_to(devices / "sda/sda2")
+    monkeypatch.setattr(mounted_disks, "_LINUX_DEVICES", tmp_path / "class")
+    monkeypatch.setattr(mounted_disks.sys, "platform", "linux")
+    names = {device: mounted_disks._physical_disk(device) for device in ("/dev/sda1", "/dev/dm-0", "/dev/nvme0n1p1", "/dev/sda", "tank/photos")}
+    assert names == {"/dev/sda1": "sda", "/dev/dm-0": "sda", "/dev/nvme0n1p1": "nvme0n1", "/dev/sda": "sda", "tank/photos": "tank"}
+
+
+# --- what would be lost ------------------------------------------------------------------------
+
+
+@pytest.fixture
+def on_disk(monkeypatch) -> dict[str, str]:
+    """root name -> name of the disk that it is said to be on. The others are on a disk of their own."""
+    disks: dict[str, str] = {}
+
+    def behind(root) -> DiskBehind:
+        name = disks.get(root.name, f"disk of {root.name}")
+        return DiskBehind(name, name, is_machine=name.startswith("nas"))
+
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", behind)
+    return disks
+
+
+def scan(db, tmp_path: Path, **roots: dict[str, str]) -> None:
+    for name, files in roots.items():
+        write_files(tmp_path / name, files)
+        scan_tree(db, tmp_path / name, name)
+
+
+def losses(db) -> dict[str, tuple[int, int]]:
+    return {risk.name: (risk.only_here, risk.only_here_bytes) for risk in what_if_disks_die(db)}
+
+
+def test_copy_on_the_same_disk_is_no_backup(db, tmp_path, on_disk):
+    on_disk.update(photos="nas", copy="nas")
+    scan(db, tmp_path, photos={"a": "aa", "b": "bbb", "empty": ""}, copy={"a": "aa", "twice": "aa"}, usb={"b": "bbb", "c": "c"})
+    assert losses(db) == {"nas": (1, 2), "disk of usb": (1, 1)}
+    assert [file.location.label for file in files_only_on(db, "nas")] == ["photos:a", "copy:a", "copy:twice"]
+    assert len(files_only_on(db, "nas", limit=2)) == 2
+    risks = what_if_disks_die(db)
+    assert describe_risks(risks) == "2 disks hold something that exists nowhere else. The most is on nas: 1 content (2 B)."
+    assert (risks[0].roots, risks[0].contents, risks[0].is_connected) == (("copy", "photos"), 2, True) and doubts_about_risks(db, risks) == []
+    with pytest.raises(HashtrailError, match="no disk named 'x'. There is: disk of usb, nas"):
+        files_only_on(db, "x")
+    on_disk.update(photos="nas", copy="nas 2")
+    assert losses(db) == {"nas 2": (0, 0), "nas": (0, 0), "disk of usb": (1, 1)}
+    assert "one and the same machine under two names" in doubts_about_risks(db, what_if_disks_die(db))[0]
+
+
+def test_what_does_not_count_as_a_copy(db, tmp_path, on_disk):
+    scan(db, tmp_path, a={name: name for name in "1234"}, b={"@Recycle/2": "2"}, c={"3": "3"})
+    db.execute("UPDATE root SET excludes = '{}'")
+    (tmp_path / "list").write_text(f"{sha256('1').hex()}  /old/1\n")
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    db.execute("INSERT INTO unreadable SELECT id, '3', 'broken' FROM root WHERE name = 'c'")
+    assert losses(db)["disk of a"] == (4, 4) and "old" not in str(what_if_disks_die(db))
+
+
+def test_only_one_disk_and_none(db, tmp_path):
+    assert describe_risks(what_if_disks_die(db)) == "Nothing was scanned yet."
+    with pytest.raises(HashtrailError, match="Nothing was scanned yet"):
+        files_only_on(db, "x")
+    scan(db, tmp_path, a={"1": "1"}, b={"1": "1"})  # really on one disk
+    [risk] = what_if_disks_die(db)
+    assert set(risk.roots) == {"a", "b"} and "If that breaks, all of it is gone." in describe_risks([risk])
+
+
+def test_same_folder_reached_in_two_ways_is_one_disk(db, tmp_path, on_disk, monkeypatch):
+    scan(db, tmp_path, ssh={"1": "1"}, share={"1": "1"}, usb={"2": "2"})
+    monkeypatch.setattr(disk_risks, "find_lookalike_pairs", lambda db: [("share", "ssh")])
+    assert {risk.roots for risk in what_if_disks_die(db)} == {("share", "ssh"), ("usb",)}
+    assert losses(db)["disk of share"] == (1, 1)
+
+
+def test_disks_that_are_not_connected(db, tmp_path, on_disk):
+    (tmp_path / "disks").mkdir()
+    write_files(tmp_path / "disks/usb", {"1": "1", "2": "2"})
+    scan_tree(db, tmp_path / "disks/usb", "usb")
+    scan(db, tmp_path, a={"1": "1"})
+    unplug(tmp_path / "disks/usb")
+    risks = what_if_disks_die(db)
+    assert losses(db)["disk of usb"] == (1, 1) and [risk.is_connected for risk in risks if risk.name == "disk of usb"] == [False]
+    assert "not connected, so nobody can tell" in doubts_about_risks(db, risks)[0]
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_against_breaking_each_disk(db, tmp_path, on_disk, seed):
+    """Let each disk break, and see what is really gone."""
+    rng = random.Random(seed)
+    names = "abcdef"[: rng.randint(2, 6)]
+    files = {name: {str(number): f"content {rng.randrange(15)}" for number in range(rng.randint(1, 9))} for name in names}
+    on_disk.update({name: rng.choice(["x", "y", "z"]) for name in names})
+    scan(db, tmp_path, **files)
+    for risk in what_if_disks_die(db):
+        left = {text for name in names if on_disk[name] != risk.name for text in files[name].values()}
+        gone = {text for name in names if on_disk[name] == risk.name for text in files[name].values()} - left
+        assert (risk.only_here, risk.only_here_bytes) == (len(gone), sum(map(len, gone)))
+        listed = {file.location.label for file in files_only_on(db, risk.name)}
+        assert listed == {f"{name}:{path}" for name in names if on_disk[name] == risk.name for path, text in files[name].items() if text in gone}
+
+
+def test_command(tmp_path, on_disk):
+    def run(*arguments):
+        result = CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), *arguments], env={"COLUMNS": "250"})
+        assert result.exit_code == 0, result.output
+        return result.stdout
+
+    for name, files in {"a": {"1": "1", "2": "2"}, "b": {"1": "1"}}.items():
+        write_files(tmp_path / name, files)
+        run("scan", str(tmp_path / name))
+    assert "1 disk holds something that exists nowhere else" in run("disks") and "hashtrail disks 'disk of a'" in run("disks")
+    assert {row["disk"]: row["only_there"] for row in json.loads(run("disks", "-f", "json"))} == {"disk of a": 1, "disk of b": 0}
+    assert "a:2" in run("disks", "disk of a") and "Everything on disk of b also exists" in run("disks", "disk of b")

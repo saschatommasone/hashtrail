@@ -1,0 +1,184 @@
+"""What would be lost if a disk broke right now, or a whole NAS?
+
+`backup_checks.py` answers that for a root: a copy in any other root counts there, even if both are on the same disk. Here, all roots
+on one disk belong together, and all shares of one machine. For each of them, this counts the contents that exist nowhere else.
+
+These are numbers from the last scans. Which files count as copies is described in coverage.py. If two roots seem to be the same
+folder, reached in two ways, they count as one disk: together, they have one copy of each file, not two.
+"""
+
+import json
+import sqlite3
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+from hashtrail.analysis.backup_checks import folders_in_bins
+from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.lookalikes import find_lookalike_pairs
+from hashtrail.catalog.roots import Root, current_host, is_connected, is_gone, list_roots
+from hashtrail.catalog.unreadable import unreadable_version_ids
+from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name
+from hashtrail.paths import join
+from hashtrail.units import format_size, plural
+
+
+@dataclass(frozen=True)
+class DiskRisk:
+    """A disk (or another machine) with scanned folders, and what exists only there."""
+
+    name: str
+    roots: tuple[str, ...]
+    is_connected: bool  # at least one of its roots can be looked at right now
+    contents: int  # different contents on it, without empty files
+    only_here: int  # of these, how many exist on no other disk
+    only_here_bytes: int
+    is_machine: bool = False
+
+    @property
+    def loss(self) -> str:
+        """What would be gone, in words."""
+        if not self.only_here:
+            return "nothing"
+        return f"{plural(self.only_here, 'content')} ({format_size(self.only_here_bytes)})"
+
+
+@about_one_moment
+def what_if_disks_die(db: sqlite3.Connection) -> list[DiskRisk]:
+    """All disks, the one with the greatest loss first."""
+    disks = _disks(db)
+    rows = db.execute(
+        f"""
+        {_CONTENTS_BY_DISK}
+        SELECT p.disk, p.contents, COALESCE(o.contents, 0) AS only_here, COALESCE(o.bytes, 0) AS bytes
+        FROM (SELECT disk, COUNT(*) AS contents FROM place GROUP BY disk) AS p
+        LEFT JOIN (
+            SELECT disk, COUNT(*) AS contents, SUM(c.size) AS bytes FROM only_one JOIN content AS c ON c.id = content_id GROUP BY disk
+        ) AS o ON o.disk = p.disk
+        """,
+        _parameters(db, disks),
+    )
+    counts = {row["disk"]: row for row in rows}
+    risks = []
+    for number, (disk, roots) in enumerate(disks):
+        row = counts.get(number)
+        risks.append(
+            DiskRisk(
+                disk.name,
+                tuple(root.name for root in roots),
+                any(map(is_connected, roots)),
+                row["contents"] if row else 0,
+                row["only_here"] if row else 0,
+                row["bytes"] if row else 0,
+                disk.is_machine,
+            )
+        )
+    return sorted(risks, key=lambda risk: (-risk.only_here_bytes, -risk.only_here, risk.name))
+
+
+@about_one_moment
+def files_only_on(db: sqlite3.Connection, disk_name: str, limit: int = 0) -> list[FileInfo]:
+    """The files whose content exists only on this disk, the biggest first. Of several with the same content, all are listed."""
+    disks = _disks(db)
+    number = next((number for number, (disk, _) in enumerate(disks) if disk.name == disk_name), None)
+    if number is None:
+        names = ", ".join(sorted(disk.name for disk, _ in disks))
+        raise HashtrailError(f"There is no disk named {disk_name!r}. There is: {names}." if disks else "Nothing was scanned yet.")
+    roots = {root.id: root for root in disks[number][1]}
+    rows = db.execute(
+        f"""
+        {_CONTENTS_BY_DISK}
+        SELECT f.root_id, f.path AS folder, v.name, c.size
+        FROM only_one AS o
+        JOIN file_version AS v ON v.content_id = o.content_id AND v.removed_in_scan_id IS NULL
+        JOIN folder       AS f ON f.id = v.folder_id AND f.root_id IN (SELECT value FROM json_each(:roots))
+        JOIN content      AS c ON c.id = v.content_id
+        WHERE o.disk = :disk
+        ORDER BY c.size DESC, f.root_id, f.path, v.name
+        LIMIT :limit
+        """,
+        {**_parameters(db, disks), "disk": number, "roots": json.dumps(list(roots)), "limit": limit or -1},
+    )
+    return [FileInfo(Location(roots[row["root_id"]].name, roots[row["root_id"]].path, join(row["folder"], row["name"])), row["size"]) for row in rows]
+
+
+def describe_risks(risks: Sequence[DiskRisk]) -> str:
+    """The answer in one sentence."""
+    if not risks:
+        return "Nothing was scanned yet."
+    if len(risks) == 1:
+        return f"Everything that was scanned is on {risks[0].name}. If that breaks, all of it is gone."
+    at_risk = [risk for risk in risks if risk.only_here]
+    if not at_risk:
+        return "Whichever disk breaks: everything on it also exists on another one."
+    return f"{plural(len(at_risk), 'disk holds', 'disks hold')} something that exists nowhere else. The most is on {at_risk[0].name}: {at_risk[0].loss}."
+
+
+def doubts_about_risks(db: sqlite3.Connection, risks: Sequence[DiskRisk]) -> list[str]:
+    """Why the disks may be other ones than it seems."""
+    doubts = []
+    machines = [risk.name for risk in risks if risk.is_machine]
+    if len(machines) > 1:
+        doubts.append(f"If some of these are one and the same machine under two names, their files are no copies of each other: {', '.join(machines)}.")
+    away = [risk.name for risk in risks if not risk.is_connected and not risk.is_machine]
+    if away and len(risks) > 1:
+        doubts.append(f"{'This disk is' if len(away) == 1 else 'These disks are'} not connected, so nobody can tell whether it is one of the others, with another name: {', '.join(away)}.")
+    return doubts
+
+
+# `place`: for each content, the disks that have a copy that counts. `only_one`: the contents that only one disk has.
+_CONTENTS_BY_DISK = """
+    WITH place AS MATERIALIZED (
+        SELECT DISTINCT v.content_id, d.value AS disk
+        FROM file_version AS v
+        JOIN folder  AS f ON f.id = v.folder_id
+        JOIN json_each(:disk_of_root) AS d ON CAST(d.key AS INTEGER) = f.root_id
+        JOIN content AS c ON c.id = v.content_id
+        WHERE v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL AND (c.size IS NULL OR c.size > 0)
+          AND v.id NOT IN (SELECT value FROM json_each(:unreadable))
+          AND v.folder_id NOT IN (SELECT value FROM json_each(:in_bins))
+    ),
+    only_one AS MATERIALIZED (SELECT content_id, MIN(disk) AS disk FROM place GROUP BY content_id HAVING COUNT(*) = 1)
+"""
+
+
+def _parameters(db: sqlite3.Connection, disks: Sequence[tuple[DiskBehind, Sequence[Root]]]) -> dict[str, str]:
+    return {
+        "disk_of_root": json.dumps({root.id: number for number, (_, roots) in enumerate(disks) for root in roots}),
+        "unreadable": json.dumps(list(unreadable_version_ids(db))),
+        "in_bins": json.dumps(folders_in_bins(db, [root for _, roots in disks for root in roots])),
+    }
+
+
+def _disks(db: sqlite3.Connection) -> list[tuple[DiskBehind, list[Root]]]:
+    """The disks that roots are on, each with its roots. No name is there twice."""
+    roots = [root for root in list_roots(db) if not root.is_imported and not is_gone(root)]
+    disk_of = {root.name: _disk_behind_root(root) for root in roots}
+    for one, other in find_lookalike_pairs(db):  # probably one folder, reached in two ways
+        if one in disk_of and other in disk_of:
+            same, keep = disk_of[other], disk_of[one]
+            disk_of = {name: keep if disk.key == same.key else disk for name, disk in disk_of.items()}
+    found: dict[str, tuple[DiskBehind, list[Root]]] = {}
+    for root in roots:
+        disk = disk_of[root.name]
+        found.setdefault(disk.key, (disk, []))[1].append(root)
+    names: dict[str, int] = {}
+    disks = []
+    for disk, on_it in found.values():
+        names[disk.name] = names.get(disk.name, 0) + 1
+        name = disk.name if names[disk.name] == 1 else f"{disk.name} ({on_it[0].name})"
+        disks.append((DiskBehind(disk.key, name, disk.is_this_computer, disk.is_machine), on_it))
+    return disks
+
+
+def _disk_behind_root(root: Root) -> DiskBehind:
+    if root.is_remote:
+        host = machine_name(root.host or "")
+        return DiskBehind(f"machine:{host}", host, is_machine=True)
+    is_there = is_connected(root)
+    disk = disk_behind(Path(root.path), is_there)
+    if disk.is_this_computer and not is_there and root.host != current_host():  # it was scanned on another computer, with this catalog
+        return DiskBehind(f"machine:{root.host}", root.host or "", is_machine=True)
+    return disk

@@ -60,6 +60,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `remote/` | the SSH helper (runs on the other machine) and the connection to it. The scanner on this computer uses two parts of the helper, too, so that both judge alike |
 | `analysis/duplicates.py`, `analysis/wasted_space.py` | duplicate files, and the folders with the most of them |
 | `analysis/similar_folders.py`, `analysis/comparing.py` | similar folders, and what is different in two folders |
+| `analysis/disk_risks.py`, `mounted_disks.py` | what exists only on one disk, and which folders are on the same one |
 | `analysis/outside.py` | reading a folder that isn't in the catalog, e.g. a memory card, so that `coverage.py` can check it |
 | `analysis/rebuilding.py`, `rebuild_script.py` | bringing back a folder as it was after an earlier scan, and the script for that |
 | `analysis/damage.py`, `repair_script.py` | damaged files, and the script that replaces them by intact copies |

@@ -171,6 +171,16 @@ a root's folder is gone, files can't be read, scans skip names because of your o
 their own root was scanned, or two roots look like one and the same folder that is reached in two ways. In the last two cases, these files aren't
 duplicates, although they look like it.
 
+## What if a disk dies?
+
+The page "Backup check", "If a disk dies" (`hashtrail disks`) counts for each disk what exists only there, and lists these files. Here, all roots on one disk
+belong together, and so do all shares and SSH folders of one NAS: a copy on the same disk is gone with it, too. ("Files without backup" doesn't look at that.)
+
+- To make copies of these files, use "Copy these first…" on the tab "Can I delete a folder?": [here](#when-a-few-files-have-to-be-copied-first) is how.
+- hashtrail asks the system which volumes are on the same disk. If a disk isn't connected, it only knows its name. And a NAS with two names, e.g. `nas` and its
+  IP address, counts as two machines. The answer says so if that is possible.
+- The disks inside of a NAS count as one. Whether it survives if one of them breaks depends on how it was set up.
+
 ## Similar folders
 
 Before you delete one of two folders because `compare` says that they are the same, read the lines with "But:" below that. They say if both could be one
