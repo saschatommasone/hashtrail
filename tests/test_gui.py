@@ -31,7 +31,7 @@ from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.gui import app, dialogs, log_view, main_window, scan_runner, session  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
-from hashtrail.gui.pages import find_file_page, roots_page, similar_folders_page  # noqa: E402
+from hashtrail.gui.pages import compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
 from hashtrail.gui.root_dialogs import SkippedNamesDialog  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 from hashtrail.gui.tables import DataTable  # noqa: E402
@@ -767,7 +767,7 @@ def test_similar_folders_page_finds_the_copied_folder(window, tmp_path):
     assert "Everything in data:x" in window.backup_check_page.folder_tab.verdict.text()
 
 
-def test_two_folders_are_compared(window, tmp_path):
+def test_two_folders_are_compared(window, tmp_path, monkeypatch):
     write_files(tmp_path / "data", {"x/1": "one", "x/2": "two", "x/3": "three", "y/1": "one", "y/2": "other", "y/4": "three", "y/5": "five"})
     scan_again(window)
     similar, page = window.similar_folders_page, window.compare_page
@@ -782,6 +782,17 @@ def test_two_folders_are_compared(window, tmp_path):
     assert window.page_stack.currentWidget() is page and (page.folder_a.text(), page.folder_b.text()) == ("data:x", "data:y")
     assert column_texts(page.table) == ["only in B", "different", "in another place"]
     assert "A 1 content, B 2 contents" in page.verdict.text() and "Files: 1 the same" in page.remarks.text()
+    # All kinds can be seen at once, also those without a file. y/2 is another file than x/2, so both are also only in one folder.
+    tabs = ["All differences (3)", "Only in A (1)", "Only in B (2)", "Different (1)", "In another place (1)"]
+    assert [page.kind.tabText(index) for index in range(page.kind.count())] == tabs
+    page.kind.choose("only in A")
+    assert column_texts(page.table) == ["different"] and column_texts(page.table, 1) == ["2"]
+    page.kind.choose("only in B")
+    assert column_texts(page.table, 2) == ["5", "2"]
+    monkeypatch.setattr(compare_page, "MAX_ROWS", 2)
+    page.kind.choose("")
+    assert column_texts(page.table) == ["only in B", "different"] and "2 of 3 differences are listed" in page.remarks.text()
+    monkeypatch.setattr(compare_page, "MAX_ROWS", 5000)
     page.kind.choose("different")
     assert column_texts(page.table, 1) == ["2"]
     assert len([action for action in page.table.row_menu(0).actions() if action.text() == "Copy path"]) == 2
@@ -791,6 +802,7 @@ def test_two_folders_are_compared(window, tmp_path):
 
     scan_again(window)
     assert "Please compare again" in page.verdict.text() and page.table.rowCount() == 0 and not page.check_a_button.isEnabled()
+    assert page.kind.tabText(1) == "Only in A"  # no old numbers
     page.look_up("data:x", "data:missing")
     wait_for_quiet(window)
     assert "no files in data:missing" in page.verdict.text() and page.verdict.property("tone") == "bad"

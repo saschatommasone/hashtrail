@@ -9,7 +9,7 @@ import typer
 
 from hashtrail.analysis.blind_spots import doubts_about_copies, doubts_about_places
 from hashtrail.analysis.cleanup import plan_cleanup
-from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, compare_folders
+from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, compare_folders, some_of_each_kind
 from hashtrail.analysis.duplicates import DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
@@ -236,7 +236,8 @@ def compare(
         Optional[Differences],
         typer.Option(
             help="List only one kind: files that are only in A or in B, that are different (another content in the same place), "
-            "or that were moved (the same content in another place)."
+            "or that were moved (the same content in another place). A file that is different is also only in A if B has its "
+            "content nowhere."
         ),
     ] = None,
     limit: LimitOption = 200,
@@ -248,9 +249,9 @@ def compare(
     """
     with catalog_connection(ctx) as db:
         comparison = compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b))
-    wanted = [it for it in comparison.differences if only is None or it.kind == _KINDS[only]]
+    wanted = [it for it in comparison.differences if only is None or it.belongs_to(_KINDS[only])]
     is_table = output_format is OutputFormat.table
-    shown = wanted[:limit] if limit and is_table else wanted  # programs get everything
+    shown = some_of_each_kind(wanted, limit) if limit and is_table else wanted  # programs get everything
     rows = [
         {"kind": it.kind, "path_a": it.path_a, "path_b": it.path_b, "size_a": it.size_a, "size_b": it.size_b} for it in shown
     ]
@@ -268,7 +269,8 @@ def compare(
         print_rows(rows, columns, output_format)
     if is_table and not comparison.are_same:
         if len(shown) < len(wanted):
-            say(f"The first {len(shown):,} of {len(wanted):,} are shown (--limit 0 shows all).")
+            of_each = ", some of each kind" if len({it.kind for it in wanted}) > 1 else ""
+            say(f"{len(shown):,} of {len(wanted):,} are shown{of_each} (--limit 0 shows all).")
         say(comparison.describe())
     say_doubts(comparison.doubts, output_format)
     if not comparison.are_same:

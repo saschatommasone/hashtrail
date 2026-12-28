@@ -9,6 +9,13 @@
 - If another machine doesn't accept your SSH key although `ssh` works in the terminal, the message says why that can be: the key comes from an SSH agent
   that only the terminal knows, such as gpg-agent. Before, it only said that `ssh` has to work in a terminal. See
   [what to do then](docs/other-machines.md#ssh-works-in-the-terminal-but-hashtrail-says-permission-denied).
+- The page "Compare folders" shows "Only in A", "Only in B", "Different" and "In another place" as tabs, each with the number of files. Before, they were
+  hidden in a list next to "Show".
+- "Only in A" also shows files whose name is in B, too, but whose content isn't, e.g. two photos that a camera has called `IMG_0001.JPG`. Before, they were only
+  "different", so this list could be empty, as if A had nothing of its own. The answer above it was right. The same goes for B, and for
+  `hashtrail compare --only a` and `--only b`.
+- If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else. The
+  same goes for `hashtrail compare`, which lists 200.
 
 ## 1.1.0
 

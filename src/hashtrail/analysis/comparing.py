@@ -10,9 +10,10 @@ People delete one of two folders that are the same. So if both could be one fold
 """
 
 import heapq
+import math
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from hashtrail.analysis.blind_spots import doubts_about_places
@@ -52,10 +53,20 @@ class Difference:
     path_b: str | None
     size_a: int | None  # None if it isn't there, or if the size is unknown (imported manifests)
     size_b: int | None
+    # Only for files that are different: ONLY_IN_A if B has the content of the file in A nowhere, and the other way round.
+    also: tuple[str, ...] = ()
 
     @property
     def path(self) -> str:
         return self.path_a if self.path_a is not None else self.path_b or ""
+
+    def belongs_to(self, kind: str) -> bool:
+        """Whether the list of this kind has to show it.
+
+        Two photos with the same name are different, and each of them is only in one folder. If the list "only in A" didn't show
+        them, it could be empty, as if A had nothing of its own and could go.
+        """
+        return kind == self.kind or kind in self.also
 
 
 @dataclass(frozen=True)
@@ -72,7 +83,8 @@ class Comparison:
     doubts: list[str]
 
     def count(self, kind: str) -> int:
-        return sum(difference.kind == kind for difference in self.differences)
+        """How many files the list of this kind has."""
+        return sum(difference.belongs_to(kind) for difference in self.differences)
 
     @property
     def are_same(self) -> bool:
@@ -104,7 +116,31 @@ class Comparison:
             if counts[kind]:
                 size = sum(getattr(it, sizes[kind]) or 0 for it in self.differences if it.kind == kind) if kind in sizes else 0
                 parts.append(f"{counts[kind]:,} {kind}{f' ({format_size(size)})' if size else ''}")
-        return f"Files: {', '.join(parts)}."
+        text = f"Files: {', '.join(parts)}."
+        elsewhere = Counter(kind for difference in self.differences for kind in difference.also)
+        if elsewhere:
+            where = " and ".join(f"{elsewhere[kind]:,} in {name}" for kind, name in ((ONLY_IN_A, "A"), (ONLY_IN_B, "B")) if elsewhere[kind])
+            one = elsewhere.total() == 1
+            text += (
+                f" Of those that are different, {where} {'has' if one else 'have'} a content that the other folder has nowhere, so "
+                f"{'it is' if one else 'they are'} listed as “only in …”, too."
+            )
+        return text
+
+
+def some_of_each_kind(differences: Sequence[Difference], limit: int) -> list[Difference]:
+    """At most `limit` of them, in the same order. No kind is left out just because there are too many of another one."""
+    counts = Counter(difference.kind for difference in differences)
+    room, left = {}, limit
+    for number, (kind, count) in enumerate(sorted(counts.items(), key=lambda item: item[1])):  # what one doesn't need is for the others
+        room[kind] = min(count, math.ceil(left / (len(counts) - number)))
+        left -= room[kind]
+    some = []
+    for difference in differences:
+        if room[difference.kind] > 0:
+            room[difference.kind] -= 1
+            some.append(difference)
+    return some
 
 
 @about_one_moment
@@ -127,9 +163,13 @@ def compare_folders(
 
     differences = []
     same = {path for path in in_a.keys() & in_b.keys() if in_a[path].content_id == in_b[path].content_id}
-    for path in in_a.keys() & in_b.keys() - same:
-        differences.append(Difference(DIFFERENT, path, path, in_a[path].size, in_b[path].size))
     places_a, places_b = _places_of_contents(in_a), _places_of_contents(in_b)
+    for path in in_a.keys() & in_b.keys() - same:
+        one, other = in_a[path], in_b[path]
+        # Nobody misses an empty file: the answer doesn't count it either (see count_missing).
+        only_there = ((ONLY_IN_A, one, places_b), (ONLY_IN_B, other, places_a))
+        also = tuple(kind for kind, file, elsewhere in only_there if file.size != 0 and file.content_id not in elsewhere)
+        differences.append(Difference(DIFFERENT, path, path, one.size, other.size, also))
     # Files that are only in one of the folders in this place. Those with the same content belong together.
     left_a, left_b = _places_of_contents(in_a, without=in_b), _places_of_contents(in_b, without=in_a)
     for content, paths in left_a.items():

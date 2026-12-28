@@ -1,6 +1,6 @@
 """Building blocks of the pages: page header, buttons, drop-down lists, cards and progress."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSizePolicy,
+    QTabBar,
     QVBoxLayout,
     QWidget,
 )
@@ -112,6 +113,30 @@ class Choice(QComboBox):
 
     def choose(self, value: Any) -> None:
         self.setCurrentIndex(self.findData(value))
+
+
+class TabChoice(QTabBar):
+    """Tabs to choose one of a few values. Unlike in a drop-down list, all of them can be seen, each with a number."""
+
+    def __init__(self, items: Sequence[tuple[str, Any]]):
+        super().__init__()
+        self._texts = [text for text, _ in items]
+        self.setDrawBase(False)
+        self.setExpanding(False)
+        for text, value in items:
+            self.setTabData(self.addTab(text), value)
+
+    def value(self) -> Any:
+        return self.tabData(self.currentIndex())
+
+    def choose(self, value: Any) -> None:
+        self.setCurrentIndex(next(index for index in range(self.count()) if self.tabData(index) == value))
+
+    def show_numbers(self, numbers: Mapping[Any, int]) -> None:
+        """The number for each value. Values without one get none."""
+        for index, text in enumerate(self._texts):
+            value = self.tabData(index)
+            self.setTabText(index, f"{text} ({numbers[value]:,})" if value in numbers else text)
 
 
 class RootChoice(Choice):

@@ -3,12 +3,12 @@
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QWidget
 
-from hashtrail.analysis.comparing import KINDS, Comparison, Difference, compare_folders
+from hashtrail.analysis.comparing import KINDS, Comparison, Difference, compare_folders, some_of_each_kind
 from hashtrail.analysis.locations import Location
 from hashtrail.gui.dialogs import add_place_actions, error_text
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import Choice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import TabChoice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.paths import put_into
 from hashtrail.scan.targets import resolve_location
@@ -49,14 +49,15 @@ class ComparePage(QWidget):
             row = row_of(label, field, choose_button)
             row.setStretchFactor(field, 1)
             layout.addLayout(row)
-        self.kind = Choice([("all differences", ""), *((f"files {'that are ' if kind == 'different' else ''}{kind}", kind) for kind in KINDS)])
-        self.kind.currentIndexChanged.connect(self._list_differences)
         self.compare_button = primary_button("Compare")
         self.compare_button.clicked.connect(self.compare)
-        layout.addLayout(row_of(QLabel("Show"), self.kind, None, self.compare_button))
-
         self.verdict = VerdictLabel()
+        answer_row = row_of(self.verdict, self.compare_button)
+        answer_row.setStretchFactor(self.verdict, 1)
+        layout.addLayout(answer_row)
         self.remarks = hint_label()
+        self.kind = TabChoice([("All differences", ""), *((kind[0].upper() + kind[1:], kind) for kind in KINDS)])
+        self.kind.currentChanged.connect(self._list_differences)
         self.table = DataTable(
             [
                 Column("kind", "What"),
@@ -72,8 +73,8 @@ class ComparePage(QWidget):
         self.check_b_button = QPushButton("Can B be deleted?")
         self.check_a_button.clicked.connect(lambda: self.check_wanted.emit(self._comparison.folder_a.label))
         self.check_b_button.clicked.connect(lambda: self.check_wanted.emit(self._comparison.folder_b.label))
-        layout.addWidget(self.verdict)
         layout.addWidget(self.remarks)
+        layout.addWidget(self.kind)
         layout.addWidget(self.table, stretch=1)
         layout.addLayout(row_of(None, self.check_a_button, self.check_b_button))
         self._show_message("")
@@ -115,24 +116,28 @@ class ComparePage(QWidget):
 
     def _show_message(self, text: str, tone: str = "neutral") -> None:
         self._comparison = None
+        self.kind.show_numbers({})
         self.verdict.show_verdict(text, tone)
         self._list_differences()
 
     def _show_comparison(self, comparison: Comparison) -> None:
         self._comparison = comparison
+        self.kind.show_numbers({"": len(comparison.differences), **{kind: comparison.count(kind) for kind in KINDS}})
         self.verdict.show_verdict(comparison.verdict, "good" if comparison.are_same and not comparison.doubts else "neutral")
         self._list_differences()
 
     def _list_differences(self) -> None:
         """Show those of the chosen kind."""
         comparison = self._comparison
-        wanted = [it for it in comparison.differences if self.kind.value() in ("", it.kind)] if comparison else []
+        kind = self.kind.value()
+        wanted = [it for it in comparison.differences if not kind or it.belongs_to(kind)] if comparison else []
         remarks = [comparison.describe(), *(f"But: {doubt}" for doubt in comparison.doubts)] if comparison else []
         if len(wanted) > MAX_ROWS:
-            remarks.append(f"The first {MAX_ROWS:,} of {len(wanted):,} differences are listed.")
+            of_each = ", some of each kind" if len({it.kind for it in wanted}) > 1 else ""
+            remarks.append(f"{MAX_ROWS:,} of {len(wanted):,} differences are listed{of_each}.")
         self.remarks.setText("\n".join(remarks))
         self.remarks.setVisible(bool(remarks))
-        shown = wanted[:MAX_ROWS]
+        shown = some_of_each_kind(wanted, MAX_ROWS)
         self.table.set_empty_text("There are no such differences." if comparison else "")
         self.table.set_rows([vars(difference) for difference in shown], keys=shown)
         for button in (self.check_a_button, self.check_b_button):

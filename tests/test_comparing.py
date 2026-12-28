@@ -7,7 +7,16 @@ import random
 import pytest
 from typer.testing import CliRunner
 
-from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, Comparison, compare_folders
+from hashtrail.analysis.comparing import (
+    DIFFERENT,
+    KINDS,
+    MOVED,
+    ONLY_IN_A,
+    ONLY_IN_B,
+    Comparison,
+    compare_folders,
+    some_of_each_kind,
+)
 from hashtrail.catalog.roots import require_root
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
@@ -60,7 +69,45 @@ def test_every_kind_of_difference(db, tmp_path):
         (MOVED, "x/old name", "new name"),
     ]
     assert result.verdict == "Both have something that the other one doesn't have: A 2 contents, B 2 contents."
-    assert result.describe() == "Files: 1 the same, 1 only in A (10 B), 1 only in B (1 B), 1 different, 1 in another place."
+    assert result.describe() == (
+        "Files: 1 the same, 1 only in A (10 B), 1 only in B (1 B), 1 different, 1 in another place. Of those that are different, "
+        "1 in A and 1 in B have a content that the other folder has nowhere, so they are listed as “only in …”, too."
+    )
+
+
+def test_different_files_with_the_same_name_are_also_only_in_one_folder(db, tmp_path):
+    # Cameras give the same names again and again. Before, the list "only in A" was empty, as if A had nothing of its own.
+    scan(
+        db,
+        tmp_path,
+        a={"IMG_1": "a1", "IMG_2": "a2", "IMG_3": "b4", "empty": ""},
+        b={"IMG_1": "b1", "IMG_2": "b2", "IMG_3": "b3", "IMG_4": "b4", "empty": "full"},
+    )
+    result = compare(db, "a:", "b:")
+    assert {it.kind for it in result.differences if it.path_a} == {DIFFERENT, MOVED}
+    assert result.contents_only_in_a == 2 and result.contents_only_in_b == 4
+
+    def in_list(kind: str) -> list[str]:
+        return [it.path for it in result.differences if it.belongs_to(kind)]
+
+    assert in_list(ONLY_IN_A) == ["IMG_1", "IMG_2"]  # B has the photo of IMG_3 as IMG_4, and nobody misses an empty file
+    assert in_list(ONLY_IN_B) == ["IMG_1", "IMG_2", "IMG_3", "empty"]
+    assert in_list(DIFFERENT) == ["IMG_1", "IMG_2", "IMG_3", "empty"]
+    assert "2 in A and 4 in B have a content that the other folder has nowhere" in result.describe()
+
+
+def test_no_kind_disappears_if_there_are_too_many_differences(db, tmp_path):
+    # Before, only the first ones were listed: all of them files that are only in A.
+    a = {f"a{number:02}": f"a{number}" for number in range(40)} | {"x/moved": "m", "same name": "one"}
+    scan(db, tmp_path, a=a, b={"b1": "b1", "b2": "b2", "moved": "m", "same name": "other"})
+    differences = compare(db, "a:", "b:").differences
+    some = some_of_each_kind(differences, 10)
+    assert [it.kind for it in some] == [ONLY_IN_A] * 6 + [ONLY_IN_B] * 2 + [DIFFERENT, MOVED]
+    assert some_of_each_kind(differences, 1000) == differences and some_of_each_kind([], 5) == []
+    for limit in range(len(differences) + 2):
+        some = some_of_each_kind(differences, limit)
+        assert len(some) == min(limit, len(differences)) and some == [it for it in differences if it in some]
+        assert limit < len(KINDS) or {it.kind for it in some} == set(KINDS)
 
 
 def test_verdicts(db, tmp_path):
@@ -162,6 +209,8 @@ def test_against_the_files_themselves(db, tmp_path, seed):
             assert it.path_a is None and files["b"][it.path_b] not in files["a"].values()
         elif it.kind == DIFFERENT:
             assert it.path_a == it.path_b and files["a"][it.path_a] != files["b"][it.path_b]
+            assert it.belongs_to(ONLY_IN_A) == (files["a"][it.path_a] not in files["b"].values())
+            assert it.belongs_to(ONLY_IN_B) == (files["b"][it.path_b] not in files["a"].values())
         else:
             assert it.path_a != it.path_b and files["a"][it.path_a] == files["b"][it.path_b]
     same = {path for path in files["a"].keys() & files["b"].keys() if files["a"][path] == files["b"][path]}
@@ -170,6 +219,9 @@ def test_against_the_files_themselves(db, tmp_path, seed):
         assert mentioned[root] | same == files[root].keys()
     assert result.contents_only_in_a == len(set(files["a"].values()) - set(files["b"].values()))
     assert result.contents_only_in_b == len(set(files["b"].values()) - set(files["a"].values()))
+    # The lists show exactly what the answer counts.
+    assert {files["a"][it.path_a] for it in result.differences if it.belongs_to(ONLY_IN_A)} == set(files["a"].values()) - set(files["b"].values())
+    assert {files["b"][it.path_b] for it in result.differences if it.belongs_to(ONLY_IN_B)} == set(files["b"].values()) - set(files["a"].values())
 
 
 def test_command(tmp_path):
@@ -188,4 +240,6 @@ def test_command(tmp_path):
     assert json.loads(run("compare", "a", "b", "-f", "json", "--only", "moved", exit_code=1)) == [
         {"kind": "in another place", "path_a": "y", "path_b": "sub/y", "size_a": 1, "size_b": 1}
     ]
-    assert "The first 1 of 2 are shown" in run("compare", "a", "b", "--limit", "1", exit_code=1)
+    assert "1 of 2 are shown, some of each kind (--limit 0 shows all)" in run("compare", "a", "b", "--limit", "1", exit_code=1)
+    for only in "ab":  # z is different, and nowhere in the other folder
+        assert [row["path_a"] for row in json.loads(run("compare", "a", "b", "-f", "json", "--only", only, exit_code=1))] == ["z"]
