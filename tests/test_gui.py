@@ -810,6 +810,14 @@ def test_similar_folders_in_different_roots_or_in_the_same_one(window, tmp_path)
     assert pairs_after(page.within_roots.click) == in_same_root
 
 
+def test_catalog_that_is_a_link_is_opened_where_it_really_is(window, tmp_path):
+    """Its log and its backups are there, too."""
+    (tmp_path / "link.db").symlink_to(tmp_path / "other/real.db")
+    assert window.open_catalog(tmp_path / "link.db")
+    wait_for_quiet(window)
+    assert window.session.catalog_path == (tmp_path / "other/real.db").resolve() and window.session.shows_other_catalog()
+
+
 def test_failed_search_is_shown_on_the_page(window, monkeypatch):
     def fail(*arguments, **options):
         raise ValueError("something unexpected")

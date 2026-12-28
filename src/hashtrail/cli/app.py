@@ -16,7 +16,7 @@ from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
 from hashtrail.logging_setup import configure_logging
 from hashtrail.output import say, say_aside
-from hashtrail.settings import CATALOG_ENVIRONMENT_VARIABLE, DEFAULT_CATALOG, log_file_for
+from hashtrail.settings import CATALOG_ENVIRONMENT_VARIABLE, DEFAULT_CATALOG, follow_link, log_file_for
 
 log = structlog.get_logger(__name__)
 
@@ -70,7 +70,7 @@ def main(
         bool, typer.Option("--version", callback=_show_version, is_eager=True, help="Show the version of hashtrail.")
     ] = False,
 ) -> None:
-    catalog = catalog.expanduser()
+    catalog = follow_link(catalog.expanduser())
     # Before there is a catalog, there is nothing to log either. (A typo in --catalog
     # shouldn't leave a log file behind.)
     configure_logging(log_file=log_file_for(catalog) if catalog.exists() else None, verbose=verbose)

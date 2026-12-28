@@ -17,7 +17,7 @@ from hashtrail.gui.main_window import MainWindow
 from hashtrail.gui.requests import Request, hand_over
 from hashtrail.gui.style import follow_system_style
 from hashtrail.restoring import restore
-from hashtrail.settings import default_catalog_path
+from hashtrail.settings import default_catalog_path, follow_link
 
 log = structlog.get_logger(__name__)
 
@@ -32,7 +32,7 @@ def main(catalog_path: Path | None = None, request: Request | None = None) -> in
     follow_system_style(app)
     sys.excepthook = _show_unexpected_error
 
-    catalog_path = catalog_path or default_catalog_path()
+    catalog_path = follow_link(catalog_path or default_catalog_path())
     if request is not None and hand_over(catalog_path, request):
         return 0
     if not _prepare_catalog(catalog_path):

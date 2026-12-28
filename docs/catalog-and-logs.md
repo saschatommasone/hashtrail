@@ -26,7 +26,8 @@ the catalog, and among the backups, hashtrail does that itself after a day, toge
 > an issue.
 
 Another catalog can be chosen with `--catalog FILE`, with the environment variable `HASHTRAIL_CATALOG`, or in the window with "Open other
-catalog…". Its log is next to it. Keep the catalog on a local disk, not on a network share.
+catalog…". Its log is next to it. If the file is a symbolic link, the log and all of the above are next to the file it leads to. Keep the
+catalog on a local disk, not on a network share.
 
 ## Nothing is ever deleted
 

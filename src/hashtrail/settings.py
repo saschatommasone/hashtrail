@@ -5,6 +5,7 @@ Shared by the command line and the GUI.
 
 import os
 import re
+import shutil
 from pathlib import Path
 
 DEFAULT_CATALOG = Path.home() / ".hashtrail" / "catalog.db"
@@ -18,6 +19,24 @@ BACKUP_FOLDER_NAME = "hashtrail.backups"
 def default_catalog_path() -> Path:
     """$HASHTRAIL_CATALOG if it is set (and not empty), else ~/.hashtrail/catalog.db."""
     return Path(os.environ.get(CATALOG_ENVIRONMENT_VARIABLE) or DEFAULT_CATALOG).expanduser()
+
+
+def follow_link(catalog_path: Path) -> Path:
+    """If the catalog is a symbolic link: the file it leads to. Everything that belongs to the catalog is next to that one.
+
+    SQLite does the same with its own files. If only some parts of hashtrail did it, they would look for the log and the backups
+    in different folders.
+    """
+    if not catalog_path.is_symlink():
+        return catalog_path
+    real_path = catalog_path.resolve()
+    log_so_far, log_file = log_file_for(catalog_path), log_file_for(real_path)
+    if real_path.exists() and log_so_far.exists() and not log_file.exists():  # version 1.0.0 has written it next to the link
+        try:
+            shutil.copyfile(log_so_far, log_file)
+        except OSError:  # nobody can write there. Then the catalog can't be used either, and that is explained later
+            pass
+    return real_path
 
 
 def background_status_file_for(catalog_path: Path) -> Path:

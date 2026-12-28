@@ -42,6 +42,8 @@ Fixed:
 - "Duplicates" and "Similar folders" (`hashtrail dupes` and `dirs`) warn you if two roots look like one and the same folder, e.g. a share that is connected
   twice. Before, only the first scan of the second one said so, and after that, everything in there looked like a copy that can go.
 - An address such as `ssh://@-…/photos` was taken for an option of the program `ssh`.
+- If the file `catalog.db` is a symbolic link, the log is next to the file it leads to from now on, like everything else that belongs to the catalog. The log
+  so far is copied there.
 - The check of a folder on a cloned disk took very long: 20 minutes for 100,000 files. It asked macOS about its disks again for each file.
 
 ## 1.0.0

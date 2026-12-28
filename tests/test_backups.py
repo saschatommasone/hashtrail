@@ -28,6 +28,7 @@ from hashtrail.backups import (
     back_up_if_due,
     choose_folder,
     describe_last_backup,
+    find_backups,
     list_backups,
     look_at_backups,
     read_status,
@@ -658,6 +659,30 @@ def test_backup_command(run, tmp_path):
     assert "makes no backups" in run("backup", "off").stdout and "There are 2 backups" in run("backup", "on").stdout
     refused = run("backup", "off", "--folder", tmp_path, exit_code=1)
     assert "Either choose a folder" in str(refused.exception)
+
+
+def test_catalog_that_is_a_link(tmp_path):
+    """SQLite writes next to the file that the link leads to. If anything else was next to the link, it would not fit together."""
+    link, real = tmp_path / "home/catalog.db", tmp_path / "disk/real.db"
+    for folder in (link.parent, real.parent):
+        folder.mkdir()
+
+    def call(*arguments, catalog=link):
+        result = CliRunner().invoke(app, ["--catalog", str(catalog), *map(str, arguments)])
+        assert result.exit_code == 0, (result.output, result.exception)
+        return result.output
+
+    write_files(tmp_path / "data", {"a.txt": "a"})
+    call("scan", tmp_path / "data", catalog=real)
+    link.symlink_to(real)
+    (real.parent / "hashtrail.log.jsonl").rename(link.parent / "hashtrail.log.jsonl")  # as version 1.0.0 did it
+    before = (link.parent / "hashtrail.log.jsonl").read_bytes()
+    call("backup", "now")
+    assert find_backups(real)[0].log.read_bytes().startswith(before)  # nothing is missing in the log
+    assert "off" not in call("backup") and "makes no backups" in call("backup", "off")
+    assert not read_status(real).is_on
+    assert "The catalog is as it was" in call("backup", "--restore", "last")
+    assert (link.parent / "hashtrail.log.jsonl").read_bytes() == before and len(list(link.parent.iterdir())) == 2
 
 
 def test_background_job_makes_a_backup_too(run, tmp_path):

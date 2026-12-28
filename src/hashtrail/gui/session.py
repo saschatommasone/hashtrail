@@ -12,6 +12,7 @@ from PyQt6.QtCore import QDeadlineTimer, QObject, pyqtSignal
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.jobs import BackgroundJob, Work
+from hashtrail.settings import follow_link
 
 PLEASE_WAIT = "Please wait until the running scan or import is done."
 SECONDS_TO_STOP = 15.0  # how long quitting waits for the background jobs
@@ -111,6 +112,7 @@ class Session(QObject):
         """
         if self.is_collecting():
             raise HashtrailError(PLEASE_WAIT)
+        catalog_path = follow_link(catalog_path)
         open_catalog(catalog_path).close()
         self.catalog_path = catalog_path
         self.catalog_changed.emit()
