@@ -72,6 +72,10 @@ A backup needs about 230 bytes for each file in the catalog, that is 23 MB for 1
 catalog is then as it was at that time. What hashtrail has found out since then is saved first, as one more backup, so you can come back in the same way.
 Your files are not touched. Scan again after that, so that the catalog knows how they are now. The log isn't replaced, because the current one says more.
 
+**On a new computer,** or after the disk with the catalog has broken, hashtrail doesn't know where the backups are. Say it with the whole path, before the
+first scan: `hashtrail backup --restore /Volumes/usb-disk/hashtrail.backups` takes the newest one in there. (Or give the path of a single backup.) Then
+choose the folder for the backups again.
+
 **If the catalog is damaged, or was deleted,** hashtrail offers the newest backup when you open the window. A damaged catalog isn't thrown away: it stays
 next to the new one, as `catalog-…-damaged.db`.
 

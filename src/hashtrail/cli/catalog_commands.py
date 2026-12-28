@@ -254,7 +254,7 @@ def backup(
     ] = None,
     restore_name: Annotated[
         Optional[str],
-        typer.Option("--restore", help="Go back to this backup: the name of its folder, or: last. What is in the catalog now is saved before."),
+        typer.Option("--restore", help="Go back to this backup: the name of its folder, or its path, or: last. What is in the catalog now is saved before."),
     ] = None,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:

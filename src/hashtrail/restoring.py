@@ -25,11 +25,12 @@ from urllib.parse import quote
 
 import structlog
 
-from hashtrail.backups import Backup, address_to_read, back_up, find_backups, problems_of
+from hashtrail.backups import Backup, address_to_read, back_up, find_backups, list_backups, problems_of
 from hashtrail.catalog.database import copy_into, open_catalog, save_copy
 from hashtrail.catalog.lock import lock_for_file
 from hashtrail.catalog.schema import SCHEMA_VERSION
 from hashtrail.errors import HashtrailError
+from hashtrail.scan.targets import local_path
 from hashtrail.settings import log_file_for
 from hashtrail.units import format_size
 
@@ -49,6 +50,7 @@ def restore(catalog: Path, backup: Backup) -> Restored:
     log_file = log_file_for(catalog)
     checked_copy = catalog.with_name(f"hashtrail-{uuid.uuid4().hex}.unfinished")
     try:
+        catalog.parent.mkdir(parents=True, exist_ok=True)  # on a new computer
         with lock_for_file(catalog):
             _copy_and_check(backup, checked_copy)
             if _is_missing_or_empty(log_file) and backup.log.exists():  # now, because the next event begins a new one
@@ -75,14 +77,29 @@ def _is_missing_or_empty(log_file: Path) -> bool:
 
 
 def find_backup(catalog: Path, name: str) -> Backup:
-    """The backup in the folder with this name (or path), or the newest one for "last"."""
+    """The backup in the folder with this name (or path), or the newest one for "last".
+
+    A path can lead to any backup, also to one that this catalog knows nothing about: after the disk with the catalog has
+    broken, or on a new computer, nothing is left that says where the backups are. If it leads to a folder with several
+    backups, the newest one is meant.
+    """
+    if os.sep in name:
+        place = local_path(name)
+        found = [backup for backup in list_backups(place.parent, catalog.name) if backup.folder.name == place.name]
+        found = found or list_backups(place, catalog.name)
+        if not found:
+            raise HashtrailError(f"There is no backup of a catalog with the name {catalog.name} in {place}. Is its disk connected?")
+        return found[0]
     backups = find_backups(catalog)
     if not backups:
-        raise HashtrailError("There are no backups of this catalog, or their disk isn't connected.")
+        raise HashtrailError(
+            "There are no backups of this catalog, or their disk isn't connected.",
+            "If you know where they are: hashtrail backup --restore /Volumes/DISK/hashtrail.backups",
+        )
     if name == "last":
         return backups[0]
     for backup in backups:
-        if name in (backup.folder.name, str(backup.folder)):
+        if name == backup.folder.name:
             return backup
     raise HashtrailError(f"There is no backup {name!r}. The newest one is {backups[0].folder.name}.", "To list them: hashtrail backup")
 

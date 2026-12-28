@@ -10,7 +10,8 @@
 - **In the menu of the Finder:** "Where else is this file?", "Can this folder be deleted?", "Compare folders in hashtrail" and "Add to hashtrail", after a
   right-click on a file or folder. See [In the menu of the Finder](docs/window.md#in-the-menu-of-the-finder).
 - **Go back to a backup of the catalog** in the window ("Go back to it…" in the list of backups), or with `hashtrail backup --restore`. What is in the
-  catalog now is saved before. If the catalog is damaged or gone, the window offers the newest backup when it is opened.
+  catalog now is saved before. If the catalog is damaged or gone, the window offers the newest backup when it is opened. On a new computer, give the
+  command the path of the backups.
 - **Notifications:** a Mac tells you if a scan fails, if files are damaged or can't be read anymore, and if there was no backup of the catalog for a week. Only
   if you aren't looking at the window, and not again and again. See [Notifications about problems](docs/window.md#notifications-about-problems).
 - **Compare two folders:** the new page "Compare folders" (and `hashtrail compare FOLDER_A FOLDER_B`) lists what is only in one of them, what is

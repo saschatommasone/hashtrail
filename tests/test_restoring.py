@@ -175,6 +175,25 @@ def test_backup_that_was_opened_and_not_closed(catalog, tmp_path):
     assert not list(tmp_path.glob("*.unfinished*"))
 
 
+def test_on_a_new_computer(catalog, tmp_path):
+    """The disk with the catalog has broken. Only the backups on another disk are left, and nothing says where they are."""
+    (tmp_path / "usb").mkdir()
+    with closing(open_catalog(catalog)) as db:
+        backup = choose_folder(db, tmp_path / "usb")
+    then = everything_in(catalog)
+    for number, place in enumerate([backup.folder, f"{backup.folder}/", backup.folder.parent]):
+        new_catalog = tmp_path / f"new computer {number}/.hashtrail/catalog.db"
+        result = CliRunner().invoke(app, ["--catalog", str(new_catalog), "backup", "--restore", str(place)])
+        assert result.exit_code == 0, result.output
+        assert everything_in(new_catalog) == then
+        assert (new_catalog.parent / "hashtrail.log.jsonl").read_bytes().startswith(backup.log.read_bytes())
+    with pytest.raises(HashtrailError, match="There is no backup of a catalog with the name catalog.db in"):
+        find_backup(new_catalog, str(tmp_path / "usb"))
+    # From now on, the backups can go on in the same folder.
+    with closing(open_catalog(new_catalog)) as db:
+        assert choose_folder(db, tmp_path / "usb").folder.parent == backup.folder.parent
+
+
 class ConnectionOnFullDisk(sqlite3.Connection):
     def backup(self, target, **options) -> None:
         error = sqlite3.OperationalError("database or disk is full")
