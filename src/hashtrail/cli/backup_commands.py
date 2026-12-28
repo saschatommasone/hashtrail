@@ -271,6 +271,7 @@ def disks(
             "only_there_bytes": risk.only_here_bytes,
             "contents": risk.contents,
             "is_connected": risk.is_connected,
+            "state": risk.state,
         }
         for risk in risks
     ]
@@ -281,6 +282,7 @@ def disks(
         Column("only_there_bytes", "Size", format_size, align_right=True),
         Column("contents", "Contents on it", format_count, align_right=True),
         Column("is_connected"),
+        Column("state", "State" if any(risk.state for risk in risks) else ""),
     ]
     if rows or not is_table:
         print_rows(rows, columns, output_format)

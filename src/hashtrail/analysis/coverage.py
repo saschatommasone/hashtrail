@@ -72,6 +72,7 @@ class CopyPlace:
     checked_now: bool  # True: the copies were looked at just now; False: known from the last scan
     last_seen: str  # when scans have last seen the copies (if not all at once: the longest time ago)
     is_in_doubt: bool  # known from the last scan, but a later one didn't get to its end: they may be gone
+    name_with_note: str = ""  # with what the user has written about the root, e.g. where its disk is
 
 
 @dataclass
@@ -160,7 +161,7 @@ class CoverageReport:
         for place in self.copy_places:
             seen = "seen on the disk just now" if place.checked_now else f"last seen {format_local(place.last_seen)}"
             remarks.append(f"{plural(place.file_count, 'file')} with a copy in {place.root_name} ({seen}).")
-        not_seen_now = [place.root_name for place in self.copy_places if not place.checked_now]
+        not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now]
         if not_seen_now and not self.catalog_only:
             remarks.append(
                 f"The copies in {', '.join(not_seen_now)} can't be looked at right now. To be sure that they still "
@@ -430,6 +431,7 @@ class _CopyFinder:
             checked_now=is_connected_now,
             last_seen=min(map(last_seen, copies)),
             is_in_doubt=not is_connected_now and any(map(is_in_doubt, copies)),
+            name_with_note=root.name_with_note,
         )
 
     def _why_not_counted(self, file: CatalogFile, where: Location, copy: Copy) -> str:

@@ -28,7 +28,7 @@ from hashtrail.catalog.scans import unfinished_parts
 from hashtrail.catalog.unreadable import count_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import number_of_disk
-from hashtrail.paths import catalog_name
+from hashtrail.paths import catalog_name, without_surrogates
 from hashtrail.remote.helper import folder_is_gone
 from hashtrail.silent_disks import ask_disk
 from hashtrail.timestamps import utc_now
@@ -36,6 +36,7 @@ from hashtrail.timestamps import utc_now
 log = structlog.get_logger(__name__)
 
 SSH_HOST_PREFIX = "ssh://"
+MAX_NOTE = 200  # characters
 SILENT_DISK = "disk doesn't answer"  # a state of a root, see describe_state
 
 
@@ -54,6 +55,7 @@ class Root:
     host: str | None  # machine it was scanned on; "ssh://..." if over SSH; None if imported
     excludes: str | None = None  # which names to skip (see scan/excludes.py); None = defaults
     schedule: str | None = None  # how often to scan it (see scan/schedule.py); None = only when asked to
+    note: str | None = None  # what the user has written about it, e.g. "the blue one, in the drawer"
 
     @property
     def is_remote(self) -> bool:
@@ -63,6 +65,11 @@ class Root:
     def is_imported(self) -> bool:
         """True if the root only comes from old manifests and was never scanned."""
         return self.host is None
+
+    @property
+    def name_with_note(self) -> str:
+        """For a sentence that asks the user to connect its disk."""
+        return f"{self.name} ({self.note})" if self.note else self.name
 
     @property
     def address(self) -> str:
@@ -161,7 +168,7 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
     not_read = count_unreadable(db)
     rows = db.execute(
         """
-        SELECT r.id, r.name, r.path, r.host, r.schedule,
+        SELECT r.id, r.name, r.path, r.host, r.schedule, r.note,
                COUNT(v.id) AS files,
                SUM(c.size) AS bytes,
                (SELECT s.started_at FROM scan AS s WHERE s.root_id = r.id AND s.status = 'complete'
@@ -343,6 +350,18 @@ def rename_root(db: sqlite3.Connection, root: Root, new_name: str) -> Root:
     return replace(root, name=new_name)
 
 
+def set_root_note(db: sqlite3.Connection, root: Root, note: str) -> Root:
+    """Remember what the user wants to know about a root, in one line. "": nothing."""
+    text = " ".join(without_surrogates(note).split())
+    if len(text) > MAX_NOTE:
+        raise HashtrailError(f"A note can have {MAX_NOTE} characters, but this one has {len(text)}.")
+    db.execute("UPDATE root SET note = ? WHERE id = ?", (text or None, root.id))
+    db.commit()
+    if (text or None) != root.note:
+        log.info("root.note_changed", root=root.name, note=text)
+    return replace(root, note=text or None)
+
+
 def set_root_excludes(db: sqlite3.Connection, root: Root, excludes: str | None) -> Root:
     """Remember which names to skip in this root (text made by ExcludeRules.to_text)."""
     db.execute("UPDATE root SET excludes = ? WHERE id = ?", (excludes, root.id))
@@ -398,4 +417,5 @@ def _root_from_row(row: sqlite3.Row) -> Root:
         host=row["host"],
         excludes=row["excludes"],
         schedule=row["schedule"],
+        note=row["note"],
     )

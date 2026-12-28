@@ -434,7 +434,7 @@ class _DisksTab(_CheckTab):
         is_bad = any(risk.only_here for risk in risks)
         self._show(describe_risks(risks), "bad" if is_bad else "neutral" if doubts or not risks else "good", doubts)
         rows = [
-            {**vars(risk), "roots": ", ".join(risk.roots), "state": "" if risk.is_connected else "another machine" if risk.is_machine else "not connected"}
+            {**vars(risk), "roots": ", ".join(risk.roots), "state": risk.state}
             for risk in risks
         ]
         self.disks.set_rows(rows, keys=risks)

@@ -36,7 +36,7 @@ from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import VerdictLabel, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.timestamps import format_local
-from hashtrail.units import format_size
+from hashtrail.units import format_size, with_note
 
 NO_PLACE_SELECTED = "Select a place to see every version of the file there."
 OUTDATED = "The catalog has changed since. Press “Find” to look again."
@@ -188,7 +188,7 @@ class FilePlacesTab(QWidget):
         rows = [
             {
                 "location": sighting.location.label,
-                "state": sighting.state,
+                "state": with_note(sighting.state, sighting.note),
                 "since": sighting.added_at,
                 "until": sighting.removed_at,
             }

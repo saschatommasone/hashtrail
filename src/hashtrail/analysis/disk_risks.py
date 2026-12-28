@@ -22,7 +22,7 @@ from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name
 from hashtrail.paths import join
-from hashtrail.units import format_size, plural
+from hashtrail.units import format_size, plural, with_note
 
 
 @dataclass(frozen=True)
@@ -36,6 +36,12 @@ class DiskRisk:
     only_here: int  # of these, how many exist on no other disk
     only_here_bytes: int
     is_machine: bool = False
+    note: str = ""  # what the user has written about its roots
+
+    @property
+    def state(self) -> str:
+        """Why it can't be looked at right now, and maybe where it is. "" if it can."""
+        return "" if self.is_connected else with_note("another machine" if self.is_machine else "not connected", self.note)
 
     @property
     def loss(self) -> str:
@@ -73,6 +79,7 @@ def what_if_disks_die(db: sqlite3.Connection) -> list[DiskRisk]:
                 row["only_here"] if row else 0,
                 row["bytes"] if row else 0,
                 disk.is_machine,
+                "; ".join(dict.fromkeys(root.note for root in roots if root.note)),
             )
         )
     return sorted(risks, key=lambda risk: (-risk.only_here_bytes, -risk.only_here, risk.name))
@@ -179,6 +186,6 @@ def _disk_behind_root(root: Root) -> DiskBehind:
         return DiskBehind(f"machine:{host}", host, is_machine=True)
     is_there = is_connected(root)
     disk = disk_behind(Path(root.path), is_there)
-    if disk.is_this_computer and not is_there and root.host != current_host():  # it was scanned on another computer, with this catalog
+    if disk.key.startswith("path:") and not is_there and root.host != current_host():  # it was scanned on another computer, with this catalog
         return DiskBehind(f"machine:{root.host}", root.host or "", is_machine=True)
     return disk

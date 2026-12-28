@@ -64,6 +64,7 @@ class FoundFile:
     changed_at: str | None  # its modification time; None if unknown
     gone_since: str | None  # when a scan found out that it is gone; None as long as the catalog lists it
     state: str  # one of the constants above, or "" if there is nothing special
+    note: str = ""  # what the user has written about the root, if its disk isn't connected: maybe where it is
 
 
 @dataclass(frozen=True)
@@ -111,6 +112,7 @@ def find_files(
             from_nanoseconds(changed_ns),
             gone_since,
             "" if gone_since else states[root_id],
+            (roots[root_id].note or "") if states[root_id] == NOT_CONNECTED and not gone_since else "",
         )
         for _, _, path, root_id, _, size, changed_ns, gone_since in best
     ]

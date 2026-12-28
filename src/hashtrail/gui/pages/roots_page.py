@@ -17,6 +17,7 @@ from hashtrail.catalog.roots import (
     get_root,
     list_roots,
     rename_root,
+    set_root_note,
     require_root,
     root_summaries,
     set_root_excludes,
@@ -45,6 +46,7 @@ from hashtrail.timestamps import format_local
 from hashtrail.units import format_count, format_size, plural
 
 LOOK_AGAIN_AFTER_MS = 30_000  # if a disk hasn't answered: it may only have been asleep
+NOTE_COLUMN = 7  # only shown if there is a note
 
 
 class RootsPage(QWidget):
@@ -88,6 +90,7 @@ class RootsPage(QWidget):
                 Column("only_in_cloud", "Only in cloud", format_count, align_right=True),
                 Column("last_scan", "Last scan", format_local),
                 Column("schedule_text", "Schedule"),
+                Column("note", "Note", lambda note: note or ""),
                 Column("state", "State"),
             ],
             stretch=["address"],
@@ -134,6 +137,7 @@ class RootsPage(QWidget):
     def _show_roots(self, summaries: list[dict]) -> None:
         self._summaries = {summary["name"]: summary for summary in summaries}
         self.table.set_rows(summaries, keys=list(self._summaries))
+        self.table.setColumnHidden(NOTE_COLUMN, not any(summary["note"] for summary in summaries))
         if len(summaries) == 1:
             self.table.selectRow(0)
         self.content.setCurrentWidget(self.table if summaries else self.welcome)
@@ -194,6 +198,7 @@ class RootsPage(QWidget):
         add("Export a list of hashes…", self.export_selected_root, True)
         menu.addSeparator()
         add("Rename…", self.rename_selected_root, idle)
+        add("Note, e.g. where its disk is…", self.edit_note, idle)
         add("Remove from the catalog…", self.remove_selected_root, idle)
 
     def _carry_out(self, action: Callable[[], None]) -> None:
@@ -356,6 +361,15 @@ class RootsPage(QWidget):
             with self.session.catalog() as db:
                 root = require_root(db, old_name)
             self._change_catalog(rename_root, root, new_name)
+
+    def edit_note(self) -> None:
+        """What the user wants to know about a root, e.g. where its disk is."""
+        with self.session.catalog() as db:
+            root = require_root(db, self.table.selected_key())
+        question = f"A note about {root.name}, e.g. “the blue one, in the drawer”.\nIt is shown whenever this disk is needed, but isn't connected."
+        note, accepted = QInputDialog.getText(self, "Note", question, text=root.note or "")
+        if accepted and note.strip() != (root.note or ""):
+            self._change_catalog(set_root_note, root, note)
 
     def remove_selected_root(self) -> None:
         root = self.selected_root()

@@ -12,7 +12,7 @@ from hashtrail.cli.app import FIND, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, RootsOption
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
 from hashtrail.timestamps import format_local, parse_period
-from hashtrail.units import format_size, parse_size
+from hashtrail.units import format_size, parse_size, with_note
 
 
 @app.command(rich_help_panel=FIND)
@@ -60,7 +60,8 @@ def find(
             "location": file.location.label,
             "size": file.size,
             "changed_at": file.changed_at,
-            "state": file.state,
+            "state": with_note(file.state, file.note) if output_format is OutputFormat.table else file.state,
+            "note": file.note,
             "gone_since": file.gone_since,
         }
         for file in result.files
@@ -71,6 +72,7 @@ def find(
         Column("changed_at", "Changed", format_local),
         Column("state", "State" if any(file.state for file in result.files) else ""),
         Column("gone_since", "Gone since" if gone else "", format_local),
+        Column("note"),
     ]
     print_rows(rows, columns, output_format, if_empty=result.describe())
     if output_format is OutputFormat.table and result.count:
@@ -104,7 +106,8 @@ def where(
     rows = [
         {
             "location": sighting.location.label,
-            "state": sighting.state,
+            "state": with_note(sighting.state, sighting.note) if output_format is OutputFormat.table else sighting.state,
+            "note": sighting.note,
             "since": sighting.added_at,
             "until": sighting.removed_at,
         }
@@ -115,6 +118,7 @@ def where(
         Column("state", "State"),
         Column("since", "Since", format_local),
         Column("until", "Until", format_local),
+        Column("note"),
     ]
     print_rows(rows, columns, output_format, if_empty=describe_sightings(sightings))
     if output_format is OutputFormat.table and sightings:

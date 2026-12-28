@@ -17,6 +17,7 @@ from hashtrail.catalog.roots import (
     forget_root,
     list_roots,
     rename_root,
+    set_root_note,
     require_root,
     root_summaries,
     set_root_excludes,
@@ -80,6 +81,7 @@ def roots(
         Column("schedule", "Schedule", describe_schedule),
         Column("unreadable"),
         Column("state", "State"),
+        Column("note", "Note" if any(row["note"] for row in rows) else "", lambda note: note or ""),
     ]
     print_rows(rows, columns, output_format, if_empty=NOTHING_SCANNED)
 
@@ -217,6 +219,25 @@ def rename(
         root = require_root(db, root_name)
         rename_root(db, root, new_name)
     say(f"{root_name} is now called {new_name}.")
+
+
+@app.command(rich_help_panel=CATALOG)
+def note(
+    ctx: typer.Context,
+    root_name: RootArgument,
+    text: Annotated[
+        Optional[str], typer.Argument(metavar="TEXT", help="E.g. 'the blue one, in the drawer'. '' removes the note. Without it, the note is shown.")
+    ] = None,
+) -> None:
+    """Write a note about a root, e.g. where its disk is. It is shown whenever that disk is needed, but isn't connected."""
+    with catalog_connection(ctx) as db:
+        root = require_root(db, root_name)
+        if text is None:
+            say(root.note or f"There is no note about {root.name}.")
+            return
+        with catalog_lock(db):
+            root = set_root_note(db, root, text)
+    say(f"The note about {root.name}: {root.note}" if root.note else f"There is no note about {root.name} anymore.")
 
 
 @app.command(rich_help_panel=CATALOG)

@@ -16,7 +16,7 @@ from hashtrail.gui.widgets import Choice, hint_label, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.timestamps import format_local
-from hashtrail.units import format_size
+from hashtrail.units import format_size, with_note
 
 MAX_ROWS = 1000  # more files than this are counted, but not listed
 MB = 1_000_000
@@ -137,7 +137,7 @@ class FileSearchTab(SearchPage):
         rows = []
         for file in result.files:
             folder, name = split(file.location.path)
-            state = f"gone since {format_local(file.gone_since)}" if file.gone_since else file.state
+            state = f"gone since {format_local(file.gone_since)}" if file.gone_since else with_note(file.state, file.note)
             rows.append(
                 {
                     "name": name,

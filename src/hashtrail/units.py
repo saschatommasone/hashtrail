@@ -29,6 +29,11 @@ def format_count(count: int | None) -> str:
     return "" if count is None else f"{count:,}"
 
 
+def with_note(state: str, note: str | None) -> str:
+    """ "not connected: the blue one, in the drawer"."""
+    return f"{state}: {note}" if note else state
+
+
 def plural(count: int, word: str, plural_word: str | None = None) -> str:
     """plural(1, "place") -> "1 place", plural(3, "place") -> "3 places"."""
     return f"{count:,} {word}" if count == 1 else f"{count:,} {plural_word or word + 's'}"

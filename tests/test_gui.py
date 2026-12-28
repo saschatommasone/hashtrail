@@ -962,6 +962,21 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
         assert [root.name for root in list_roots(db)] == ["data"]
 
 
+def test_note_about_a_root(window, tmp_path, monkeypatch):
+    page = window.roots_page
+    column = roots_page.NOTE_COLUMN
+    assert page.table.isColumnHidden(column) and page.table.horizontalHeaderItem(column).text() == "Note"
+    page.table.selectRow(0)
+    monkeypatch.setattr(QInputDialog, "getText", lambda *arguments, **options: ("the blue one", True))
+    page.edit_note()
+    wait_for_quiet(window)
+    assert not page.table.isColumnHidden(column) and column_texts(page.table, column) == ["the blue one"]
+    monkeypatch.setattr(QInputDialog, "getText", lambda *arguments, **options: ("", True))
+    page.edit_note()
+    wait_for_quiet(window)
+    assert page.table.isColumnHidden(column)
+
+
 def test_what_would_be_gone_with_a_disk(window, tmp_path, monkeypatch):
     monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, f"disk {root.name}"))
     write_files(tmp_path / "usb", {"1": "aaa", "2": "only here"})

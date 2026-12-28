@@ -102,6 +102,8 @@ def disk_behind(folder: Path, is_there: bool) -> DiskBehind:
         return DiskBehind(f"machine:{host}", host, is_machine=True)
     disk = _physical_disk(source)
     if disk == _physical_disk(next((source for source, place, _ in mounts if place == "/"), "")):
+        if not is_there:  # what is on this computer is always there. So its disk has another place, and is missing
+            return DiskBehind(f"path:{folder}", folder.name or str(folder))
         return DiskBehind(f"disk:{disk}", "this computer", is_this_computer=True)
     return DiskBehind(f"disk:{disk}", Path(place).name)
 

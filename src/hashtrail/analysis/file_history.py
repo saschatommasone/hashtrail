@@ -54,6 +54,7 @@ class Sighting:
     state: str  # one of the constants above
     added_at: str  # first seen there
     removed_at: str | None  # when a scan found it gone; None as long as the catalog lists it
+    note: str = ""  # what the user has written about the root, if nobody can look there right now: maybe where its disk is
 
 
 def versions_of_file(db: sqlite3.Connection, root_id: int, path: str) -> list[FileVersion]:
@@ -120,7 +121,8 @@ def sightings_of_content(
         location = Location(root.name, root.path, join(row["folder"], row["name"]), row["mtime_ns"] is None)
         copy = Copy(row["id"], root, location, row["size"], row["mtime_ns"], row["inode"], row["added_at"])
         state = places.state_of(copy) if row["removed_at"] is None else GONE
-        sightings.append(Sighting(location, state, row["added_at"], row["removed_at"]))
+        note = (root.note or "") if state == LAST_SEEN else ""
+        sightings.append(Sighting(location, state, row["added_at"], row["removed_at"], note))
     same_files = places.find_same_files(sighting.location for sighting in sightings if sighting.state == THERE)
     return [replace(sighting, state=SAME_FILE) if sighting.location in same_files else sighting for sighting in sightings]
 

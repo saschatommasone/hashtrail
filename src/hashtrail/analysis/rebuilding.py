@@ -260,7 +260,7 @@ class _Sources:
         for name, count in waiting.most_common():
             root = next(root for root in self._places.roots.values() if root.name == name)
             how = "It is on another machine: copy them from there yourself" if root.is_remote else "Connect its disk, and look again"
-            remarks.append(f"{plural(count, 'more file is', 'more files are')} in {name}, according to its last scan. {how}.")
+            remarks.append(f"{plural(count, 'more file is', 'more files are')} in {root.name_with_note}, according to its last scan. {how}.")
         if gone:
             remarks.append(f"{plural(gone, 'file exists', 'files exist')} nowhere anymore.")
         return remarks

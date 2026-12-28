@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Notes about disks:** right-click a root, "Note, e.g. where its disk is…" (or `hashtrail note`). The note is shown whenever that disk is needed, but isn't
+  connected, e.g. if you find a file on it. (The catalog gets a new format for that. A copy of it is saved before, as always.)
 - **What if a disk dies?** The new tab "If a disk dies" on the page "Backup check" (or `hashtrail disks`) says for each disk, and each NAS, how much exists only
   there. A copy in another root on the same disk doesn't count. See [What if a disk dies?](docs/cleaning-up.md#what-if-a-disk-dies).
 - **Can I empty this memory card?** "Can I delete a folder?" (and `hashtrail covered`) works for folders that aren't in the catalog, too. Their files are read right

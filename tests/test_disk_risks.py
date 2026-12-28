@@ -54,6 +54,7 @@ def test_which_folders_are_on_one_disk(mounts):
     assert key("/Volumes/old/a", False) == key("/Volumes/old/b", False) == "volume:/Volumes/old" and disk_behind(Path("/Volumes/old/a"), False).name == "old"
     assert key("/media/me/old/a", False) == "volume:/media/me/old" and key("/mnt/old/a", False) == "volume:/mnt/old"
     assert key("/Volumes/usb/folder that is gone", False) == "disk:disk4"  # its disk is there
+    assert key("/data/mounted here/x", False) == "path:/data/mounted here/x"  # not on this computer: else, it would be there
 
 
 def test_names_of_machines():
