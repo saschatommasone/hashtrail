@@ -160,6 +160,34 @@ def test_reader_is_not_disturbed(catalog):
         assert reader.execute("SELECT COUNT(*) FROM file_version").fetchone()[0] == 2
 
 
+class ConnectionOnFullDisk(sqlite3.Connection):
+    def backup(self, target, **options) -> None:
+        error = sqlite3.OperationalError("database or disk is full")
+        error.sqlite_errorcode = sqlite3.SQLITE_FULL
+        raise error
+
+
+def test_healthy_catalog_is_never_replaced_as_a_file(catalog, tmp_path, monkeypatch):
+    """If the disk is full, nothing changes. An open window must not go on writing to a file that isn't the catalog anymore."""
+    [backup] = find_backups(catalog)
+    before, connect, replace_content = everything_in(catalog), sqlite3.connect, restoring._replace_content
+
+    def replace_on_full_disk(*files) -> None:
+        with monkeypatch.context() as full:
+            full.setattr(sqlite3, "connect", lambda *args, **options: connect(*args, **options, factory=ConnectionOnFullDisk))
+            replace_content(*files)
+
+    monkeypatch.setattr(restoring, "_replace_content", replace_on_full_disk)
+    with closing(open_catalog(catalog)) as window:
+        with pytest.raises(HashtrailError, match="It wasn't possible to go back to the backup: .*full"):
+            restore(catalog, backup)
+        write_files(tmp_path / "data", {"d": "scanned by the window"})
+        scan_tree(window, tmp_path / "data", "data")
+    now = everything_in(catalog)
+    assert now[0] == before[0] and len(now[1]) == len(before[1]) + 1
+    assert not list(tmp_path.glob("*.unfinished*"))
+
+
 def test_log_that_is_gone_comes_back(catalog, tmp_path):
     [backup] = find_backups(catalog)
     (tmp_path / "hashtrail.log.jsonl").unlink()

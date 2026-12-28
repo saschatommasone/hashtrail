@@ -153,6 +153,10 @@ def _replace_content(catalog: Path, copy: Path) -> None:
             if not problems_of(target):
                 return
     except sqlite3.DatabaseError as error:
+        # Anything else, e.g. a full disk, says nothing about the catalog. Other programs can have it open. If its file was
+        # replaced, they would go on writing to the old one, and that would be lost.
+        if (getattr(error, "sqlite_errorcode", None) or 0) & 0xFF not in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
+            raise
         log.info("catalog.failed", error=str(error))
     # So damaged that SQLite doesn't take it for one of its files. Then nobody else is using it either.
     for ending in ("-wal", "-shm"):
