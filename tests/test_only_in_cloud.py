@@ -78,6 +78,8 @@ def test_helper_on_another_mac_gives_a_reason_that_is_recognised(tmp_path, monke
     files, _, unreadable, _ = helper.list_folder(str(tmp_path), lambda name: False, InodeNumbers(str(tmp_path)))
     [[name, reason]] = unreadable
     assert (files, name, reason) == ([], "a.txt", "only in the cloud, not on that Mac") and is_only_in_cloud(reason)
+    [hint] = hints_for([UnreadablePath(name, reason)])
+    assert "download them first" in hint and "--download" not in hint  # a scan can only do that on this Mac
 
 
 @pytest.fixture

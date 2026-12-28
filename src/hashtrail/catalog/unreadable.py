@@ -23,6 +23,7 @@ SAME_NAME_REASON = "another one has the same name, only with umlauts written dif
 # How the reason begins for a file that isn't on the Mac, but only in iCloud, or in another cloud such as Dropbox.
 ONLY_IN_CLOUD = "only in the cloud"
 _ONLY_IN_CLOUD_FORMERLY = "only in iCloud"  # in catalogs and logs of older versions
+ON_OTHER_MAC = "not on that Mac"  # how it ends for a file on another Mac, scanned over SSH (see remote/helper.py)
 
 
 @dataclass(frozen=True)
@@ -72,12 +73,18 @@ def hints_for(problems: Iterable[UnreadablePath]) -> list[str]:
             "macOS protects some of these files. To allow reading them, add the program you run hashtrail with (e.g. "
             "Terminal) in System Settings > Privacy & Security > Full Disk Access."
         )
-    if any(map(is_only_in_cloud, reasons)):
-        hints.append(
+    in_cloud = {reason for reason in reasons if is_only_in_cloud(reason)}
+    if in_cloud:
+        hint = (
             "Files that are only in the cloud are not read, because that would download them. To include them, "
-            "download them first (right-click them in the Finder), then scan again. Or let a scan do that: hashtrail scan FOLDER "
-            "--download, or in the window: More > “Download from the cloud and scan…”."
+            "download them first (right-click them in the Finder), then scan again."
         )
+        if any(not reason.endswith(ON_OTHER_MAC) for reason in in_cloud):  # it is only possible on this one
+            hint += (
+                " Or let a scan do that: hashtrail scan FOLDER --download, or in the window: More > “Download from the cloud and "
+                "scan…”."
+            )
+        hints.append(hint)
     return hints
 
 
