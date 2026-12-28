@@ -334,6 +334,11 @@ def test_answers_do_not_disappear_without_a_reason(window, tmp_path, nothing_due
         look(new_window)
         look(new_window)
         assert refreshed == [1]
+        new_window.roots_page.table.select_key("one")
+        new_window.roots_page.set_schedule("month")
+        assert refreshed == [1, 1]  # right away, and not once more after a while
+        look(new_window)
+        assert refreshed == [1, 1] and "every month" in [new_window.roots_page.table.item(0, column).text() for column in range(8)]
     finally:
         new_window.session.stop_all_jobs()
         new_window.close()

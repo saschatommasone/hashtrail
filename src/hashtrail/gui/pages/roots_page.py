@@ -334,7 +334,7 @@ class RootsPage(QWidget):
         """Let the selected root be scanned every day, week or month, or only when asked to (None)."""
         with self.session.catalog() as db, catalog_lock(db):
             set_root_schedule(db, require_root(db, self.table.selected_key()), schedule)
-        self.refresh()
+        self.session.catalog_changed.emit()
         self.automatic_scans_bar.schedule_changed()
         self.automatic_scans.look_soon()  # it can be due already
 
