@@ -600,7 +600,9 @@ def look_at_backups(db: sqlite3.Connection) -> BackupOverview:
         problem = problem or f"{folder} isn't there. Is its disk connected?"
     else:
         what = "There is none yet."
-    return BackupOverview(status.is_on, folder, backups, when, what, problem, _is_on_same_disk(catalog, folder))
+    # Looking at a disk that doesn't answer would never end. And without it, there can be an empty folder in its place.
+    is_on_same_disk = (is_there or status.folder is None) and _is_on_same_disk(catalog, folder)
+    return BackupOverview(status.is_on, folder, backups, when, what, problem, is_on_same_disk)
 
 
 def describe_last_backup(catalog: Path) -> tuple[str, bool]:

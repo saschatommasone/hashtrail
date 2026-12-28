@@ -235,7 +235,7 @@ def check_coverage(
         unreadable=list_unreadable(db, root.id, folder),
         skipped_patterns=skipped_patterns(db, root, folder),
         catalog_only=not look_at_disks,
-        own_catalog=_catalog_in(db, root, folder),
+        own_catalog=_catalog_in(db, root, folder, look_at_disks),
     )
     if not files_by_folder and _is_file(db, root, folder):
         raise HashtrailError(
@@ -274,12 +274,13 @@ def check_coverage(
     return report
 
 
-def _catalog_in(db: sqlite3.Connection, root: Root, folder: str) -> str:
+def _catalog_in(db: sqlite3.Connection, root: Root, folder: str, look_at_disks: bool) -> str:
     """Where the catalog is, if it lies in this folder. "" if it is somewhere else."""
     if root.is_remote or root.is_imported:
         return ""
-    catalog = path_as_on_disk(catalog_file(db))
-    top = path_as_on_disk(Location(root.name, root.path, folder).disk_path)
+    catalog, top = path_as_on_disk(catalog_file(db)), Location(root.name, root.path, folder).disk_path
+    if look_at_disks and is_connected(root):  # if its disk doesn't answer, looking there would never end
+        top = path_as_on_disk(top)
     return str(catalog) if catalog.is_relative_to(top) else ""
 
 

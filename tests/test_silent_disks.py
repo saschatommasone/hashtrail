@@ -1,11 +1,14 @@
 """Tests of disks that don't answer, as macOS lets a network disk do that is gone."""
 
+import os
 import threading
 import time
 
 import pytest
 
 from hashtrail import silent_disks
+from hashtrail.analysis.coverage import check_coverage
+from hashtrail.backups import choose_folder, look_at_backups
 from hashtrail.catalog import roots
 from hashtrail.catalog.roots import describe_state, is_connected, is_gone, require_root, root_summaries, set_root_schedule
 from hashtrail.scan.scanner import roots_to_scan_again
@@ -16,9 +19,23 @@ from helpers import let_days_pass, scan_tree, write_files
 
 @pytest.fixture
 def share(monkeypatch):
-    """A network share that is gone until the test sets it. Questions about folders called "nas" wait for it."""
+    """A network share that is gone until the test sets it. Questions about folders called "nas" wait for it.
+
+    Whoever looks at such a folder without `ask_disk` would wait forever. Here, that is an error.
+    """
     is_back = threading.Event()
     isdir = roots.os.path.isdir
+
+    def refuse_to_wait(look):
+        def look_or_refuse(path=".", *arguments, **options):
+            is_asked = threading.current_thread().name == "ask-disk"
+            assert is_back.is_set() or is_asked or "/nas" not in str(path), f"this would wait forever for {path}"
+            return look(path, *arguments, **options)
+
+        return look_or_refuse
+
+    for name in ("stat", "lstat", "listdir", "scandir"):
+        monkeypatch.setattr(os, name, refuse_to_wait(getattr(os, name)))
 
     def isdir_with_a_share(folder):
         if "nas" in str(folder):
@@ -80,3 +97,26 @@ def test_root_on_a_silent_disk_does_not_hinder_the_others(db, tmp_path, share):
     assert [describe_state(summary) for summary in root_summaries(db)] == ["", "disk doesn't answer"]
     due = roots_to_scan_again(db, only_due=True)
     assert ([root.name for root in due.connected], [root.name for root in due.not_connected]) == (["laptop"], ["nas"])
+
+
+def test_check_of_a_folder_does_not_wait_for_its_silent_disk(db, tmp_path, share):
+    share.set()
+    for name in ("nas", "usb"):
+        write_files(tmp_path / name, {"a.txt": "the same"})
+        scan_tree(db, tmp_path / name, name)
+    share.clear()
+    for look_at_disks in (True, False):
+        report = check_coverage(db, require_root(db, "nas"), "", look_at_disks=look_at_disks)
+        assert report.verdict == "According to the last scans, everything in nas:/ (1 file, 8 B) also exists somewhere else."
+
+
+def test_list_of_the_backups_does_not_wait_for_their_silent_disk(db, tmp_path, share):
+    share.set()
+    write_files(tmp_path / "laptop", {"a.txt": "1"})
+    scan_tree(db, tmp_path / "laptop", "laptop")
+    (tmp_path / "nas").mkdir()
+    choose_folder(db, tmp_path / "nas")
+    share.clear()
+    overview = look_at_backups(db)
+    assert overview.backups == () and "isn't there. Is its disk connected?" in overview.problem
+    assert not overview.is_on_same_disk  # nobody knows
