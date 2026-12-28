@@ -57,7 +57,8 @@ two scripts that clean up two folders in both directions do no harm: the second 
 - If all copies are in the folder itself, they are left alone, unless you add `--inside`. Then the one with the shortest path stays, e.g. `a.jpg` and not
   `a (1).jpg`.
 - **Some files are left alone, although there is a copy,** because they may be needed exactly where they are: everything in apps, photo libraries and
-  other packages, in hidden folders, in the folders of the system and of programs (such as `node_modules`). They don't count as the copy that stays
+  other packages, in hidden folders, in the folders of the system and of programs (such as `node_modules`), and in backups
+  of hashtrail's catalog. They don't count as the copy that stays
   either, nor do files on other machines, on disks that aren't connected, in recycle bins, or that are only in the cloud.
 - Hard links are left alone. They take no extra space.
 

@@ -236,8 +236,10 @@ def test_files_that_are_needed_where_they_are(db, tmp_path):
         "Windows 11.vmwarevm/disk-s001.vmdk",
         "Lightroom Catalog.lrcat-data/x.data",
         "iPhoto Library/Masters/c.jpg",
+        "hashtrail.backups/2026-01-31-154933/hashtrail.log.jsonl",
+        "NAS/hashtrail.backups-2/2026-01-31-154933/catalog.db",
     ]
-    fine = ["Photos.old/a.jpg", "v1.0/a.txt", "www.example.com/index.html", "app/readme.txt", "x.app.txt"]
+    fine = ["Photos.old/a.jpg", "v1.0/a.txt", "www.example.com/index.html", "app/readme.txt", "x.app.txt", "hashtrail.backups.txt"]
     files = {path: f"content of {path}" for path in (*needed, *fine)}
     write_files(tmp_path, {f"usb/{path}": content for path, content in files.items()} | {f"nas/{n}.x": c for n, c in enumerate(files.values())})
     for name in ("usb", "nas"):

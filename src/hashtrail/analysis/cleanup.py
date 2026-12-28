@@ -35,6 +35,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.settings import is_backup_folder_name
 from hashtrail.shell_scripts import fits_into_script
 from hashtrail.units import format_size, plural
 
@@ -225,6 +226,8 @@ def why_needed_there(place: Location) -> str:
     package = next((name for name in folders if PurePath(name).suffix.lower() in PACKAGES), None)
     if package is not None:
         return f"it is a part of {package}"
+    if any(map(is_backup_folder_name, folders)):  # of another computer, or a former catalog: scans skip those of this one
+        return "it belongs to a backup of a catalog of hashtrail"
     program_folder = next((name for name in folders if name in PROGRAM_FOLDERS), None)
     if program_folder is not None:
         return f"it is in a folder {program_folder}, which belongs to a program"
