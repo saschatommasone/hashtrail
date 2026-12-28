@@ -29,6 +29,7 @@ from hashtrail.backups import (
     choose_folder,
     describe_last_backup,
     find_backups,
+    find_backups_if_lost,
     list_backups,
     look_at_backups,
     read_status,
@@ -659,6 +660,30 @@ def test_backup_command(run, tmp_path):
     assert "makes no backups" in run("backup", "off").stdout and "There are 2 backups" in run("backup", "on").stdout
     refused = run("backup", "off", "--folder", tmp_path, exit_code=1)
     assert "Either choose a folder" in str(refused.exception)
+
+
+@pytest.mark.parametrize("problem", ["gone", "empty", "new"])
+def test_command_line_mentions_the_backups_if_the_catalog_was_lost(run, tmp_path, problem):
+    """Everything seems to be lost, and the history is right there."""
+    catalog = tmp_path / "cat/catalog.db"
+    write_files(tmp_path / "data", {"a.txt": "a"})
+    run("scan", tmp_path / "data")
+    for file in catalog.parent.glob("catalog.db*"):
+        file.unlink()
+    if problem != "gone":
+        catalog.write_bytes(b"")  # e.g. after the disk was full
+    run("background", "run")
+    assert catalog.exists() == (problem != "gone") and (problem == "gone" or catalog.stat().st_size == 0)  # so the window offers them
+    if problem == "new":
+        open_catalog(catalog).close()
+    for command in (["roots"], ["backup"]):
+        result = CliRunner().invoke(app, ["--catalog", str(catalog), *command])
+        said = f"{result.output} {result.exception or ''}"
+        assert "hashtrail backup --restore last" in said and "the newest one from" in said
+    assert "The catalog is as it was" in run("backup", "--restore", "last").output
+    assert "hashtrail backup --restore" not in run("roots").output
+    run("forget", "data", "--yes")  # now it is empty, too, but nothing was lost
+    assert "hashtrail backup --restore" not in run("roots").output and find_backups_if_lost(catalog) == []
 
 
 def test_catalog_that_is_a_link(tmp_path):

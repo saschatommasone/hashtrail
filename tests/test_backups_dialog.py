@@ -156,7 +156,7 @@ def test_going_back_to_a_backup(window, tmp_path, monkeypatch, errors):
     wait_for_quiet(window)
 
 
-@pytest.mark.parametrize("problem", ["damaged", "gone", "empty"])
+@pytest.mark.parametrize("problem", ["damaged", "gone", "empty", "new"])
 @pytest.mark.parametrize("answer", ["Go back to it", "Quit", "Begin a new catalog"])
 def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_path, monkeypatch, errors, problem, answer):
     if problem == "damaged" and answer == "Begin a new catalog":
@@ -170,8 +170,10 @@ def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_pa
     (tmp_path / "catalog.db").write_bytes(b"x" * 10_000)
     if problem == "gone":
         (tmp_path / "catalog.db").unlink()
-    elif problem == "empty":  # e.g. after the disk was full
+    elif problem != "damaged":  # e.g. after the disk was full
         (tmp_path / "catalog.db").write_bytes(b"")
+    if problem == "new":  # another program has opened the empty file, so there is a catalog without any scan in it now
+        open_catalog(tmp_path / "catalog.db").close()
 
     def click(box):
         [button] = [button for button in box.buttons() if button.text() == answer]

@@ -425,6 +425,22 @@ def find_backups(catalog: Path) -> list[Backup]:
     return sorted(backups, key=lambda backup: (backup.made_at, backup.number), reverse=True)
 
 
+def find_backups_if_lost(catalog: Path) -> list[Backup]:
+    """If the catalog is gone, or nothing was ever scanned in it, but there are backups: these, the newest first. Else, nothing.
+
+    Then, the history seems to be lost, and the user has to hear of the backups. An empty file, e.g. after the disk was full, is a
+    new catalog for SQLite, and as soon as any part of hashtrail has opened it, for everybody else, too.
+    """
+    if catalog.exists() and catalog.stat().st_size > 0:
+        try:
+            with closing(sqlite3.connect(f"file:{quote(os.fsencode(catalog))}?mode=ro", uri=True)) as db:
+                if db.execute("SELECT highest > 0 FROM used_scan_ids").fetchone()[0]:  # maybe all roots were removed since
+                    return []
+        except sqlite3.Error:  # it is damaged, or no catalog at all. That is explained when it is opened
+            return []
+    return find_backups(catalog)
+
+
 def list_backups(folder: Path, catalog_name: str) -> list[Backup]:
     """The backups of a catalog with this name in a folder, the newest first. Nothing if the folder can't be read."""
     backups = []

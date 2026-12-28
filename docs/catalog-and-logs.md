@@ -83,7 +83,8 @@ next to the new one, as `catalog-…-damaged.db`.
 To copy the catalog yourself, use `sqlite3 ~/.hashtrail/catalog.db ".backup copy.db"`. That works at any time, also during a scan. Don't just copy the
 file while hashtrail is running, or if there is a `catalog.db-wal` next to it: that holds changes which aren't in `catalog.db` yet.
 
-If the catalog was lost, and you have begun a new one by mistake: the backups of the old one are still in the list, with the name of their folder.
+If the catalog was lost, the window offers the newest backup when it is opened, and the command line mentions it, as long as nothing was scanned in a new one.
+If you have begun a new one by mistake: the backups of the old one are still in the list, with the name of their folder.
 
 If the catalog is damaged, hashtrail says so and stops. If the disk with the catalog is full, a scan stops, too; what it stored before stays.
 

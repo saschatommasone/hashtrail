@@ -12,6 +12,7 @@ import structlog
 import typer
 
 from hashtrail import __version__
+from hashtrail.backups import find_backups_if_lost
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
 from hashtrail.logging_setup import configure_logging
@@ -29,6 +30,8 @@ app = typer.Typer(
     add_completion=False,
     pretty_exceptions_show_locals=False,
 )
+
+GO_BACK = "To go back to the last backup: hashtrail backup --restore last"
 
 # Headings under which --help lists the commands.
 WINDOW = "In a window"
@@ -85,11 +88,16 @@ def catalog_connection(ctx: typer.Context, create: bool = False) -> Iterator[sql
     missing catalog is an error, e.g. a typo in --catalog.
     """
     path = ctx.obj.catalog_path
-    is_new = not path.exists()
+    is_new, backups = not path.exists(), find_backups_if_lost(path)
+    there_are_backups = f"there are backups of it, the newest one from {backups[0].made_at:%Y-%m-%d %H:%M}." if backups else ""
+    if is_new and backups and not create:
+        raise HashtrailError(f"There is no catalog at {path} anymore, but {there_are_backups}", GO_BACK)
     db = open_catalog(path, must_exist=not create)
     if is_new:
         say_aside(f"Created a new catalog: {path}")
         configure_logging(log_file=log_file_for(path), verbose=ctx.obj.verbose)
+    if backups:
+        say_aside(f"Nothing was scanned in this catalog yet, but {there_are_backups} {GO_BACK}", style="yellow")
     try:
         yield db
     finally:
@@ -106,7 +114,7 @@ def run() -> None:
         log.info("catalog.failed", exc_info=True)  # with all details, only for the log file
         message = f"The catalog can't be used right now: {error}."
         if isinstance(error, sqlite3.DatabaseError) and "malformed" in str(error):
-            message = f"The catalog is damaged ({error}). To go back to its last backup: hashtrail backup --restore last"
+            message = f"The catalog is damaged ({error}). {GO_BACK}"
     except OSError as error:  # e.g. an output file in a folder that doesn't exist
         message = f"{error.filename}: {error.strerror}." if error.filename else str(error)
     else:

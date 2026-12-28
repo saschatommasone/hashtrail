@@ -15,7 +15,7 @@ from hashtrail.background_scans import (
     scan_what_is_due,
     stop_on_request,
 )
-from hashtrail.backups import back_up_if_due
+from hashtrail.backups import back_up_if_due, find_backups_if_lost
 from hashtrail.cli.app import COLLECT, app, catalog_connection
 from hashtrail.errors import HashtrailError
 from hashtrail.installation import name_for_macos
@@ -45,7 +45,9 @@ def background(
     """
     catalog = ctx.obj.catalog_path
     if what is Background.run:
-        if catalog.exists():  # else, it is on a disk that isn't connected
+        # If it isn't there, its disk isn't connected. If it was lost, nothing is to do, and it must stay empty: so the window can
+        # offer its backups.
+        if catalog.exists() and not find_backups_if_lost(catalog):
             _run(ctx)
         return
     if not launch_agent.is_possible():
