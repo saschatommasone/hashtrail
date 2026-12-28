@@ -1,4 +1,4 @@
-"""Commands that check whether data is safe: covered, rescue, unique and lost."""
+"""Commands that check whether data is safe: covered, rescue, unique, lost and damaged."""
 
 import shlex
 from pathlib import Path
@@ -6,10 +6,12 @@ from typing import Annotated, Optional
 
 import typer
 
+from hashtrail import repair_script
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.copying import folder_for_copies, plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage
+from hashtrail.analysis.damage import find_damaged_files
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, app, catalog_connection
@@ -210,3 +212,58 @@ def lost(
             f"{'is' if skipped_count == 1 else 'are'} not listed. Whether they still exist is unknown."
         )
     say_doubts(doubts, output_format)
+
+
+@app.command(rich_help_panel=BACKUPS)
+def damaged(
+    ctx: typer.Context,
+    root: RootsOption = None,
+    output: Annotated[
+        Optional[Path], typer.Option("--output", "-o", help="Write a script that replaces them by intact copies if you run it.")
+    ] = None,
+    limit: LimitOption = 100,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """List damaged files, and where there is an intact copy. Only `hashtrail scan --verify` finds out which files are damaged.
+
+    hashtrail repairs nothing. With -o, it writes a script that you can read, change and run yourself. It keeps the damaged
+    files under another name, and checks the hash of each file and of its copy before.
+    """
+    with catalog_connection(ctx) as db:
+        report = find_damaged_files(db, known_names(db, root or []))
+    if output is not None:
+        repair_script.save_script(report, output)
+    shown = report.files[:limit] if limit else report.files
+    rows = [
+        {
+            "location": file.location.label,
+            "size": file.size,
+            "found_at": file.found_at,
+            "copies": file.copies,
+            "problem": file.problem,
+            "intact_sha256": file.intact_sha256.hex(),
+        }
+        for file in shown
+    ]
+    columns = [
+        Column("location", "Damaged"),
+        Column("size", "Size", format_size, align_right=True),
+        Column("found_at", "Found", format_local),
+        Column("copies", "Intact copies"),
+        Column("problem", "Can't be repaired"),
+        Column("intact_sha256"),
+    ]
+    if rows or output_format is not OutputFormat.table:
+        print_rows(rows, columns, output_format)
+    if output_format is not OutputFormat.table:
+        return
+    say(report.verdict, style="red" if report.files else "green")
+    if not report.files:
+        say("Only a scan with --verify finds damage, because only that reads every file again.", style="dim")
+    if len(shown) < len(report.files):
+        say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
+    if output is not None:
+        say(f"The script is saved as {output}. Look through it, and if you agree, run it yourself: sh {shlex.quote(str(output))}")
+        say(repair_script.what_next(report))
+    elif report.repairable:
+        say("hashtrail repairs nothing. To get a script that you can run yourself, add: -o repair.sh", style="dim")

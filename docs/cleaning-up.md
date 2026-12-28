@@ -174,6 +174,20 @@ shows.) A verify takes as long as a first scan.
 - To check files right after copying them, eject the disk and connect it again first. Otherwise the system may answer from its memory,
   without reading the disk.
 
+### Replacing damaged files
+
+The page "Backup check", "Damaged files" (`hashtrail damaged`) lists the files that a verify has found damaged, also long after that, each with the places of
+intact copies. "Replace them by intact copies…" (`hashtrail damaged -o repair.sh`) makes a script for that, which you look through and run yourself. It is made
+like the one for [cleaning up](#many-files-at-once).
+
+- **The damaged file isn't deleted.** It is called e.g. `a (damaged).jpg` after that. Look at the new one, and then delete the old one yourself. Maybe it wasn't
+  damaged at all: a few programs keep the old date of a file on purpose, e.g. for the container of an encrypted disk.
+- **The script checks both files by their hashes** right before it replaces one. If the copy isn't intact anymore, or if you have changed the file since, it is left
+  alone. The new file gets the date of the old one.
+- **Scan the folder again after that.** Many network disks and disks with FAT or exFAT don't tell hashtrail that the file is another one now. Then only
+  `--verify` notices that it is all right again.
+- If a disk damages files again and again, replace the disk.
+
 ## What hashtrail doesn't notice
 
 - **Changes inside a file that keep its size and modification time.** A normal scan trusts these two, like rsync and most backup tools. It

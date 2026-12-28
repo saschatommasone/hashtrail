@@ -935,6 +935,33 @@ def test_places_are_drawn_with_a_bold_name(window, tmp_path):
         assert base_line == plain_base_line, (size, height)  # at the same height as the text in the other columns
 
 
+def test_damaged_files_are_listed_with_a_script_that_replaces_them(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "data", {"a": "good", "copy": "good"})
+    scan_again(window)
+    tab = window.backup_check_page.damaged_tab
+    window.show_page(window.backup_check_page)
+    tab.check()
+    wait_for_quiet(window)
+    assert tab.verdict.text() == "No damaged files are known." and tab.repair_button.isHidden()
+    details = (tmp_path / "data/a").stat()
+    (tmp_path / "data/a").write_text("bad!")
+    os.utime(tmp_path / "data/a", ns=(details.st_atime_ns, details.st_mtime_ns))
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "data", "data", verify=True)
+    window.session.catalog_changed.emit()
+    assert "Please check again" in tab.verdict.text()
+    tab.check()
+    wait_for_quiet(window)
+    assert column_texts(tab.table) == ["data:a"] and column_texts(tab.table, 3) == ["data:copy"] and not tab.repair_button.isHidden()
+    script = tmp_path / "repair.sh"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *arguments: (str(script), ""))
+    said = []
+    monkeypatch.setattr(dialogs, "confirm", lambda parent, title, text, button: said.append(text) and False)
+    tab.repair_button.click()
+    wait_for_quiet(window)
+    assert script.read_text().startswith("#!/bin/sh\n# hashtrail repair script\n") and "1 file will be replaced by an intact copy" in said[0]
+
+
 def test_similar_folders_say_which_one_to_clean_up(window, tmp_path):
     trips = {f"Photos/trip {number % 4}/{number}": f"photo {number}" for number in range(20)}
     heap = {f"Downloads/{number}": f"photo {number}" for number in range(20)} | {"Downloads/setup": "setup"}

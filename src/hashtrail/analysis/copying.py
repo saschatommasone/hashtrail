@@ -203,7 +203,7 @@ def _are_probably_one_folder(one: Path, other: Path) -> bool:
         return False
 
 
-def _name_with(addition: str, name: str) -> str:
+def name_with(addition: str, name: str) -> str:
     """The name of a file with something added before its ending. If that is too long for a disk, the name is shortened."""
     stem, ending = os.path.splitext(name)
     while len(stem) > 1 and len(os.fsencode(f"{stem}{addition}{ending}")) > LONGEST_NAME:
@@ -250,7 +250,7 @@ class _Names:
         folder = self._folder_for(wanted.parent)
         yield folder / wanted.name
         for number in range(1, 10_000):
-            yield folder / _name_with(f" (from {self._origin}{f' {number}' if number > 1 else ''})", wanted.name)
+            yield folder / name_with(f" (from {self._origin}{f' {number}' if number > 1 else ''})", wanted.name)
 
     def _take(self, place: Path) -> bool:
         """False if something else gets this place already. Many disks don't tell "a.jpg" and "A.jpg" apart."""

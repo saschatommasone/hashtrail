@@ -1,7 +1,7 @@
-"""Page "Backup check": is a folder backed up, which files have no backup, what got lost.
+"""Page "Backup check": is a folder backed up, which files have no backup, what got lost, and what is damaged.
 
 Each question is a tab of its own (a small class below), and calls the same functions as
-the commands `hashtrail covered`, `unique` and `lost`.
+the commands `hashtrail covered`, `unique`, `lost` and `damaged`.
 """
 
 from collections.abc import Sequence
@@ -14,10 +14,11 @@ from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEd
 from hashtrail.analysis.backup_checks import LostContent, files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.coverage import CoverageReport, check_coverage
+from hashtrail.analysis.damage import DamageReport, find_damaged_files
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.unreadable import hints_for
-from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
+from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
@@ -32,6 +33,7 @@ from hashtrail.gui.widgets import (
 )
 from hashtrail.output import Column
 from hashtrail.paths import location
+from hashtrail.repair_script import save_script, what_next
 from hashtrail.scan.targets import resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
@@ -41,7 +43,7 @@ OUTDATED = "The catalog has changed since. Please check again."
 
 
 class BackupCheckPage(QWidget):
-    """The page with one tab for each of the three questions."""
+    """The page with one tab for each of the questions."""
 
     def __init__(self, session: Session):
         super().__init__()
@@ -49,15 +51,17 @@ class BackupCheckPage(QWidget):
             self,
             "Backup check",
             "Is your data safe? Check a folder before you delete it, look for files without a backup, and for files "
-            "that got lost.",
+            "that got lost or damaged.",
         )
         self.folder_tab = _FolderTab(session)
         self.without_backup_tab = _WithoutBackupTab(session)
         self.lost_tab = _LostFilesTab(session)
+        self.damaged_tab = _DamagedFilesTab(session)
         self.tabs = QTabWidget()
         self.tabs.addTab(self.folder_tab, "Can I delete a folder?")
         self.tabs.addTab(self.without_backup_tab, "Files without backup")
         self.tabs.addTab(self.lost_tab, "Lost files")
+        self.tabs.addTab(self.damaged_tab, "Damaged files")
         layout.addWidget(self.tabs, stretch=1)
 
     def check_folder(self, folder: str | Path) -> None:
@@ -296,3 +300,66 @@ class _LostFilesTab(_CheckTab):
             self._show(verdict, "bad" if contents else "neutral" if doubts else "good", doubts, rows, places)
 
         self.start_check(work, show)
+
+
+class _DamagedFilesTab(_CheckTab):
+    """Which files are damaged, according to the last verify, and where is an intact copy?"""
+
+    def __init__(self, session: Session):
+        self.root_choice = RootChoice(session, first_choice="all roots")
+        self.check_button = primary_button("Check")
+        controls = row_of(QLabel("Damaged files in"), self.root_choice, None, self.check_button)
+        columns = [
+            Column("location", "Damaged"),
+            Column("size", "Size", format_size, align_right=True),
+            Column("found_at", "Found", format_local),
+            Column("copies", "Intact copies"),
+        ]
+        self.repair_button = QPushButton("Replace them by intact copies…")
+        self.repair_button.setToolTip("Make a script for that. It keeps the damaged files under another name.")
+        super().__init__(session, controls, DataTable(columns, stretch=["location", "copies"], places=["location"]))
+        self.verdict_row.addWidget(self.repair_button)
+        self.check_button.clicked.connect(self.check)
+        self.repair_button.clicked.connect(self._save_script)
+
+    def check(self) -> None:
+        root_name = self.root_choice.value()
+
+        def work(db, report_progress, should_stop) -> DamageReport:  # runs in the background
+            return find_damaged_files(db, [root_name] if root_name else [], should_stop)
+
+        self.start_check(work, self._show_report)
+
+    def _show(self, *answer, **details) -> None:
+        super()._show(*answer, **details)
+        self.repair_button.hide()
+
+    def _show_report(self, report: DamageReport) -> None:
+        self._report = report
+        remarks = ["Only “Verify every file…” finds damage (right-click a root), because only that reads every file again."]
+        if report.files:
+            remarks = ["Their content has changed, but not their date: they may be damaged, or a program kept the old date on purpose."]
+        rows = [
+            {
+                "location": file.location.label,
+                "size": file.size,
+                "found_at": file.found_at,
+                "copies": f"{file.copies}  ({file.problem})" if file.problem else file.copies,
+            }
+            for file in report.files
+        ]
+        self._show(report.verdict, "bad" if report.files else "good", remarks, rows, [file.location for file in report.files])
+        self.repair_button.setVisible(bool(report.repairable))
+
+    def _save_script(self) -> None:
+        report = self._report
+        save_script_with_dialog(
+            self,
+            self.session,
+            "hashtrail-repair",
+            lambda file: save_script(report, file),
+            summary=f"{plural(len(report.repairable), 'file')} will be replaced by an intact copy. The damaged ones get another name.",
+            line_means="don't want to replace a file",
+            what_it_does="replaces anything",
+            what_next=what_next(report),
+        )

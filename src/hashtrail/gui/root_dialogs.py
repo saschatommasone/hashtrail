@@ -136,7 +136,8 @@ def show_silent_changes(
         [Column("path", "File"), Column("copies", "Copies of the old content")],
         rows,
         advice="They may be damaged, e.g. by a failing disk, or a program kept the old modification time on purpose. "
-        "Compare them with the copies before you rely on them.",
+        "Compare them with the copies before you rely on them. On the page “Backup check”, “Damaged files” makes a script that "
+        "replaces them by intact copies.",
         tone="bad",
     )
     dialog.open()

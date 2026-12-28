@@ -22,6 +22,7 @@ from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.damage import find_damaged_files
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
@@ -66,6 +67,12 @@ def make_world(db: sqlite3.Connection, top: Path, rng: random.Random) -> None:
         if rng.random() < 0.5:
             set_root_schedule(db, require_root(db, folder.name), "day")
     shutil.rmtree(gone) if gone.name == "deleted" else unplug(gone)
+    for file in sorted(path for path in (top / "two").rglob("*.txt"))[:2]:  # damaged: another content of the same size, and the same date
+        details = file.stat()
+        file.write_text(file.read_text().upper())
+        os.utime(file, ns=(details.st_atime_ns, details.st_mtime_ns))
+    with suppress(HashtrailError):
+        scan_tree(db, top / "two", "two", verify=True, allow_mass_removal=True)
 
 
 def scan(db: sqlite3.Connection, folder: Path, rng: random.Random) -> None:
@@ -108,6 +115,7 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "compare": lambda db: compare_folders(db, one, "", two, ""),
         "unique": lambda db: files_without_copy_in_other_roots(db, one),
         "lost": lambda db: find_lost_contents(db),
+        "damaged": lambda db: find_damaged_files(db),
         "dupes": lambda db: find_duplicates(db),
         "how many dupes": lambda db: summarize_duplicates(db),
         "dupes --by-folder": lambda db: [(str(waste), waste.wasted_files) for waste in find_wasteful_folders(db)],

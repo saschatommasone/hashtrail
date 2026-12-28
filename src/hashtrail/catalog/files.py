@@ -178,6 +178,28 @@ def mark_versions_removed(db: sqlite3.Connection, version_ids: Iterable[int], sc
     )
 
 
+def sha256_before_damage(db: sqlite3.Connection, version_id: int) -> bytes:
+    """What a file should contain, if a verify has found that its content changed although nobody saved it: its hash before that.
+
+    If that never happened, it is the hash of this version. A file can be damaged more than once, and a repaired one has its old
+    content again: what counts is the content from before the first of these changes.
+    """
+    query = """
+        SELECT v.folder_id, v.name, v.mtime_ns, v.added_in_scan_id, c.size, c.sha256, s.kind
+        FROM file_version AS v JOIN content AS c ON c.id = v.content_id JOIN scan AS s ON s.id = v.added_in_scan_id
+        WHERE """
+    version = db.execute(query + "v.id = ?", (version_id,)).fetchone()
+    while version["kind"] == "verify" and version["mtime_ns"] is not None:
+        before = db.execute(
+            query + "v.folder_id = ? AND v.name = ? AND v.removed_in_scan_id = ?",
+            (version["folder_id"], version["name"], version["added_in_scan_id"]),
+        ).fetchone()
+        if before is None or (before["mtime_ns"], before["size"]) != (version["mtime_ns"], version["size"]):
+            break  # it was saved, so that is what it should contain
+        version = before
+    return version["sha256"]
+
+
 def update_version_metadata(
     db: sqlite3.Connection, version_id: int, mtime_ns: int | None, inode: int | None, links: int | None
 ) -> None:

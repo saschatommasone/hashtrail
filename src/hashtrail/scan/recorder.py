@@ -593,7 +593,10 @@ class SnapshotRecorder:
         observed, previous = item.check.observed, item.check.previous
         content_id = catalog_files.get_or_create_content_id(self._db, sha256, observed.size)
         if self._verify or observed.is_in_cloud:
-            expected_sha256 = previous.sha256 if item.check.looks_unchanged else item.expected_sha256
+            expected_sha256 = item.expected_sha256
+            if item.check.looks_unchanged and previous.sha256 != sha256:
+                # A file that was damaged before and has its old content again was repaired, and not damaged once more.
+                expected_sha256 = catalog_files.sha256_before_damage(self._db, previous.version_id)
             if expected_sha256 not in (None, sha256):
                 self._note_silent_change(item.path, expected_sha256, sha256)
 

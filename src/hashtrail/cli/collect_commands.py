@@ -223,6 +223,7 @@ def _print_silent_changes(db: sqlite3.Connection, result: ScanResult) -> None:
         Column("copies", "Copies of the old content"),
     ]
     print_rows(rows, columns, OutputFormat.table)
+    say(f"To replace them by intact copies: hashtrail damaged --root {shlex.quote(result.root_name)} -o repair.sh", style="dim")
 
 
 @app.command("import", rich_help_panel=COLLECT)

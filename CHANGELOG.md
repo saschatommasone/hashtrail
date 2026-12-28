@@ -2,6 +2,10 @@
 
 ## Not released yet
 
+- **Replace damaged files:** the page "Backup check" has a new tab "Damaged files" (or `hashtrail damaged`). It lists the files that a verify has found damaged,
+  also long after that, and makes a script that replaces them by intact copies. The damaged ones are kept under another name. See
+  [Replacing damaged files](docs/cleaning-up.md#replacing-damaged-files).
+- A verify doesn't say anymore that a file is damaged if it has its old content again, e.g. because you have replaced it by an intact copy.
 - When you add a folder on this Mac, you can tick "Also download files that are only in the cloud". Before, that was only possible in the menu of the root,
   after a first scan. Without the tick, scans still leave these files alone.
 - The page "Duplicates" says how many empty files it doesn't count. Before, a folder with 15 files and its copy had only 14 "contents that exist more than

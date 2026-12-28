@@ -19,7 +19,7 @@ every file (its SHA-256 hash) in a catalog. With that, it can answer:
 - **Where was that file again?** Search all disks by name, size or date, also those in the drawer.
 - **What has changed?** Every scan is kept: what was new, changed, moved or removed, and every version of a file.
 - **Are my files still intact?** hashtrail can read all of them again, and finds those that were damaged without
-  being saved (bit rot).
+  being saved (bit rot). It then makes a script that replaces them by intact copies.
 
 It has a window, and a command line that can do the same.
 

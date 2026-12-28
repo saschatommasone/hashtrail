@@ -27,6 +27,8 @@ hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which
 hashtrail rescue usb:old /Volumes/nas/old -o copy.sh   # a script that copies what exists only there, so that it can go
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
+hashtrail damaged                               # files that a verify has found damaged, and where intact copies are
+hashtrail damaged -o repair.sh                  # a script that replaces them by these copies
 
 hashtrail find invoice 2024                      # files by name, on all disks, also on those that aren't connected
 hashtrail find '*.mov' --min-size 1GB --until 2020   # or by size and date
