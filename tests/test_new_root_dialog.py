@@ -164,6 +164,14 @@ def test_copy_should_not_be_taken_for_the_folder_in_a_new_place(open_dialog, tmp
     assert dialog.moved_root() is not None and "still there" not in dialog.advice_label.text()
 
 
+@pytest.mark.parametrize("system", ["darwin", "linux"])
+def test_only_folders_on_this_mac_can_have_files_in_the_cloud(open_dialog, monkeypatch, system):
+    monkeypatch.setattr(new_root_dialog.sys, "platform", system)
+    dialog = open_dialog("/Volumes/Docs")
+    assert dialog.from_cloud.isVisible() == (system == "darwin") and not dialog.from_cloud.isChecked()
+    assert not open_dialog().from_cloud.isVisible()  # for a folder on another machine: a scan can't download anything there
+
+
 def test_box_can_be_ticked_before_the_address_is_complete(open_dialog):
     dialog = open_dialog()  # for a folder on another machine: the address is only "ssh://" so far
     dialog.name_field.setFocus()

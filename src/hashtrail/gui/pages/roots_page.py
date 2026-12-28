@@ -452,9 +452,9 @@ def _names_and_places(requests: Sequence[ScanRequest]) -> dict[str, str]:
 
 
 def _request_from(dialog: NewRootDialog) -> ScanRequest:
-    moved_root = dialog.moved_root()
+    moved_root, download = dialog.moved_root(), dialog.from_cloud.isChecked()
     if moved_root is not None:
-        return _scan_again(dialog.address(), moved_root.name, allow_relocation=True)
+        return _scan_again(dialog.address(), moved_root.name, allow_relocation=True, download=download)
     if dialog.known_root() is not None:
-        return ScanRequest(dialog.address())
-    return ScanRequest(dialog.address(), dialog.root_name() or None, excludes=dialog.skipped_names.rules())
+        return ScanRequest(dialog.address(), download=download)
+    return ScanRequest(dialog.address(), dialog.root_name() or None, excludes=dialog.skipped_names.rules(), download=download)

@@ -58,6 +58,10 @@ Both ways, the root keeps its name and its history, and only new and changed fil
 `hashtrail scan FOLDER --root NAME --moved`.) If a root is extended, its files get longer paths, also in the history:
 `pool:2019/a.jpg` becomes `pool:Photos/2019/a.jpg`.
 
+Are some of the files only in iCloud, or in another cloud, and not on this Mac? Scans leave them alone, unless you tick "Also download files that are only
+in the cloud". macOS then downloads all of them, see [what hashtrail doesn't notice](cleaning-up.md#what-hashtrail-doesnt-notice). You can also do that
+later: right-click the root, "Download from the cloud and scan…". (If you add several folders at once, there is mostly no dialog, so only that way is left.)
+
 A folder on another machine can be added, too: "Add remote folder…", see [Folders on other machines](other-machines.md).
 
 ## Automatic scans

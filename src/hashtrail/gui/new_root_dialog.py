@@ -1,10 +1,11 @@
-"""The dialog for adding a folder: its name, and which files to skip.
+"""The dialog for adding a folder: its name, which files to skip, and whether to download files from the cloud.
 
 Most of it is about the name. It stands for one folder, but a name like "nas" is easily used
 again for a second folder on the same device. So the dialog explains what the name is for, says
 right away if it is taken, and offers a free one.
 """
 
+import sys
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePath, PurePosixPath
@@ -34,6 +35,11 @@ ONE_NAME_PER_FOLDER = "Every folder you add needs a name of its own, even on the
 STILL_THERE = (
     "But the other folder is still there! If this one is a copy of it, don't tick this, and give it a name of its "
     "own. Otherwise, hashtrail forgets that there are two."
+)
+
+ABOUT_DOWNLOADS = (
+    "Otherwise, the scan leaves them alone. To know what is in them, hashtrail has to read them, so macOS downloads them. That can take "
+    "long, and they take space on this Mac after that. If there isn't enough, nothing is downloaded."
 )
 
 # What is typed is only looked at when the typing pauses. Otherwise, warnings would flash up and
@@ -110,6 +116,13 @@ class NewRootDialog(FormDialog):
         self.form.addRow("Name", name_column)
         self.skipped_names = SkippedNamesForm(ExcludeRules())
         self.form.addRow("Skip", self.skipped_names)
+        self.from_cloud = QCheckBox("Also download files that are only in the cloud (iCloud, Dropbox, …)")
+        if folder and sys.platform == "darwin":  # a scan can't do that on another machine, and only a Mac tells which files these are
+            cloud_column = QVBoxLayout()
+            cloud_column.setSpacing(8)
+            cloud_column.addWidget(self.from_cloud)
+            cloud_column.addWidget(hint_label(ABOUT_DOWNLOADS))
+            self.form.addRow("Cloud", cloud_column)
         self.add_buttons("Scan")
         (self.name_field if folder else self.address_field).setFocus()
 

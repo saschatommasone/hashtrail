@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- When you add a folder on this Mac, you can tick "Also download files that are only in the cloud". Before, that was only possible in the menu of the root,
+  after a first scan. Without the tick, scans still leave these files alone.
 - The page "Duplicates" says how many empty files it doesn't count. Before, a folder with 15 files and its copy had only 14 "contents that exist more than
   once" if one of the files was empty, and nothing said why.
 

@@ -38,6 +38,7 @@ from hashtrail.gui.tables import DataTable  # noqa: E402
 from hashtrail.importing.manifest import import_manifests  # noqa: E402
 from hashtrail.output import Column  # noqa: E402
 from hashtrail.remote import connection  # noqa: E402
+from hashtrail.scan import hashing  # noqa: E402
 from hashtrail.scan.excludes import ExcludeRules  # noqa: E402
 from hashtrail.scan.results import ScanCancelled  # noqa: E402
 
@@ -926,6 +927,42 @@ def test_files_in_the_cloud_are_downloaded_after_a_question(window, tmp_path, mo
     wait_for_quiet(window)
     assert column_titled(page.table, "Only in cloud") == ["0"] and column_titled(page.table, "Files") == ["4"]
     assert "downloaded to be read" in page.scans.card.text()
+
+
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
+@pytest.mark.parametrize("how", ["as usual", "with a tick", "in a new place", "wrong folder"])
+def test_files_in_the_cloud_are_only_downloaded_for_a_new_folder_if_the_box_is_ticked(window, tmp_path, monkeypatch, how):
+    simulate_cloud(monkeypatch)
+    files_read, really_read = [], hashing.read_and_hash
+    monkeypatch.setattr(hashing, "read_and_hash", lambda path, on_chunk: files_read.append(path.name) or really_read(path, on_chunk))
+    if how == "in a new place":
+        (tmp_path / "data").rename(tmp_path / "Drive")
+    write_files(tmp_path / "Drive", {"film.mp4": "film"})
+    move_to_cloud(tmp_path / "Drive/film.mp4")
+
+    def answer(dialog):
+        if how != "as usual":
+            dialog.from_cloud.click()
+        if how in ("in a new place", "wrong folder"):
+            dialog.name_field.setText("data")
+            dialog.go_ahead_button.click()  # this name is taken, so it asks
+            dialog.is_moved.click()
+        dialog.go_ahead_button.click()
+        return dialog.result()
+
+    monkeypatch.setattr(NewRootDialog, "exec", answer)
+    monkeypatch.setattr(dialogs, "confirm", lambda *arguments: False)  # no, that is not the folder "data"
+    window.receive([tmp_path / "Drive"])
+    wait_for_quiet(window)
+    page = window.roots_page
+    in_cloud, report = dict(zip(column_texts(page.table), column_titled(page.table, "Only in cloud"))), page.scans.card.text()
+    if how == "as usual":
+        assert files_read == [] and in_cloud == {"data": "0", "Drive": "1"}
+    elif how == "wrong folder":  # that is noticed before anything is downloaded
+        assert files_read == [] and in_cloud == {"data": "0"} and "looks like a different folder" in report
+    else:
+        assert files_read == ["film.mp4"] and "1 file (4 B) was only in the cloud, and was downloaded to be read" in report
+        assert in_cloud == ({"data": "0"} if how == "in a new place" else {"data": "0", "Drive": "0"})
 
 
 def test_duplicates_page_shows_folders_with_the_most_waste(window, tmp_path):
