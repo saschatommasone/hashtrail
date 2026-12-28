@@ -11,8 +11,15 @@ from pathlib import Path
 import pytest
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
-from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses, skipped_patterns
+from hashtrail.analysis.blind_spots import (
+    doubts_about_backups,
+    doubts_about_copies,
+    doubts_about_losses,
+    doubts_about_places,
+    skipped_patterns,
+)
 from hashtrail.analysis.coverage import check_coverage
+from hashtrail.catalog import roots
 from hashtrail.catalog.roots import create_root, describe_state, require_root, root_summaries, set_root_excludes
 from hashtrail.catalog.scans import list_scans, unfinished_parts
 from hashtrail.scan.results import MassRemovalRefused, ScanCancelled
@@ -246,3 +253,41 @@ def test_contents_that_cannot_be_read_anymore_may_be_lost(db, tmp_path):
     scan_tree(db, tmp_path / "laptop", "laptop")
     assert doubts_about_losses(db, ["laptop"]) == []
     assert doubts_about_losses(db, ["laptop", "nas"]) == [doubt]
+
+
+def test_files_that_were_moved_to_another_root_are_mentioned_until_the_first_one_is_scanned_again(db, tmp_path):
+    """Until then, both roots list them, and e.g. two folders look the same. But they exist only once."""
+    others = {f"{root}/{number}": f"{root} {number}" for root in ("downloads", "pictures") for number in range(10)}
+    write_files(tmp_path, {"downloads/trip/1.jpg": "1", "downloads/trip/2.jpg": "2", "downloads/x": "x", **others})
+    for name in ("downloads", "pictures"):
+        scan_tree(db, tmp_path / name, name)
+    (tmp_path / "downloads/trip").rename(tmp_path / "pictures/trip")
+    os.link(tmp_path / "downloads/x", tmp_path / "pictures/x")  # this one is in both
+    scan_tree(db, tmp_path / "pictures", "pictures")
+    doubt = (
+        "2 files of downloads were probably moved to pictures after downloads was scanned the last time. Both list them, but they exist only "
+        "once, e.g. downloads:trip/1.jpg. Scan downloads again."
+    )
+    assert doubts_about_places(db) == doubts_about_places(db, ["downloads"]) == doubts_about_copies(db) == [doubt]
+    assert doubts_about_places(db, ["pictures"]) == []  # what is listed there is there
+    scan_tree(db, tmp_path / "downloads", "downloads")
+    assert doubts_about_places(db) == []
+    write_files(tmp_path, {"downloads/part/z": "z"})
+    os.link(tmp_path / "downloads/0", tmp_path / "downloads/part/0")  # two names in one root are no reason to doubt either
+    scan_address(db, str(tmp_path / "downloads/part"))
+    db.execute("UPDATE file_version SET links = 1")  # as on network disks, which don't tell
+    assert doubts_about_places(db) == []
+
+
+@pytest.mark.parametrize("where", ["cloned disk", "another machine"])
+def test_same_inode_numbers_on_another_disk_mean_nothing(db, tmp_path, monkeypatch, where):
+    write_files(tmp_path, {"one/a.jpg": "pixels", "two/b.jpg": "b"})
+    for name in ("one", "two"):
+        scan_tree(db, tmp_path / name, name)
+    (tmp_path / "one/a.jpg").rename(tmp_path / "two/a.jpg")
+    scan_tree(db, tmp_path / "two", "two")
+    if where == "cloned disk":
+        monkeypatch.setattr(roots, "number_of_disk", lambda folder: folder)
+    else:
+        db.execute("UPDATE root SET host = 'ssh://nas' WHERE name = 'one'")
+    assert doubts_about_places(db) == []

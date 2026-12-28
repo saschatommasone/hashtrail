@@ -49,7 +49,7 @@ Fixed:
 - If files were moved, and then only their new folder was scanned, or if the scan was stopped, the catalog had them in both places. So they looked like
   duplicates, although each of them exists only once. Now, a scan looks right away whether such a file is still in its old place. (What is in the catalog
   twice because of that disappears with the next scan of the whole root.) "Duplicates" also recognises files that were moved to another root on the same
-  disk, if only that one was scanned since.
+  disk, if only that one was scanned since, and "Similar folders" mentions them.
 - If something else has scanned a root while the window was open, e.g. a scan in the Terminal or in the background, the window sometimes went on showing what
   was in the catalog in the middle of that scan. Now it always notices the end of such a scan within a minute, and also if a root was changed.
 - If a scan stored something in the very moment of an answer, that could be a mixture of what was in the catalog before and after that. Now, every answer is

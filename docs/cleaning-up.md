@@ -123,8 +123,9 @@ copies out, name a root on another device: `--other ROOT` (in the window: "witho
 
 "Files without backup", "Lost files", "Duplicates" and "Similar folders" are as good as the last scans. If there is a reason to doubt the
 answer, a sentence with "But: …" says so (with `-f json` and `-f csv`, it goes to stderr): the last scan of a root was stopped or refused,
-a root's folder is gone, files can't be read, scans skip names because of your own patterns, or two roots look like one and the same folder
-that is reached in two ways. In that case, their files aren't duplicates, although they look like it.
+a root's folder is gone, files can't be read, scans skip names because of your own patterns, files were moved to another root on the same disk since
+their own root was scanned, or two roots look like one and the same folder that is reached in two ways. In the last two cases, these files aren't
+duplicates, although they look like it.
 
 ## Similar folders
 

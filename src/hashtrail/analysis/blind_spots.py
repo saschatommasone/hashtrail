@@ -13,10 +13,10 @@ from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
-from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
-from hashtrail.catalog.scans import complete_scans, last_scan_of, unfinished_parts
+from hashtrail.catalog.roots import Root, first_roots_on_same_disks, is_gone, list_roots, require_root
+from hashtrail.catalog.scans import complete_scans, last_scan_of, last_scan_of_whole_root, unfinished_parts
 from hashtrail.catalog.unreadable import list_unreadable, unreadable_version_ids
-from hashtrail.paths import join
+from hashtrail.paths import join, location
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.units import plural
 
@@ -60,7 +60,7 @@ def doubts_about_same_folders(db: sqlite3.Connection, root_names: Sequence[str] 
 def doubts_about_places(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why files that the catalog lists in these roots (or in all roots) may not be there anymore."""
     roots = [require_root(db, name) for name in root_names] or list_roots(db)
-    return _existing(_unfinished_scans(db, roots), _gone_roots(db, roots))
+    return _existing(_unfinished_scans(db, roots), _gone_roots(db, roots)) + _files_moved_to_other_roots(db, roots)
 
 
 def skipped_patterns(db: sqlite3.Connection, root: Root, folder: str = "") -> tuple[str, ...]:
@@ -102,6 +102,49 @@ def _gone_roots(db: sqlite3.Connection, roots: Sequence[Root]) -> str:
         f"The {'folder' if len(names) == 1 else 'folders'} of {', '.join(names)} can't be found anymore, but the "
         "catalog doesn't know yet that the files are gone. Scan again to record that."
     )
+
+
+def _files_moved_to_other_roots(db: sqlite3.Connection, roots: Sequence[Root]) -> list[str]:
+    """A sentence for each pair of roots on the same disk, if files of the first one were found in the second one after its last scan.
+
+    The scan of one root records nothing about another one. So both list these files, although they exist only once.
+    """
+    last_scans = []  # (root id, a root that stands for its disk, id of its last complete scan)
+    for root_id, disk in first_roots_on_same_disks(db).items():
+        last_scan = last_scan_of_whole_root(db, root_id, only_complete=True)
+        last_scans.append((root_id, disk, last_scan["id"] if last_scan else 0))
+    if len({disk for _, disk, _ in last_scans}) == len(last_scans):  # each root is on a disk of its own
+        return []
+    rows = db.execute(
+        f"""
+        WITH last_scan (root_id, disk, scan_id) AS (VALUES {", ".join(map(str, last_scans))})
+        SELECT root.id AS root_id, root.name AS root_name, other_root.name AS other_name, COUNT(*) AS files,
+               MIN(folder.path || '/' || file.name) AS example
+        -- First what was found since the first of these scans: that is little, usually.
+        FROM file_version AS other
+        CROSS JOIN folder       AS other_folder ON other_folder.id = other.folder_id
+        CROSS JOIN last_scan    AS other_last   ON other_last.root_id = other_folder.root_id
+        CROSS JOIN file_version AS file         ON file.inode = other.inode
+        CROSS JOIN folder                       ON folder.id = file.folder_id
+        CROSS JOIN last_scan                    ON last_scan.root_id = folder.root_id
+        CROSS JOIN root                         ON root.id = folder.root_id
+        CROSS JOIN root         AS other_root   ON other_root.id = other_folder.root_id
+        WHERE other.removed_in_scan_id IS NULL AND other.links = 1  -- else, it can have both names
+          AND other.added_in_scan_id > (SELECT MIN(scan_id) FROM last_scan)
+          AND file.removed_in_scan_id IS NULL AND file.content_id = other.content_id AND file.mtime_ns = other.mtime_ns
+          AND root.id != other_root.id AND last_scan.disk = other_last.disk AND other.added_in_scan_id > last_scan.scan_id
+        GROUP BY root.id, other_root.id
+        ORDER BY root.name, other_root.name
+        """
+    )
+    asked_for = {root.id for root in roots}
+    return [
+        f"{plural(row['files'], 'file')} of {row['root_name']} {'was' if row['files'] == 1 else 'were'} probably moved to {row['other_name']} after "
+        f"{row['root_name']} was scanned the last time. Both list {'it, but it exists' if row['files'] == 1 else 'them, but they exist'} only "
+        f"once, e.g. {location(row['root_name'], row['example'].lstrip('/'))}. Scan {row['root_name']} again."
+        for row in rows
+        if row["root_id"] in asked_for
+    ]
 
 
 def _files_never_read(db: sqlite3.Connection, root: Root) -> str:
