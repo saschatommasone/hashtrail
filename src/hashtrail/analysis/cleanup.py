@@ -187,7 +187,7 @@ def plan_cleanup(
                 without_copy = [(file, finder.find_copy(file, others)) for file, _ in without_copy if file is not stays_here]
                 found += [finder.superfluous(file, stays) for file, (stays, _) in without_copy if stays is not None]
                 without_copy = [(file, why_not) for file, (stays, why_not) in without_copy if stays is None]
-        if others:
+        if others or (also_inside and len(without_copy) > 1):
             left_alone += [FileInfo(file.location, file.size, why_not) for file, why_not in without_copy]
         elif len(without_copy) > 1:
             only_inside_count += len(without_copy)

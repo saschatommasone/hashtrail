@@ -252,6 +252,15 @@ def test_files_that_are_needed_where_they_are(db, tmp_path):
     assert {label.removeprefix("usb:") for label in pairs(plan(db, "nas:", keep="usb:")).values()} == set(fine)
 
 
+def test_files_that_must_all_stay_are_not_offered_again(db, tmp_path):
+    """The user has asked for copies in the folder itself. If none of them can go, "You can clean them up, too" makes no sense."""
+    scan(db, tmp_path, usb={"Old.app/a.png": "a", "Old.app/b.png": "a", "x/c": "c", "y/c": "c"})
+    assert [remark for remark in plan(db, "usb:").remarks if "You can clean them up, too" in remark][0].startswith("4 files have copies")
+    made = plan(db, "usb:", also_inside=True)
+    assert len(made.files) == 1 and not any("You can clean them up, too" in remark for remark in made.remarks)
+    assert reasons(made) == dict.fromkeys(["usb:Old.app/a.png", "usb:Old.app/b.png"], "it is a part of Old.app")
+
+
 def test_recycle_bins_are_no_place_for_the_copy_that_stays(db, tmp_path):
     write_files(tmp_path, {"usb/a.jpg": "a", "nas/@Recycle/a.jpg": "a"})
     scan_tree(db, tmp_path / "usb", "usb")
