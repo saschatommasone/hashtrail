@@ -27,8 +27,9 @@ from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import are_different_disks
 from hashtrail.paths import comparable, join
+from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.results import ScanCancelled
-from hashtrail.scan.targets import local_path, path_as_on_disk, resolve_location, root_containing
+from hashtrail.scan.targets import local_path, path_as_on_disk, path_in_root, resolve_location, root_containing
 from hashtrail.shell_scripts import fits_into_script, for_comment
 from hashtrail.units import format_size, plural
 
@@ -137,6 +138,13 @@ def plan_copying(
     target_root = root_containing(list_roots(db), target, host=None)
     if target_root is None:
         remarks.append(f"{target} isn't in the catalog yet. Add it after that: copies only count when a scan has seen them.")
+    top_of_target, rules = (target_root.path, ExcludeRules.from_text(target_root.excludes)) if target_root else (target, ExcludeRules())
+    skipped = list(filter(rules.matches_any_part, (path_in_root(file.copy_on_disk, top_of_target) for file in files)))
+    if skipped:
+        remarks.append(
+            f"{len(skipped):,} of these copies will never count, because scans of {target_root.name if target_root else target} skip their "
+            f"names, e.g. {skipped[0]}. Change which names it skips before."
+        )
     if identity_of(target) and os.stat(target).st_dev == os.stat(top).st_dev:
         remarks.append("Both folders are on the same disk. If it breaks, both are gone.")
     files.sort(key=lambda file: file.file.path)

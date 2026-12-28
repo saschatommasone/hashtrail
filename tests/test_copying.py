@@ -123,6 +123,19 @@ def test_folders_that_cannot_hold_the_copies(db, tmp_path):
     assert pairs(plan(db, "usb:old", tmp_path / "usb"))["old/old/a"] == "old (from usb)/a"
 
 
+def test_copies_that_no_scan_will_see(db, tmp_path):
+    """Without that, the check says "Don't delete" again and again, and nobody knows why."""
+    scan(db, tmp_path, usb={"a.tmp": "a", "drafts/b": "b", "c": "c"})
+    write_files(tmp_path / "nas", {"x": "x"})
+    scan_tree(db, tmp_path / "nas", "nas", also_exclude=["*.tmp", "drafts"])
+    [remark] = [remark for remark in plan(db, "usb:", tmp_path / "nas").remarks if "skip" in remark]
+    assert remark == "2 of these copies will never count, because scans of nas skip their names, e.g. a.tmp. Change which names it skips before."
+    (tmp_path / "nas/drafts").mkdir()
+    assert any(remark.startswith("3 of these copies") and "e.g. drafts/a.tmp" in remark for remark in plan(db, "usb:", tmp_path / "nas/drafts").remarks)
+    (tmp_path / "new").mkdir()  # not in the catalog yet: then only the usual clutter is skipped
+    assert not [remark for remark in plan(db, "usb:", tmp_path / "new").remarks if "Change which" in remark]
+
+
 def test_places_that_make_no_sense(db, tmp_path, monkeypatch):
     scan(db, tmp_path, usb={"old/x/a": "a"}, nas={"b": "b"})
     (tmp_path / "way").symlink_to(tmp_path / "usb/old/x")
@@ -250,7 +263,7 @@ def test_copies_that_are_damaged_or_not_complete(db, tmp_path):
     assert files_in(tmp_path / "nas") == {"b": b"b"}  # and nothing is left behind
 
 
-@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
 def test_stopping_the_script(db, tmp_path, how):
     scan(db, tmp_path, usb={f"{number}": str(number) for number in range(20)}, nas={})
     save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")

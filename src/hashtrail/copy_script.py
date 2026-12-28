@@ -54,7 +54,7 @@ copied=0
 there_already=0
 left_out=0
 is_stopped=no
-trap 'is_stopped=yes' INT TERM
+trap 'is_stopped=yes' HUP INT TERM # HUP: somebody closes the window of the Terminal
 
 leave_out() { # REASON
     left_out=$((left_out + 1))
