@@ -29,7 +29,7 @@ from PyQt6.QtWidgets import QApplication, QDialog, QMessageBox  # noqa: E402
 
 from hashtrail.catalog.database import open_catalog  # noqa: E402
 from hashtrail.gui import app as gui_app  # noqa: E402
-from hashtrail.gui import requests  # noqa: E402
+from hashtrail.gui import main_window, requests  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.requests import ADD, CHECK, COMPARE, OPEN, WHERE, RequestInbox, hand_over, make_request  # noqa: E402
 
@@ -195,6 +195,19 @@ def test_other_catalog_is_not_asked(window, tmp_path):
     assert window.session.catalog_path == tmp_path / "catalog.db" and window.find_file_page.places_tab.places.rowCount() == 2
 
 
+def test_nothing_is_done_with_the_other_catalog_if_it_cannot_be_left(window, tmp_path, monkeypatch):
+    """"Add to hashtrail" must not add the folder to an old copy of the catalog."""
+    window.open_catalog(tmp_path / "other.db")
+    wait_until(lambda: not window.session.is_busy())
+    told, added = [], []
+    monkeypatch.setattr(main_window, "show_error", lambda parent, error: told.append(error.message))
+    monkeypatch.setattr(window.roots_page, "add_folders", added.append)
+    with monkeypatch.context() as scanning:
+        scanning.setattr(window.session, "is_collecting", lambda: True)
+        window.carry_out(make_request(ADD, [str(tmp_path / "two")]))
+    assert len(told) == 1 and "Please wait" in told[0] and added == []
+
+
 def test_open_question_comes_first(window, tmp_path):
     box = QMessageBox(QMessageBox.Icon.Question, "x", "x", parent=window)
     box.open()
@@ -236,7 +249,7 @@ def test_new_window_does_what_it_was_started_for(qt_app, tmp_path, monkeypatch):
     qt_app.setStyleSheet("")
 
 
-def test_entries_are_switched_in_the_menu(window, services, monkeypatch):
+def test_entries_are_switched_in_the_menu(window, services, tmp_path, monkeypatch):
     told = []
     monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: told.append(text))
     assert not window.finder_action.isChecked()
@@ -246,3 +259,7 @@ def test_entries_are_switched_in_the_menu(window, services, monkeypatch):
     window.finder_action.trigger()
     wait_until(lambda: not window.session.is_busy())
     assert not are_on() and not window.finder_action.isChecked()
+    window.open_catalog(tmp_path / "other.db")  # e.g. a backup, to look at it: the entries stay for much longer
+    window.finder_action.trigger()
+    wait_until(lambda: not window.session.is_busy())
+    assert finder_actions._catalog_of(ACTIONS[0]) == tmp_path / "catalog.db"

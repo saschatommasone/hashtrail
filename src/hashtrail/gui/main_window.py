@@ -240,7 +240,8 @@ class MainWindow(QMainWindow):
         self.session.run_in_background(work, on_success=finish, on_failure=fail)
 
     def _switch_finder_actions(self) -> None:
-        catalog, is_on = self.session.catalog_path, self.finder_action.isChecked()
+        # They stay for a long time. So they are never about a backup or another catalog that is only open to look at it.
+        catalog, is_on = self.first_catalog, self.finder_action.isChecked()
 
         def show_state() -> None:
             self.finder_action.setChecked(finder_actions.are_on())
@@ -326,7 +327,8 @@ class MainWindow(QMainWindow):
         self.raise_()
         self.activateWindow()
         if self.session.shows_other_catalog():  # e.g. an old copy: nobody asks about that one from outside
-            self.open_catalog(self.first_catalog)
+            if not self.open_catalog(self.first_catalog):
+                return  # something is being scanned with the other one, and the user was told to wait
         paths = list(request.paths)
         if not paths:
             return
@@ -379,18 +381,19 @@ class MainWindow(QMainWindow):
         if chosen:
             self.open_catalog(Path(chosen))
 
-    def open_catalog(self, path: Path) -> None:
-        """Show another catalog. If that isn't possible, say why, and stay with this one."""
+    def open_catalog(self, path: Path) -> bool:
+        """Show another catalog. If that isn't possible, say why, stay with this one, and return False."""
         try:
             self.session.open_other_catalog(path)
         except (HashtrailError, sqlite3.Error) as error:
             show_error(self, error)
-            return
+            return False
         self._start_logging()
         self._show_catalog_name()
         self._show_last_backup()
         self.backups_action.setEnabled(not self.session.shows_other_catalog())
         self._show_notifications_state()
+        return True
 
     def _start_logging(self) -> None:
         """Log to the terminal, to the JSON file next to the catalog, and to the activity panel."""
