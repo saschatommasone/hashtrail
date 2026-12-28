@@ -73,8 +73,8 @@ def notified(monkeypatch) -> list[tuple[str, str]]:
 
 
 @pytest.fixture(scope="session")
-def qt_app():
-    """The one QApplication of all tests, as in the real program. (PyQt6 isn't needed for the other tests.)
+def only_qt_app():
+    """The one QApplication of all tests, as in the real program. (PyQt6 isn't needed for the other tests.) Use `qt_app`.
 
     Never make another one. When each file with tests of the window had its own, only garbage still held the last one at
     the end of a file. If Python happened to collect that garbage in a thread of a scan, PyQt deleted all old windows in
@@ -89,6 +89,18 @@ def qt_app():
 
     app.QSettings = refuse
     return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def qt_app(only_qt_app):
+    """For all tests of the window.
+
+    No dialog may stay open after a test: Qt would go on painting it, although its window is only garbage by then. If Python
+    happens to collect that garbage while a table in the dialog is being painted, all tests crash.
+    """
+    yield only_qt_app
+    for widget in only_qt_app.topLevelWidgets():
+        widget.hide()
 
 
 @pytest.fixture(autouse=True)
