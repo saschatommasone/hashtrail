@@ -818,6 +818,18 @@ def test_catalog_that_is_a_link_is_opened_where_it_really_is(window, tmp_path):
     assert window.session.catalog_path == (tmp_path / "other/real.db").resolve() and window.session.shows_other_catalog()
 
 
+def test_errors_of_the_system_are_told_in_words(window, tmp_path, monkeypatch):
+    """Not as "[Errno 2] No such file or directory: ...". On the command line, it is the same."""
+    told = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda parent, title, text: told.append(text))
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *arguments: (str(tmp_path / "missing/list.sha256"), ""))
+    dialogs.export_with_dialog(window, window.session, "data")
+    wait_for_quiet(window)
+    assert told == [f"{tmp_path / 'missing/list.sha256'}: No such file or directory."]
+    assert dialogs.error_text(OSError(28, "No space left on device")) == "No space left on device."
+    assert dialogs.error_text(OSError("something else")) == "something else"
+
+
 def test_failed_search_is_shown_on_the_page(window, monkeypatch):
     def fail(*arguments, **options):
         raise ValueError("something unexpected")

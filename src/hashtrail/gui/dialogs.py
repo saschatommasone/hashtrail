@@ -24,7 +24,11 @@ from hashtrail.units import plural
 
 def error_text(error: Exception) -> str:
     """What is wrong, without hints that are only meant for the command line."""
-    return error.message if isinstance(error, HashtrailError) else str(error)
+    if isinstance(error, HashtrailError):
+        return error.message
+    if isinstance(error, OSError) and error.strerror:  # e.g. a folder that isn't there, or a full disk
+        return f"{error.filename}: {error.strerror}." if error.filename else f"{error.strerror}."
+    return str(error)
 
 
 def show_error(parent: QWidget, error: Exception) -> None:
