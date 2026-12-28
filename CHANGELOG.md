@@ -1,5 +1,10 @@
 # Changelog
 
+## Not released yet
+
+- The page "Duplicates" says how many empty files it doesn't count. Before, a folder with 15 files and its copy had only 14 "contents that exist more than
+  once" if one of the files was empty, and nothing said why.
+
 ## 1.1.0
 
 - **Clean up many duplicates at once:** the new page "Clean up" (and `hashtrail cleanup FOLDER`) lists the files of a folder that could go, each with the

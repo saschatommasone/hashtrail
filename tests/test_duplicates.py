@@ -40,6 +40,32 @@ def test_duplicates_are_grouped_and_ranked_by_wasted_space(db, tmp_path):
     assert len(find_duplicates(db, limit=1)) == 1
 
 
+def test_empty_files_that_are_left_out_are_counted(db, tmp_path):
+    """Else, a folder and its copy have 15 files each, but only 14 contents exist more than once, and nobody knows why."""
+
+    def empty_files(**filters) -> int:
+        count = summarize_duplicates(db, **filters).empty_files
+        left_out = len(find_duplicates(db, **{**filters, "min_size": 0})) - len(find_duplicates(db, **filters))
+        assert (count > 0) == (left_out > 0)
+        return count
+
+    write_files(tmp_path, {"a/x.txt": "x", "a/.localized": "", "b/x.txt": "x", "b/.localized": "", "b/empty": "", "c/x.txt": "x", "c/empty": ""})
+    scan_tree(db, tmp_path / "a", "a")
+    assert empty_files() == 0  # one alone has no duplicate
+    for name in ("b", "c"):
+        scan_tree(db, tmp_path / name, name)
+    assert empty_files() == empty_files(across_roots=True) == 4
+    assert empty_files(root_names=["b"]) == 2 and empty_files(root_names=["b"], across_roots=True) == 0
+    assert empty_files(root_names=["a", "c"]) == 2 and empty_files(root_names=["a"]) == 0
+    assert summarize_duplicates(db, min_size=0).empty_files == 0  # they are in the list
+    assert summarize_duplicates(db, min_size=1000).empty_files == 0  # nobody expects them there
+    (tmp_path / "b/empty").unlink()
+    (tmp_path / "c/empty").write_text("not anymore")
+    for name in ("b", "c"):
+        scan_tree(db, tmp_path / name, name)
+    assert empty_files() == 2
+
+
 def test_hardlinks_are_no_wasted_space(db, tmp_path):
     folder = tmp_path / "a"
     write_files(folder, {"x.bin": "data"})

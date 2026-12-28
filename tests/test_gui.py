@@ -638,6 +638,26 @@ def test_duplicates_page_shows_groups_with_their_files(window):
     assert window.find_file_page.places_tab.places.rowCount() == 2
 
 
+def test_duplicates_page_says_how_many_empty_files_are_not_counted(window, tmp_path):
+    page = window.duplicates_page
+
+    def note() -> str:
+        page.find()
+        wait_for_quiet(window)
+        return "" if page.empty_files_label.isHidden() else page.empty_files_label.text()
+
+    assert note() == ""
+    write_files(tmp_path / "data", {"empty": "", "b/empty": ""})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "data", "data")
+    for view in ("folders", "files"):
+        page.view.choose(view)
+        assert note() == "2 empty files aren't counted: they all have the same content, and waste no space."
+        assert page.groups_card.value() == "1"
+    page.min_size.choose(1_000_000)
+    assert note() == ""
+
+
 def test_doubts_about_the_results_are_shown(window, tmp_path):
     copy_folder(tmp_path / "data", tmp_path / "copy")
     with window.session.catalog() as db:

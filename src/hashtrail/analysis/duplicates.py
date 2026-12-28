@@ -16,6 +16,7 @@ from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import first_roots_on_same_disks
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.paths import join
+from hashtrail.scan.hashing import EMPTY_FILE_SHA256
 from hashtrail.units import BIGGEST_NUMBER
 
 
@@ -41,6 +42,7 @@ class DuplicateSummary:
 
     groups: int
     wasted_bytes: int  # sizes that are unknown count as 0
+    empty_files: int = 0  # left out, although files of any other size are counted
 
 
 @about_one_moment
@@ -87,7 +89,25 @@ def summarize_duplicates(
     row = db.execute(
         f"SELECT COUNT(*), COALESCE(SUM((copies - 1) * size), 0) FROM ({groups_sql})", params
     ).fetchone()
-    return DuplicateSummary(groups=row[0], wasted_bytes=row[1])
+    empty_files = _count_empty_files(db, root_names, across_roots) if min_size == 1 else 0
+    return DuplicateSummary(groups=row[0], wasted_bytes=row[1], empty_files=empty_files)
+
+
+def _count_empty_files(db: sqlite3.Connection, root_names: Sequence[str], across_roots: bool) -> int:
+    """How many files are empty, if there are several (with `across_roots`: in several roots). One alone has no duplicate."""
+    root_filter, params = _root_filter(root_names)
+    files, root_count = db.execute(
+        f"""
+        SELECT COUNT(*), COUNT(DISTINCT f.root_id)
+        FROM content      AS c
+        JOIN file_version AS v ON v.content_id = c.id AND v.removed_in_scan_id IS NULL
+        JOIN folder       AS f ON f.id = v.folder_id
+        JOIN root         AS r ON r.id = f.root_id
+        WHERE c.sha256 = ? {root_filter}
+        """,
+        (EMPTY_FILE_SHA256, *params),
+    ).fetchone()
+    return files if (root_count if across_roots else files) > 1 else 0
 
 
 def _duplicate_groups_sql(

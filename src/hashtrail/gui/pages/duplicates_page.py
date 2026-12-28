@@ -63,6 +63,9 @@ class DuplicatesPage(SearchPage):
         self.groups_card = StatCard("contents exist more than once")
         self.wasted_card = StatCard("taken by the extra copies")
         layout.addLayout(row_of(self.groups_card, self.wasted_card, None))
+        self.empty_files_label = hint_label()  # "any size" doesn't include them
+        self.empty_files_label.hide()
+        layout.addWidget(self.empty_files_label)
         layout.addWidget(self.doubts_label)
         self.tree = _GroupTree()
         self.folders = DataTable(
@@ -118,6 +121,10 @@ class DuplicatesPage(SearchPage):
         found, summary = results
         self.groups_card.set_value(format_count(summary.groups))
         self.wasted_card.set_value(format_size(summary.wasted_bytes))
+        self.empty_files_label.setText(
+            f"{format_count(summary.empty_files)} empty files aren't counted: they all have the same content, and waste no space."
+        )
+        self.empty_files_label.setVisible(summary.empty_files > 0)
         self.show_message(self.nothing_found_text("No duplicates found."))
         if self.view.value() == FOLDERS:
             rows = [
