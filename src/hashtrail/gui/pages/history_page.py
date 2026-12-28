@@ -26,6 +26,7 @@ class HistoryPage(QWidget):
     """The page that lists all scans, and shows what one of them changed."""
 
     log_wanted = pyqtSignal(int)  # what was logged during this scan?
+    rebuilding_wanted = pyqtSignal(str, int)  # what can be brought back of this folder (ROOT:PATH), as it was after this scan?
     unreadable_wanted = pyqtSignal(int, bool)  # which files could this scan not read? (see LogsPage.look_up_unreadable)
 
     def __init__(self, session: Session):
@@ -147,6 +148,8 @@ class HistoryPage(QWidget):
             "Export the files as they were after this scan…",
             lambda: export_with_dialog(self, self.session, root_name, after_scan=scan_id),
         )
+        folder = location(root_name, scan["subtree"])
+        menu.addAction("Rebuild a folder as it was after this scan…", lambda: self.rebuilding_wanted.emit(folder, scan_id))
 
 
 def _scanned_part(scan: dict) -> str:

@@ -111,7 +111,7 @@ def sightings_of_content(
         """,
         (sha256,),
     ).fetchall()
-    places = _PlacesNow(db)
+    places = PlacesNow(db)
     sightings = []
     for row in rows:
         if should_stop():
@@ -133,7 +133,7 @@ def doubts_about_sightings(db: sqlite3.Connection, sightings: Sequence[Sighting]
     return doubts + (doubts_about_places(db, sorted(seen_before)) if seen_before else [])
 
 
-class _PlacesNow:
+class PlacesNow:
     """Finds out whether files that the catalog lists are still there."""
 
     def __init__(self, db: sqlite3.Connection):

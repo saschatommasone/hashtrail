@@ -102,7 +102,7 @@ def test_name_of_a_root_that_no_file_can_have(db, tmp_path, root_name):
 def test_names_that_only_differ_in_case(db, tmp_path):
     scan(db, tmp_path, usb={"x/a.jpg": "1", "X2/A.JPG": "2"}, nas={})
     # Such names can come from a disk that tells them apart. Here, both files are made to want the same place.
-    names = copying._Names(tmp_path / "nas", "usb", tmp_path / "usb", lambda: False)
+    names = copying.FreeNames(tmp_path / "nas", "usb", tmp_path / "usb", lambda: False)
     places = [names.find_free_one(tmp_path / "usb" / path, Path(wanted)) for path, wanted in (("x/a.jpg", "a.jpg"), ("X2/A.JPG", "A.JPG"))]
     assert [place.name for place in places] == ["a.jpg", "A (from usb).JPG"]
 

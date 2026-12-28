@@ -100,6 +100,22 @@ a folder of your choice:
 - Of several files with the same content, one is copied. That is enough so that nothing gets lost.
 - `sh copy.sh --check` only says what it would do.
 
+## Bringing back a folder that is gone
+
+hashtrail knows what was in a folder after every scan, and where the same contents are now, under any name. So a folder that was deleted, or that was on a disk
+that is broken, can often be put together again from what is on other disks: on the page "Backup check", "Lost files", click "Rebuild a folder…", or right-click a
+scan on the page "History". (On the command line: `hashtrail rebuild usb:Photos` lists the former states, and
+`hashtrail rebuild usb:Photos /Volumes/new/Photos -o rebuild.sh` makes the script.)
+
+1. **Say which folder you want back,** and as it was when. At first, that is when it had the most files.
+2. **Choose a folder for the new files.** It can also be the old one, if only some files in it are gone.
+3. **Look through the list.** It says for each file where a copy is, and which ones exist nowhere anymore. If a disk isn't connected, it says which one could help.
+4. **Save the script, look through it, and run it yourself.** It is made like the one for [cleaning up](#many-files-at-once).
+
+- **The script never replaces or deletes a file.** Something else with the same name stays, and the new file is called e.g. `a (from usb).jpg`.
+- **Each new file is checked by its hash.** If a copy has another content by now, no file is made of it.
+- The files get the names, folders and dates that they had. Tags, comments and empty folders don't come back: hashtrail doesn't know them.
+
 ## If the catalog itself is in the folder
 
 The catalog, the log, and the backups next to them are in `.hashtrail` in your home folder, unless you chose another place. Scans skip them. If they are in a

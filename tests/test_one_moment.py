@@ -26,6 +26,7 @@ from hashtrail.analysis.damage import find_damaged_files
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
+from hashtrail.analysis.rebuilding import folder_states, plan_rebuilding
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import find_wasteful_folders
 from hashtrail.background_scans import describe_automatic_scans
@@ -112,6 +113,8 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "covered, catalog only": lambda db: check_coverage(db, one, "", look_at_disks=False),
         "cleanup": lambda db: plan_cleanup(db, one, "a", also_inside=True),
         "rescue": lambda db: plan_copying(db, one, "a", top / "target"),
+        "states of a folder": lambda db: folder_states(db, two, ""),
+        "rebuild": lambda db: plan_rebuilding(db, two, "", top / "target"),
         "compare": lambda db: compare_folders(db, one, "", two, ""),
         "unique": lambda db: files_without_copy_in_other_roots(db, one),
         "lost": lambda db: find_lost_contents(db),

@@ -32,7 +32,7 @@ from hashtrail.gui.widgets import (
     row_of,
 )
 from hashtrail.output import Column
-from hashtrail.paths import location
+from hashtrail.paths import location, split
 from hashtrail.repair_script import save_script, what_next
 from hashtrail.scan.targets import resolve_location
 from hashtrail.timestamps import format_local
@@ -253,11 +253,15 @@ class _WithoutBackupTab(_CheckTab):
 class _LostFilesTab(_CheckTab):
     """Which contents existed before, but exist nowhere now?"""
 
+    rebuilding_wanted = pyqtSignal(str)  # what can be brought back of this folder (ROOT:PATH)? "": the user says which one
+
     def __init__(self, session: Session):
         self.root_choice = RootChoice(session, first_choice="all roots")
         self.include_changed = QCheckBox("also old contents of changed files")
         self.check_button = primary_button("Check")
-        controls = row_of(QLabel("Files lost from"), self.root_choice, self.include_changed, None, self.check_button)
+        self.rebuild_button = QPushButton("Rebuild a folder…")
+        self.rebuild_button.setToolTip("Bring back a folder as it was before, from copies of its files on all disks.")
+        controls = row_of(QLabel("Files lost from"), self.root_choice, self.include_changed, None, self.rebuild_button, self.check_button)
         columns = [
             Column("location", "Last seen at"),
             Column("size", "Size", format_size, align_right=True),
@@ -265,7 +269,12 @@ class _LostFilesTab(_CheckTab):
             Column("how", "How"),
         ]
         super().__init__(session, controls, DataTable(columns, stretch=["location"], places=["location"]))
+        self.rebuild_button.clicked.connect(lambda: self.rebuilding_wanted.emit(self._folder_of_selected_file()))
         self.check_button.clicked.connect(self.check)
+
+    def _folder_of_selected_file(self) -> str:
+        place: Location | None = self.table.selected_key()
+        return location(place.root_name, split(place.path)[0]) if place else ""
 
     def check(self) -> None:
         root_name = self.root_choice.value()

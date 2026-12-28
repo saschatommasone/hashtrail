@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Bring back a folder that is gone,** or as it was after an earlier scan: "Rebuild a folder…" on the page "Backup check", "Lost files" (or
+  `hashtrail rebuild`) finds copies of its files on all disks, under any name, and makes a script that puts the folder together again. See
+  [Bringing back a folder that is gone](docs/cleaning-up.md#bringing-back-a-folder-that-is-gone).
 - **Replace damaged files:** the page "Backup check" has a new tab "Damaged files" (or `hashtrail damaged`). It lists the files that a verify has found damaged,
   also long after that, and makes a script that replaces them by intact copies. The damaged ones are kept under another name. See
   [Replacing damaged files](docs/cleaning-up.md#replacing-damaged-files).

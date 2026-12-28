@@ -22,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QMimeData, QPointF, QSettings, Qt, QTimer, QUrl  # noqa: E402  (needs the platform set first)
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QFont, QFontMetrics  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMessageBox  # noqa: E402
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox  # noqa: E402
 
 from hashtrail import __version__  # noqa: E402
 from hashtrail.catalog import roots  # noqa: E402
@@ -933,6 +933,44 @@ def test_places_are_drawn_with_a_bold_name(window, tmp_path):
         plain, plain_base_line = picture()
         assert with_name > plain  # bold letters have more ink
         assert base_line == plain_base_line, (size, height)  # at the same height as the text in the other columns
+
+
+def test_folder_is_rebuilt_as_it_was(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "data", {"P/a": "one", "P/b": "two", "copy": "one"})
+    scan_again(window)
+    for name in "ab":
+        (tmp_path / "data/P" / name).unlink()
+    scan_again(window)
+    tab, dialog = window.backup_check_page.lost_tab, window.rebuild_dialog
+    window.show_page(window.backup_check_page)
+    tab.check()
+    wait_for_quiet(window)
+    assert column_texts(tab.table) == ["data:P/b"]
+    tab.table.selectRow(0)
+    tab.rebuild_button.click()
+    wait_for_quiet(window)
+    assert dialog.isVisible() and dialog.folder.text() == "data:P" and "Choose a folder" in dialog.verdict.text()
+    assert dialog.state.count() == 1 and "2 files" in dialog.state.currentText() and not dialog.save_button.isEnabled()
+    (tmp_path / "new").mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *arguments: str(tmp_path / "new"))
+    dialog.target_button.click()
+    wait_for_quiet(window)
+    assert "1 of the 2 files of data:P" in dialog.verdict.text()
+    assert column_texts(dialog.table) == ["b", "a"] and column_texts(dialog.table, 2) == ["", "data:copy"]
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *arguments: (str(tmp_path / "rebuild.sh"), ""))
+    monkeypatch.setattr(dialogs, "confirm", lambda *arguments: False)
+    dialog.save_button.click()
+    wait_for_quiet(window)
+    assert (tmp_path / "rebuild.sh").read_text().startswith("#!/bin/sh\n# hashtrail rebuild script\n")
+    dialog.close()
+    history = window.history_page
+    key = next(key for key in history._scans if key[1] == 2)  # by hand: the scan before the files were deleted
+    menu = QMenu()
+    history._add_scan_actions(menu, key)
+    next(action for action in menu.actions() if action.text().startswith("Rebuild a folder")).trigger()
+    wait_for_quiet(window)
+    assert dialog.isVisible() and dialog.folder.text() == "data:/" and "All 6 files" in dialog.verdict.text() or "of the 6 files" in dialog.verdict.text()
+    dialog.close()
 
 
 def test_damaged_files_are_listed_with_a_script_that_replaces_them(window, tmp_path, monkeypatch):

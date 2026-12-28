@@ -1,4 +1,4 @@
-"""Commands that check whether data is safe: covered, rescue, unique, lost and damaged."""
+"""Commands that check whether data is safe: covered, rescue, unique, lost, rebuild and damaged."""
 
 import shlex
 from pathlib import Path
@@ -6,13 +6,15 @@ from typing import Annotated, Optional
 
 import typer
 
-from hashtrail import repair_script
+from hashtrail import rebuild_script, repair_script
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.copying import folder_for_copies, plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage
 from hashtrail.analysis.damage import find_damaged_files
+from hashtrail.analysis.rebuilding import folder_states, fullest, plan_rebuilding
 from hashtrail.catalog.roots import known_names, require_root
+from hashtrail.catalog.scans import resolve_scan_reference
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
@@ -20,7 +22,7 @@ from hashtrail.copy_script import save_script, what_next
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
 from hashtrail.scan.targets import resolve_location
 from hashtrail.timestamps import format_local
-from hashtrail.units import format_size, parse_size, plural
+from hashtrail.units import format_count, format_size, parse_size, plural
 
 # `covered` ends with 1 if the folder must not be deleted. With this code, everything seems to be fine, but
 # not everything could be looked at. It isn't 0, so that "covered X && rm -r X" doesn't rely on old knowledge.
@@ -212,6 +214,76 @@ def lost(
             f"{'is' if skipped_count == 1 else 'are'} not listed. Whether they still exist is unknown."
         )
     say_doubts(doubts, output_format)
+
+
+@app.command(rich_help_panel=BACKUPS)
+def rebuild(
+    ctx: typer.Context,
+    folder_text: Annotated[
+        str, typer.Argument(metavar="FOLDER", help="The folder that you want back: ROOT:PATH (e.g. usb:Photos/2019), or its former path.")
+    ],
+    target: Annotated[
+        Optional[str], typer.Argument(metavar="OTHER_FOLDER", help="The folder that gets the files. Without it, all former states are listed.")
+    ] = None,
+    at: Annotated[
+        Optional[str],
+        typer.Option(help="As it was after this scan: a scan id, or a date (e.g. 2026-01-31). Default: when it had the most files."),
+    ] = None,
+    output: Annotated[Optional[Path], typer.Option("--output", "-o", help="Write a script that rebuilds it if you run it.")] = None,
+    limit: LimitOption = 100,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """Rebuild a folder that is gone, or as it was before, from copies of its files on all disks.
+
+    hashtrail copies nothing. With -o, it writes a script that you can read, change and run yourself. It never replaces a
+    file, and checks the hash of each new one.
+    """
+    is_table = output_format is OutputFormat.table
+    with catalog_connection(ctx) as db:
+        root, folder = resolve_location(db, folder_text)
+        if target is None:
+            states = folder_states(db, root, folder)
+            rows = [{"scan": state.scan_id, "date": state.started_at, "files": state.files, "size": state.bytes} for state in states]
+            columns = [
+                Column("scan", "Scan", align_right=True),
+                Column("date", "After the scan of", format_local),
+                Column("files", "Files", format_count, align_right=True),
+                Column("size", "Size", format_size, align_right=True),
+            ]
+            print_rows(rows[:limit] if limit and is_table else rows, columns, output_format)
+            if is_table:
+                best = fullest(states)
+                say(f"To see what can be brought back, e.g. from scan {best.scan_id}: hashtrail rebuild {shlex.quote(folder_text)} OTHER_FOLDER --at {best.scan_id}")
+            return
+        after_scan = resolve_scan_reference(db, root.id, at) if at else None
+        plan = plan_rebuilding(db, root, folder, folder_for_copies(db, target), after_scan)
+    if output is not None:
+        rebuild_script.save_script(plan, output)
+    rows = [
+        *({"path": file.path, "size": file.size, "copy": None, "problem": file.why} for file in plan.missing),
+        *({"path": file.path, "size": file.size, "copy": file.copy.label, "problem": ""} for file in plan.files),
+    ]
+    shown = rows[:limit] if limit and is_table else rows
+    columns = [
+        Column("path", "File"),
+        Column("size", "Size", format_size, align_right=True),
+        Column("copy", "From this copy", lambda copy: copy or "–"),
+        Column("problem", "Can't be brought back"),
+    ]
+    if shown or not is_table:
+        print_rows(shown, columns, output_format)
+    if not is_table:
+        return
+    say(plan.verdict, style="yellow" if plan.missing else "green")
+    for remark in plan.remarks:
+        say(f"- {remark}")
+    if len(shown) < len(rows):
+        say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
+    if output is not None:
+        say(f"The script is saved as {output}. Look through it, and if you agree, run it yourself: sh {shlex.quote(str(output))}")
+        say(rebuild_script.what_next(plan))
+    elif plan.files:
+        say("hashtrail copies nothing. To get a script that you can run yourself, add: -o rebuild.sh", style="dim")
 
 
 @app.command(rich_help_panel=BACKUPS)

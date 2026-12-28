@@ -103,7 +103,7 @@ def plan_copying(
     top = disk.place_of(place)
     files: list[FileToCopy] = []
     remarks = []
-    seen_contents, names = set(), _Names(target, root.name, top, should_stop)
+    seen_contents, names = set(), FreeNames(target, root.name, top, should_stop)
     same_count = there_count = 0
     odd_names: list[str] = []
     # What the catalog says about these isn't true anymore. If one of them stood for a content, another file that still has it
@@ -211,7 +211,7 @@ def name_with(addition: str, name: str) -> str:
     return f"{stem}{addition}{ending}"
 
 
-class _Names:
+class FreeNames:
     """Finds places for copies, so that nothing else is in the way, and no two copies get the same name."""
 
     def __init__(self, target: Path, root_name: str, original: Path, should_stop: Callable[[], bool]):

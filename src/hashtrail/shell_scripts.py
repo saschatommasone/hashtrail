@@ -1,4 +1,4 @@
-"""What the scripts that hashtrail writes have in common: cleanup_script.py and copy_script.py.
+"""What the scripts that hashtrail writes have in common: cleanup_script.py, copy_script.py, rebuild_script.py and repair_script.py.
 
 hashtrail itself changes nothing in the folders of the user. For what they want to do there, it writes a script that they
 read, change and run themselves.
@@ -12,6 +12,18 @@ import uuid
 from pathlib import Path
 
 from hashtrail.errors import HashtrailError
+
+# For scripts that need to know whether a file is intact.
+HASH_OF = r"""hash_of() { # FILE
+    # From the input, because these programs write odd names in an odd way.
+    if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi 2>/dev/null | cut -c 1-64
+}
+
+if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
+    printf 'This system has neither sha256sum nor shasum, so it is not possible to tell which file is intact.\n' >&2
+    exit 1
+fi
+"""
 
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 

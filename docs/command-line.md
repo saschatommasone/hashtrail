@@ -27,6 +27,8 @@ hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which
 hashtrail rescue usb:old /Volumes/nas/old -o copy.sh   # a script that copies what exists only there, so that it can go
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
+hashtrail rebuild usb:Photos                    # the former states of a folder, also of one that is gone
+hashtrail rebuild usb:Photos /Volumes/new -o rebuild.sh   # a script that brings it back, from copies on all disks
 hashtrail damaged                               # files that a verify has found damaged, and where intact copies are
 hashtrail damaged -o repair.sh                  # a script that replaces them by these copies
 

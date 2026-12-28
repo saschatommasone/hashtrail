@@ -18,7 +18,7 @@ import structlog
 
 from hashtrail.analysis.damage import DamageReport
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import HASH_OF, fill_in, for_comment, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -68,11 +68,7 @@ finish() {
     fi
 }
 
-hash_of() { # FILE
-    # From the input, because these programs write odd names in an odd way.
-    if command -v sha256sum >/dev/null 2>&1; then sha256sum <"$1"; else shasum -a 256 <"$1"; fi 2>/dev/null | cut -c 1-64
-}
-
+@HASH_OF@
 repair() { # FILE COPY NEW_NAME_OF_FILE INTACT_HASH DAMAGED_HASH
     if [ $is_stopped = yes ]; then
         finish
@@ -139,10 +135,6 @@ replace() { # FILE NEW_NAME_OF_FILE NEW_FILE
     fi
 }
 
-if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1; then
-    printf 'This system has neither sha256sum nor shasum, so it is not possible to tell which file is intact.\n' >&2
-    exit 1
-fi
 if [ $how = repair ]; then
     printf 'This replaces %s by intact copies. The damaged ones get another name, and are not deleted. Go on? [y/N] ' @AMOUNT_QUOTED@
     read -r answer || answer=
@@ -185,6 +177,7 @@ def script_for(report: DamageReport, name: str) -> bytes:
         "NAME": for_comment(name),
         "AMOUNT": amount,
         "AMOUNT_QUOTED": quoted(amount),
+        "HASH_OF": HASH_OF,
         "ID": uuid.uuid4().hex[:12],
         "WHAT_NEXT": quoted(for_comment(f"{what_next(report)} (On the command line: {commands})")),
     }
