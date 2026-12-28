@@ -21,7 +21,7 @@ from urllib.parse import urlsplit
 
 import structlog
 
-from hashtrail.catalog.database import save_copy
+from hashtrail.catalog.database import about_one_moment, save_copy
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lock import is_locked
 from hashtrail.catalog.scans import unfinished_parts
@@ -133,6 +133,7 @@ def list_roots(db: sqlite3.Connection) -> list[Root]:
     return [_root_from_row(row) for row in db.execute("SELECT * FROM root ORDER BY name")]
 
 
+@about_one_moment
 def root_summaries(db: sqlite3.Connection) -> list[dict]:
     """One row per root: its current number of files, their total size, its last scan, and what that couldn't read.
 

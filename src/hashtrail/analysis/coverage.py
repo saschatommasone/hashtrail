@@ -35,7 +35,7 @@ from functools import cached_property
 from hashtrail.analysis.blind_spots import skipped_patterns
 from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck
 from hashtrail.analysis.locations import FileInfo, Location
-from hashtrail.catalog.database import catalog_file
+from hashtrail.catalog.database import about_one_moment, catalog_file
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
 from hashtrail.catalog.lookalikes import (
     MAX_TIME_DIFFERENCE_NS,
@@ -212,6 +212,7 @@ def _in_brackets(moment: str | None) -> str:
     return f" ({format_local(moment)})" if moment else ""
 
 
+@about_one_moment
 def check_coverage(
     db: sqlite3.Connection,
     root: Root,

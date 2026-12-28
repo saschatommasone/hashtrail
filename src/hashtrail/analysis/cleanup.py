@@ -27,6 +27,7 @@ from pathlib import Path, PurePath
 
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import current_file_count_by_folder
 from hashtrail.catalog.lookalikes import find_lookalike_roots
 from hashtrail.catalog.roots import Root, is_connected, list_roots
@@ -136,6 +137,7 @@ class CleanupPlan:
         )
 
 
+@about_one_moment
 def plan_cleanup(
     db: sqlite3.Connection,
     root: Root,

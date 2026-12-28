@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.paths import join
 from hashtrail.units import BIGGEST_NUMBER
@@ -39,6 +40,7 @@ class DuplicateSummary:
     wasted_bytes: int  # sizes that are unknown count as 0
 
 
+@about_one_moment
 def find_duplicates(
     db: sqlite3.Connection,
     *,

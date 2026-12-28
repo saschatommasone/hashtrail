@@ -8,6 +8,7 @@ from pathlib import Path, PurePath, PurePosixPath
 
 import structlog
 
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lock import catalog_lock
 from hashtrail.catalog.lookalikes import find_lookalike_roots
@@ -238,6 +239,7 @@ class RootsToScan:
         return not (self.connected or self.not_connected or self.gone)
 
 
+@about_one_moment
 def roots_to_scan_again(db: sqlite3.Connection, only_due: bool = False) -> RootsToScan:
     """`only_due`: only those that are due, according to their schedules (see scan/schedule.py).
 

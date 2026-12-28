@@ -20,6 +20,7 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.roots import Root, is_connected, list_roots, require_root
 from hashtrail.catalog.sql import named_list
@@ -32,6 +33,7 @@ MIN_SHARED_FRACTION = 0.9  # of the smaller root's files
 MAX_TIME_DIFFERENCE_NS = 2 * 10**9
 
 
+@about_one_moment
 def find_lookalike_roots(db: sqlite3.Connection, root: Root) -> list[str]:
     """Names of other roots that seem to contain the same files as `root`, not copies of them."""
     same_inodes = [name for name in _roots_with_same_inodes(db, root) if not is_on_another_disk(require_root(db, name), root)]
@@ -39,6 +41,7 @@ def find_lookalike_roots(db: sqlite3.Connection, root: Root) -> list[str]:
     return sorted({*same_inodes, *same_places, *_roots_behind_a_link(db, root)})
 
 
+@about_one_moment
 def find_lookalike_pairs(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[tuple[str, str]]:
     """The names of all roots that seem to contain the same files, two by two. If `root_names` are given: only among those.
 

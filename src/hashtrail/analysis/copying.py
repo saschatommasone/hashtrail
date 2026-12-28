@@ -21,6 +21,7 @@ from hashtrail.analysis.cleanup import refuse_what_cannot_be_looked_at
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.analysis.disk_check import DiskCheck, identity_of
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import current_files_by_folder
 from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.catalog.unreadable import list_unreadable
@@ -73,6 +74,7 @@ class CopyPlan:
         )
 
 
+@about_one_moment
 def plan_copying(
     db: sqlite3.Connection,
     root: Root,

@@ -48,6 +48,8 @@ Fixed:
   in there looked like a copy that can go.
 - If something else has scanned a root while the window was open, e.g. a scan in the Terminal or in the background, the window sometimes went on showing what
   was in the catalog in the middle of that scan. Now it always notices the end of such a scan within a minute, and also if a root was changed.
+- If a scan stored something in the very moment of an answer, that could be a mixture of what was in the catalog before and after that. Now, every answer is
+  about one moment.
 - An address such as `ssh://@-…/photos` was taken for an option of the program `ssh`.
 - Folders whose path isn't valid UTF-8, as on some old disks and NAS boxes, led to an unexpected error. If they are below a scanned folder, they can be scanned
   on their own now, too. Only the folder of a root itself can't have such a path, and hashtrail explains that.

@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_same_folders
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import is_connected, is_gone, list_roots
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
@@ -86,6 +87,7 @@ def versions_of_file(db: sqlite3.Connection, root_id: int, path: str) -> list[Fi
     ]
 
 
+@about_one_moment
 def sightings_of_content(
     db: sqlite3.Connection, sha256: bytes, should_stop: Callable[[], bool] = lambda: False
 ) -> list[Sighting]:

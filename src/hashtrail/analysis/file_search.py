@@ -15,6 +15,7 @@ from datetime import datetime
 from fnmatch import translate
 
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import Root, is_connected, is_gone, list_roots
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import comparable, join
@@ -81,6 +82,7 @@ class SearchResult:
         return f"{plural(self.count, 'file')} ({format_size(self.total_bytes)}).{shown}"
 
 
+@about_one_moment
 def find_files(
     db: sqlite3.Connection, query: FileQuery, limit: int | None = 1000, should_stop: Callable[[], bool] = lambda: False
 ) -> SearchResult:

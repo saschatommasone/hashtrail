@@ -10,6 +10,7 @@ import sqlite3
 from collections.abc import Sequence
 
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
 from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
@@ -20,6 +21,7 @@ from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.units import plural
 
 
+@about_one_moment
 def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequence[str] = ()) -> list[str]:
     """Why the answer of `files_without_copy_in_other_roots` (with the same arguments) may be too good."""
     others = [require_root(db, name) for name in other_roots] or list_roots(db)
@@ -32,12 +34,14 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
     )
 
 
+@about_one_moment
 def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why the answer of `find_lost_contents` (with the same arguments) may be too good."""
     # A file that is gone can still be listed in any root. Then its content doesn't seem to be lost.
     return doubts_about_places(db) + _existing(_contents_not_readable_anymore(db, root_names))
 
 
+@about_one_moment
 def doubts_about_copies(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why files in these roots (or in all roots) that seem to exist more than once may be the same ones, or not be there anymore."""
     return doubts_about_same_folders(db, root_names) + doubts_about_places(db, root_names)
@@ -52,6 +56,7 @@ def doubts_about_same_folders(db: sqlite3.Connection, root_names: Sequence[str] 
     ]
 
 
+@about_one_moment
 def doubts_about_places(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why files that the catalog lists in these roots (or in all roots) may not be there anymore."""
     roots = [require_root(db, name) for name in root_names] or list_roots(db)

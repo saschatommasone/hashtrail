@@ -49,6 +49,7 @@ from itertools import combinations, product
 import structlog
 
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.catalog.sql import named_list
 from hashtrail.scan.results import ScanCancelled
@@ -79,6 +80,7 @@ class SimilarFolders:
         return f"{format_share(self.a_in_b)} of A is also in B"
 
 
+@about_one_moment
 def find_similar_folders(
     db: sqlite3.Connection,
     *,

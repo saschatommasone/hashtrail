@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import find_lookalike_roots, is_on_another_disk
 from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
 from hashtrail.catalog.sql import named_list
@@ -37,6 +38,7 @@ class LostContent:
     may_be_skipped: bool = False  # scans skip a file that had it now, so it may still exist there
 
 
+@about_one_moment
 def files_without_copy_in_other_roots(
     db: sqlite3.Connection, root: Root, other_roots: Sequence[str] = (), min_size: int = 1
 ) -> list[FileInfo]:
@@ -102,6 +104,7 @@ def _folders_in_bins(db: sqlite3.Connection, roots: Sequence[Root]) -> list[int]
     return folders
 
 
+@about_one_moment
 def find_lost_contents(
     db: sqlite3.Connection, root_names: Sequence[str] = (), include_changed: bool = False, min_size: int = 1
 ) -> list[LostContent]:

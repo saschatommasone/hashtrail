@@ -19,7 +19,7 @@ from pathlib import Path
 import structlog
 
 from hashtrail import launch_agent, notifications
-from hashtrail.catalog.database import catalog_file, open_catalog
+from hashtrail.catalog.database import about_one_moment, catalog_file, open_catalog
 from hashtrail.catalog.lock import CatalogBusy
 from hashtrail.catalog.roots import Root, is_connected, list_roots
 from hashtrail.catalog.scans import ABORTED, RUNNING, finish_scan, last_scan_of_whole_root
@@ -158,6 +158,7 @@ def _look_into_folders(
 # --- for the user --------------------------------------------------------------------------
 
 
+@about_one_moment
 def describe_automatic_scans(db: sqlite3.Connection, catalog: Path) -> tuple[str, list[str]]:
     """When automatic scans run, and what keeps them from working: a sentence or two for each problem."""
     failed, not_readable = problems_of_automatic_scans(db), {}

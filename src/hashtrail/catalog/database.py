@@ -1,14 +1,16 @@
 """Opening the catalog (an SQLite database file): creating it, upgrading older ones, and saving copies of it."""
 
+import functools
 import itertools
 import os
 import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Concatenate, ParamSpec, TypeVar
 
 import structlog
 
@@ -17,6 +19,9 @@ from hashtrail.errors import HashtrailError
 from hashtrail.paths import catalog_name
 
 log = structlog.get_logger(__name__)
+
+P = ParamSpec("P")
+Answer = TypeVar("Answer")
 
 # How long to wait while another program (e.g. the GUI during a scan) writes to the catalog.
 SECONDS_TO_WAIT_FOR_OTHERS = 30
@@ -61,6 +66,30 @@ def open_catalog(path: Path, must_exist: bool = False) -> sqlite3.Connection:
         db.close()
         raise
     return db
+
+
+def about_one_moment(ask: Callable[Concatenate[sqlite3.Connection, P], Answer]) -> Callable[Concatenate[sqlite3.Connection, P], Answer]:
+    """For a function that asks the catalog several questions: all of them are about the moment when it begins.
+
+    Otherwise, a scan that is running, e.g. in the background, could store something in between. If it has found out that a file
+    was moved, the file would be in the list of its old folder, and then also in the list of the new one: like a copy.
+
+    During a transaction, SQLite shows everything as it was at the beginning, and nobody has to wait because of that. That needs
+    its write-ahead log, which doesn't work on some network disks. There, a scan could fail if an answer takes long, so there is no
+    transaction.
+    """
+
+    @functools.wraps(ask)
+    def ask_in_transaction(db: sqlite3.Connection, *arguments: P.args, **options: P.kwargs) -> Answer:
+        if db.in_transaction or db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":  # or it is a part of a bigger question
+            return ask(db, *arguments, **options)
+        db.execute("BEGIN")
+        try:
+            return ask(db, *arguments, **options)
+        finally:
+            db.rollback()  # it has only read
+
+    return ask_in_transaction
 
 
 def catalog_file(db: sqlite3.Connection) -> Path:

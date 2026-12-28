@@ -16,6 +16,7 @@ from itertools import groupby
 from operator import itemgetter
 
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import list_roots
 from hashtrail.paths import split
 from hashtrail.scan.results import ScanCancelled
@@ -73,6 +74,7 @@ def most_telling_folders(folder: FolderWaste) -> list[FolderWaste]:
     return [found for below in big_ones for found in most_telling_folders(below)]
 
 
+@about_one_moment
 def measure_waste(
     db: sqlite3.Connection,
     *,

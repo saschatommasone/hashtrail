@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import MIN_SHARED_FRACTION, find_lookalike_roots, is_on_another_disk
 from hashtrail.catalog.roots import Root
 from hashtrail.catalog.sql import within_folder
@@ -99,6 +100,7 @@ class Comparison:
         return f"Files: {', '.join(parts)}."
 
 
+@about_one_moment
 def compare_folders(
     db: sqlite3.Connection,
     root_a: Root,
