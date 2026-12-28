@@ -160,6 +160,21 @@ def test_reader_is_not_disturbed(catalog):
         assert reader.execute("SELECT COUNT(*) FROM file_version").fetchone()[0] == 2
 
 
+def test_backup_that_was_opened_and_not_closed(catalog, tmp_path):
+    """What a scan has added to a backup is in a second file next to it, as long as the backup is open, or if hashtrail was killed."""
+    [backup] = find_backups(catalog)
+    with closing(open_catalog(backup.catalog)) as opened:
+        write_files(tmp_path / "more", {"x": "x"})
+        scan_tree(opened, tmp_path / "more", "more")
+        files = {file.name: file.read_bytes() for file in backup.folder.iterdir() if not file.name.endswith("-shm")}
+        assert files["catalog.db-wal"]
+        restore(catalog, backup)
+        assert {file.name: file.read_bytes() for file in backup.folder.iterdir() if not file.name.endswith("-shm")} == files
+    with closing(open_catalog(catalog)) as db:
+        assert set(catalog_state(db, "more")) == {"x"} and set(catalog_state(db, "data")) == {"a", "b"}
+    assert not list(tmp_path.glob("*.unfinished*"))
+
+
 class ConnectionOnFullDisk(sqlite3.Connection):
     def backup(self, target, **options) -> None:
         error = sqlite3.OperationalError("database or disk is full")

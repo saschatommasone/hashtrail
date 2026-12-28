@@ -13,6 +13,7 @@ That replaces everything in the catalog. So:
 It also works if the catalog is damaged, or isn't there anymore.
 """
 
+import os
 import shutil
 import sqlite3
 import uuid
@@ -20,6 +21,7 @@ from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote
 
 import structlog
 
@@ -81,10 +83,33 @@ def find_backup(catalog: Path, name: str) -> Backup:
 
 
 def _copy_and_check(backup: Backup, copy: Path) -> None:
-    needed = backup.catalog.stat().st_size
-    if shutil.disk_usage(copy.parent).free < 3 * needed:  # for this copy, for saving the current catalog, and for replacing it
-        raise HashtrailError(f"There isn't enough space in {copy.parent}. It needs {format_size(3 * needed)}.")
-    with closing(sqlite3.connect(address_to_read(backup.catalog), uri=True)) as source, closing(sqlite3.connect(copy)) as target:
+    latest_changes = backup.catalog.with_name(f"{backup.catalog.name}-wal")
+    if not latest_changes.exists() or not latest_changes.stat().st_size:
+        _copy_from(backup.catalog, address_to_read(backup.catalog), copy)
+        return
+    # Somebody has opened the backup and scanned with it, and it wasn't closed properly, or is still open. SQLite only takes
+    # these changes into account if it may write there. So both files are copied first: the backup stays as it is.
+    opened = copy.with_name(f"hashtrail-{uuid.uuid4().hex}.unfinished")
+    try:
+        _refuse_full_disk(copy.parent, backup.catalog.stat().st_size + latest_changes.stat().st_size)
+        shutil.copyfile(latest_changes, opened.with_name(f"{opened.name}-wal"))
+        shutil.copyfile(backup.catalog, opened)
+        _copy_from(opened, f"file:{quote(os.fsencode(opened))}", copy)
+    finally:
+        for ending in ("", "-wal", "-shm"):
+            opened.with_name(opened.name + ending).unlink(missing_ok=True)
+
+
+def _refuse_full_disk(folder: Path, size: int) -> None:
+    needed = 3 * size  # for this copy, for saving the current catalog, and for replacing it
+    if shutil.disk_usage(folder).free < needed:
+        raise HashtrailError(f"There isn't enough space in {folder}. It needs {format_size(needed)}.")
+
+
+def _copy_from(catalog: Path, address: str, copy: Path) -> None:
+    """Copy a catalog that SQLite opens at this address, and look whether it is intact."""
+    _refuse_full_disk(copy.parent, catalog.stat().st_size)
+    with closing(sqlite3.connect(address, uri=True)) as source, closing(sqlite3.connect(copy)) as target:
         try:
             copy_into(source, target)
             problem = problems_of(target)
