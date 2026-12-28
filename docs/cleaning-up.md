@@ -4,7 +4,8 @@
 
 hashtrail never deletes anything. It tells you what you could delete, and this page says how far you can rely on that.
 
-1. Scan all disks, then look at "Similar folders" (`hashtrail dirs`). "All of A is also in B" means A could be deleted.
+1. Scan all disks, then look at "Similar folders" (`hashtrail dirs`). "All of A is also in B" means A could be deleted. But first decide which of the
+   two you want to keep: maybe A is the one that you have [sorted](#a-sorted-folder-and-a-heap).
 2. "Can A be deleted?" (`hashtrail covered FOLDER`) checks every single file, and lists those that can't be found anywhere else.
 3. Delete the folder yourself. Delete one folder at a time: if A and B are copies of each other, each of them can be deleted, but
    not both.
@@ -65,6 +66,21 @@ two scripts that clean up two folders in both directions do no harm: the second 
 
 hashtrail can't know whether a program needs a file in its place, e.g. a music player whose collection is a normal folder. So only clean up folders that
 you have filled yourself.
+
+## A sorted folder and a heap
+
+You have sorted your photos into folders, but they are also still in a big folder with downloads. Then "Similar folders" says that all of the sorted folder is
+also in the downloads. But of course, the sorted one should stay, and the files should go from the heap.
+
+hashtrail notices that: select the pair, and it says e.g. "B is probably the one to clean up: A sorts these files into 12 folders, in B they are all in one."
+"Clean up B…" leads to the page "Clean up" (see [above](#many-files-at-once)): only files with a copy in A can go from B, and everything that is only in B stays.
+(`hashtrail dirs` says it below the list, with the command for that.)
+
+- **It is only a hint.** hashtrail looks where the files are that both folders have. In a heap, at least 80% of them are in one single folder. In the sorted one,
+  they are in three or more folders, with three or more files in each on average, and at most half of them in the same one. It can't know who has made these
+  folders: maybe it was a program. The hint never changes what counts as a copy, or what can be deleted.
+- **If it isn't clear, there is no hint**, e.g. if both are sorted, or if the files are in a photo library, where hashtrail never cleans up. You can still clean
+  up either one: right-click the pair.
 
 ## When a few files have to be copied first
 

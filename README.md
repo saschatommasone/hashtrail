@@ -64,8 +64,9 @@ More about all three, updates, and how to get rid of it again: [Installing hasht
    while; later scans only read what is new or changed.
 2. Do the same for the other places where your files are: USB disks, shares of a NAS, old backups. Every folder that
    you add gets a name, and is called a *root* from then on.
-3. Look at "Similar folders": "all of A is also in B" means that A could be deleted. Select the pair, and click
-   "Can A be deleted?".
+3. Look at "Similar folders": "all of A is also in B" means that you don't need both. Decide which one you want to keep. If it is B,
+   select the pair, and click "Can A be deleted?". If A is the sorted one, and B a big heap such as your downloads,
+   [clean up B](docs/cleaning-up.md#a-sorted-folder-and-a-heap) instead.
 4. If the answer is green, delete the folder yourself, in the Finder. Never delete both folders of a pair! Then scan
    again. If only some files have to stay, click "Clean up the others…": that makes a
    [script for the rest](docs/cleaning-up.md#many-files-at-once).

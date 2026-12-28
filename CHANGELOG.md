@@ -14,6 +14,9 @@
 - "Only in A" also shows files whose name is in B, too, but whose content isn't, e.g. two photos that a camera has called `IMG_0001.JPG`. Before, they were only
   "different", so this list could be empty, as if A had nothing of its own. The answer above it was right. The same goes for B, and for
   `hashtrail compare --only a` and `--only b`.
+- **Which of two similar folders to clean up?** If one of them is sorted, and the other one is a heap such as a folder with downloads, the page "Similar folders"
+  says so now, and "Clean up B…" leads to the page that does it. Before, the page said that A could be deleted if all of it is also in B, even if A was the
+  sorted one. `hashtrail dirs` says it, too. See [A sorted folder and a heap](docs/cleaning-up.md#a-sorted-folder-and-a-heap).
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else. The
   same goes for `hashtrail compare`, which lists 200.
 

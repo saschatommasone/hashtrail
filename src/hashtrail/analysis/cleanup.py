@@ -223,13 +223,14 @@ def _shortest_path_first(file: Copy) -> tuple[int, str]:
 
 def why_needed_there(place: Location) -> str:
     """Why a file is needed exactly where it is, also if there is a copy of it. "" if nothing speaks for that."""
-    if is_in_bin(place.disk_path.parent.as_posix()):
+    disk_path = place.disk_path
+    if is_in_bin(disk_path.parent.as_posix()):
         return "it is in a recycle bin or a snapshot"
     if any(name.startswith(".") for name in place.path.split("/")):
         return "it is hidden, so a program may need it there"
     if _USUAL_CLUTTER.matches_any_part(place.path):
         return "the system has made it by itself, e.g. as a thumbnail"
-    *folders, _ = place.disk_path.parts
+    *folders, _ = parts = disk_path.parts
     package = next((name for name in folders if PurePath(name).suffix.lower() in PACKAGES), None)
     if package is not None:
         return f"it is a part of {package}"
@@ -238,8 +239,11 @@ def why_needed_there(place: Location) -> str:
     program_folder = next((name for name in folders if name in PROGRAM_FOLDERS), None)
     if program_folder is not None:
         return f"it is in a folder {program_folder}, which belongs to a program"
-    is_in_library = place.disk_path.is_relative_to(USER_LIBRARY) and not any(map(place.disk_path.is_relative_to, CLOUD_FOLDERS))
-    if is_in_library or any(map(place.disk_path.is_relative_to, SYSTEM_FOLDERS)):
+
+    def is_in(folder: Path) -> bool:  # like is_relative_to, but that takes much longer, and this is asked for very many folders
+        return parts[: len(folder.parts)] == folder.parts
+
+    if (is_in(USER_LIBRARY) and not any(map(is_in, CLOUD_FOLDERS))) or any(map(is_in, SYSTEM_FOLDERS)):
         return "it belongs to the system or to a program"
     return ""
 

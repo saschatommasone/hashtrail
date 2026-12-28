@@ -846,6 +846,31 @@ def test_similar_folders_in_different_roots_or_in_the_same_one(window, tmp_path)
     assert pairs_after(page.within_roots.click) == in_same_root
 
 
+def test_similar_folders_say_which_one_to_clean_up(window, tmp_path):
+    trips = {f"Photos/trip {number % 4}/{number}": f"photo {number}" for number in range(20)}
+    heap = {f"Downloads/{number}": f"photo {number}" for number in range(20)} | {"Downloads/setup": "setup"}
+    write_files(tmp_path / "data", trips | heap | {"x/1": "one", "x/2": "two", "y/1": "one", "y/2": "two"})
+    scan_again(window)
+    window.show_page(window.similar_folders_page)
+    page = window.similar_folders_page
+    page.find()
+    wait_for_quiet(window)
+    assert column_texts(page.table, 1) == ["data:Photos", "data:x"]
+    assert page.advice_label.isHidden() and page.clean_up_button.isHidden()  # no pair is selected
+    page.table.selectRow(0)
+    assert page.advice_label.text().startswith("B is probably the one to clean up: A sorts these files into 4 folders")
+    assert not page.advice_label.isHidden() and page.clean_up_button.text() == "Clean up B…"
+    page.table.selectRow(1)  # two copies with the same folders
+    assert page.advice_label.isHidden() and page.clean_up_button.isHidden()
+    page.table.selectRow(0)
+    page.clean_up_button.click()
+    wait_for_quiet(window)
+    cleanup = window.cleanup_page
+    assert window.page_stack.currentWidget() is cleanup
+    assert (cleanup.folder.text(), cleanup.keep.text()) == ("data:Downloads", "data:Photos")
+    assert cleanup.table.rowCount() == 20 and all(text.startswith("data:Photos/trip") for text in column_texts(cleanup.table, 2))
+
+
 def test_catalog_that_is_a_link_is_opened_where_it_really_is(window, tmp_path):
     """Its log and its backups are there, too."""
     (tmp_path / "link.db").symlink_to(tmp_path / "other/real.db")

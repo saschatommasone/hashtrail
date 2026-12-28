@@ -9,7 +9,8 @@ all of its subfolders. For two folders A and B:
     Jaccard   common / all contents in A or B (1.0 = exactly the same contents)
 
 For cleaning up, "A in B = 100%" is what counts: A could be deleted without losing
-anything that isn't also in B. So a pair is shown when one folder lies mostly inside
+anything that isn't also in B. (Whether B should rather be cleaned up, because A is sorted
+and B is a heap, is answered by heaps.py.) So a pair is shown when one folder lies mostly inside
 the other (`min_overlap`), not only when both are nearly identical (which is all that
 the Jaccard index alone can find).
 
@@ -48,10 +49,13 @@ from itertools import combinations, product
 
 import structlog
 
+from hashtrail.analysis.cleanup import why_needed_there
+from hashtrail.analysis.heaps import Heap, find_heap
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.catalog.sql import named_list
+from hashtrail.paths import join
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.units import format_share
 
@@ -69,6 +73,7 @@ class SimilarFolders:
     a_in_b: float  # share of A that is also in B: 1.0 means all of A is also in B
     b_in_a: float
     jaccard: float  # common / all contents in A or B: 1.0 means the same contents
+    heap: Heap | None = None  # which of the two should rather be cleaned up, if that is clear
 
     @property
     def relation(self) -> str:
@@ -78,6 +83,19 @@ class SimilarFolders:
         if self.a_in_b == 1:
             return "all of A is also in B"
         return f"{format_share(self.a_in_b)} of A is also in B"
+
+    @property
+    def advice(self) -> str:
+        """Which of the two to clean up, and why. "" if that isn't clear."""
+        return self.heap.describe() if self.heap else ""
+
+    @property
+    def heap_folder(self) -> Location | None:
+        return (self.folder_a if self.heap.is_a else self.folder_b) if self.heap else None
+
+    @property
+    def sorted_folder(self) -> Location | None:
+        return (self.folder_b if self.heap.is_a else self.folder_a) if self.heap else None
 
 
 @about_one_moment
@@ -146,7 +164,8 @@ class _ContentGroup:
 
     files: int  # number of (distinct) contents
     bytes: int
-    holders: frozenset[int]  # the nodes of these folders, and of all folders above them
+    folders: tuple[int, ...]  # the nodes of these folders
+    holders: frozenset[int]  # ... and of all folders above them, too
 
 
 class _FolderTree:
@@ -164,11 +183,19 @@ class _FolderTree:
             self.node_of_folder[row["id"]] = self._get_or_create_node(row["root_id"], row["path"])
         self.files_in = [0] * len(self._keys)  # node -> distinct contents in it and below it
         self.bytes_in = [0] * len(self._keys)  # node -> their size
+        self._can_be_cleaned: dict[int, bool] = {}  # see can_be_cleaned
 
     def location(self, node: int) -> Location:
         root_id, path = self._keys[node]
         root = self._roots_by_id[root_id]
         return Location(root.name, root.path, path)
+
+    def can_be_cleaned(self, node: int) -> bool:
+        """False for folders whose files are always left alone, such as those in a photo library (see cleanup.py)."""
+        if node not in self._can_be_cleaned:
+            folder = self.location(node)
+            self._can_be_cleaned[node] = not why_needed_there(replace(folder, path=join(folder.path, "file")))
+        return self._can_be_cleaned[node]
 
     def with_parents(self, node: int | None) -> Iterator[int]:
         """The node and all folders above it, up to the root's top folder."""
@@ -229,7 +256,7 @@ def _group_contents(
         total[0] += 1
         total[1] += size or 0
     groups = [
-        _ContentGroup(files, size, frozenset(holder for node in nodes for holder in tree.with_parents(node)))
+        _ContentGroup(files, size, nodes, frozenset(holder for node in nodes for holder in tree.with_parents(node)))
         for nodes, (files, size) in totals.items()
     ]
     return groups, ignored_contents
@@ -435,12 +462,26 @@ class _PairSearch:
             return None
         # The smaller folder is the one that lies more inside the other. If both are equal: by name.
         node_a, node_b = sorted((first, second), key=lambda node: (sizes[node], self._tree.location(node).label))
+        a_in_b = shared / sizes[node_a]
         return SimilarFolders(
             folder_a=self._tree.location(node_a),
             folder_b=self._tree.location(node_b),
             common_files=common_files,
             common_bytes=common_bytes,
-            a_in_b=shared / sizes[node_a],
+            a_in_b=a_in_b,
             b_in_a=shared / sizes[node_b],
             jaccard=shared / (sizes[node_a] + sizes[node_b] - shared),
+            heap=self._find_heap(node_a, node_b, common) if a_in_b >= self._min_overlap else None,  # the others aren't shown
         )
+
+    def _find_heap(self, node_a: int, node_b: int, common: list[_ContentGroup]) -> Heap | None:
+        """Which of the two is a heap. The hint must also be true without the folders that are always left alone."""
+
+        def folders_in(top: int, group: _ContentGroup) -> list[int]:
+            return [node for node in group.folders if top in self._tree.with_parents(node)]
+
+        spread = [(group.files, folders_in(node_a, group), folders_in(node_b, group)) for group in common]
+        if find_heap(spread) is None:  # mostly. To ask about every folder takes long
+            return None
+        can_be_cleaned = self._tree.can_be_cleaned
+        return find_heap((files, list(filter(can_be_cleaned, in_a)), list(filter(can_be_cleaned, in_b))) for files, in_a, in_b in spread)

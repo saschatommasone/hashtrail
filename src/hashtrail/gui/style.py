@@ -131,6 +131,7 @@ def style_sheet(c: Colors) -> str:
     QLabel#PageTitle {{ font-size: 24px; font-weight: 600; }}
     QLabel#Hint {{ color: {c.muted_text}; }}
     QLabel#Hint[tone="bad"] {{ color: {c.bad}; }}
+    QLabel#Advice {{ font-weight: 600; }}
     QLabel#SectionTitle {{ color: {c.muted_text}; font-weight: 600; }}
     QLabel#Verdict {{ font-size: 15px; font-weight: 600; }}
     QLabel#Verdict[tone="good"] {{ color: {c.good}; }}

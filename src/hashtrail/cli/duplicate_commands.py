@@ -22,6 +22,8 @@ from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
 from hashtrail.scan.targets import resolve_location
 from hashtrail.units import format_count, format_share, format_size, parse_size, plural
 
+MAX_HINTS = 3  # `dirs` says for this many pairs at most which of the two folders is a heap
+
 
 class Measure(str, Enum):
     """By what folders are compared: the number of their files, or their size."""
@@ -163,8 +165,9 @@ def dirs(
 ) -> None:
     """Find folders that are copies of each other, or lie mostly inside another folder.
 
-    A folder's contents include its subfolders. If all of folder A is also in folder B, A
-    could be deleted. Before you do that, check it with: hashtrail covered FOLDER
+    A folder's contents include its subfolders. If all of folder A is also in folder B, one of
+    the two could be cleaned up. Decide first which one you want to keep. Before you delete a
+    folder, check it with: hashtrail covered FOLDER
     """
     if across_roots and within_roots:
         raise HashtrailError("Folders can't be in different roots and in the same one: use --across-roots or --within-roots.")
@@ -211,6 +214,10 @@ def dirs(
     if output_format is OutputFormat.table and pairs:
         shown_text = f"; the first {len(shown):,} are shown" if len(shown) < len(pairs) else ""
         say(f"{plural(len(pairs), 'pair')} of similar folders{shown_text}.")
+        for pair in [pair for pair in shown if pair.heap][:MAX_HINTS]:
+            heap, other = pair.heap_folder.label, pair.sorted_folder.label
+            say(f"{heap} is probably a heap: {other} sorts these files into {pair.heap.sorted_into:,} folders. To clean up the heap:")
+            say(f"  hashtrail cleanup {shlex.quote(heap)} --keep {shlex.quote(other)}")
         say("Before you delete one of them, check it with: hashtrail covered FOLDER", style="dim")
     say_doubts(doubts, output_format)
 

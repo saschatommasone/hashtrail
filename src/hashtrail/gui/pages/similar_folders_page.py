@@ -10,7 +10,7 @@ from hashtrail.gui.jobs import Work
 from hashtrail.gui.pages.search_page import SearchPage
 from hashtrail.gui.session import Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import Choice, exclude_each_other, hint_label, page_layout, row_of
+from hashtrail.gui.widgets import Choice, exclude_each_other, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.units import format_count, format_share, format_size, plural
 
@@ -33,8 +33,8 @@ class SimilarFoldersPage(SearchPage):
         layout = page_layout(
             self,
             "Similar folders",
-            "Folders that are copies of each other, or lie mostly inside another folder. Subfolders count. If all "
-            "of A is also in B, then A could be deleted.",
+            "Folders that are copies of each other, or lie mostly inside another folder. Subfolders count. Before you "
+            "clean up, decide which of the two you want to keep.",
         )
         self.across_roots = QCheckBox("only in different roots")
         self.across_roots.setToolTip("Only pairs with one folder here and the other there, e.g. on two disks.")
@@ -70,6 +70,13 @@ class SimilarFoldersPage(SearchPage):
         self.table.set_row_menu(self._add_pair_actions)
         layout.addWidget(self.table, stretch=1)
 
+        self.advice_label = QLabel()  # which of the two to clean up, if that is clear
+        self.advice_label.setObjectName("Advice")
+        self.advice_label.setWordWrap(True)
+        self.clean_up_button = primary_button("")
+        advice_row = row_of(self.advice_label, self.clean_up_button)
+        advice_row.setStretch(0, 1)
+        layout.addLayout(advice_row)
         self.pair_label = hint_label(NO_PAIR_SELECTED)
         self.compare_button = QPushButton("Compare…")
         self.check_a_button = QPushButton("Can A be deleted?")
@@ -80,6 +87,7 @@ class SimilarFoldersPage(SearchPage):
 
         self.watch_filters(self.across_roots, self.within_roots, self.min_overlap, self.by_size, self.include_nested)
         self.table.itemSelectionChanged.connect(self._describe_selected_pair)
+        self.clean_up_button.clicked.connect(self._clean_up_heap)
         self.compare_button.clicked.connect(lambda: self._compare(self.table.selected_key()))
         self.check_a_button.clicked.connect(lambda: self._check(self.table.selected_key().folder_a))
         self.check_b_button.clicked.connect(lambda: self._check(self.table.selected_key().folder_b))
@@ -140,6 +148,11 @@ class SimilarFoldersPage(SearchPage):
         pair: SimilarFolders | None = self.table.selected_key()
         for button in (self.compare_button, self.check_a_button, self.check_b_button):
             button.setEnabled(pair is not None)
+        heap = pair.heap if pair else None
+        self.advice_label.setText(pair.advice if heap else "")
+        self.clean_up_button.setText(f"Clean up {heap.name}…" if heap else "")
+        self.advice_label.setVisible(heap is not None)
+        self.clean_up_button.setVisible(heap is not None)
         if pair is None:
             self.pair_label.setText(NO_PAIR_SELECTED)
         else:
@@ -165,6 +178,10 @@ class SimilarFoldersPage(SearchPage):
 
     def _compare(self, pair: SimilarFolders) -> None:
         self.comparison_wanted.emit(pair.folder_a.label, pair.folder_b.label)
+
+    def _clean_up_heap(self) -> None:
+        pair = self.table.selected_key()
+        self.cleanup_wanted.emit(pair.heap_folder.label, pair.sorted_folder.label)
 
     def _check(self, folder) -> None:
         self.check_wanted.emit(folder.label)
