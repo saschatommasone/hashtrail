@@ -9,6 +9,7 @@ import random
 import shutil
 import signal
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,8 @@ from typer.testing import CliRunner
 from hashtrail.analysis import copying
 from hashtrail.analysis.copying import CopyPlan, plan_copying
 from hashtrail.analysis.coverage import check_coverage
-from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.database import open_catalog
+from hashtrail.catalog.roots import create_root, require_root
 from hashtrail.cli import app
 from hashtrail.copy_script import save_script
 from hashtrail.errors import HashtrailError
@@ -321,5 +323,9 @@ def test_rescue_command(tmp_path):
     call("scan", "nas")
     call("covered", "usb:old")
     assert "Nothing has to be copied" in call("rescue", "usb:old", "nas")
-    with pytest.raises(HashtrailError, match="is not a folder"):
-        CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), "rescue", "usb:old", "/missing"], catch_exceptions=False)
+    with closing(open_catalog(tmp_path / "catalog.db")) as db:  # a root on another machine, whose path also exists here
+        (tmp_path / "server").mkdir()
+        create_root(db, "server", tmp_path / "server", "ssh://nas")
+    for target, problem in (("/missing", "is not a folder"), ("", "is empty"), ("server:", "server:/ is on another machine")):
+        with pytest.raises(HashtrailError, match=problem):
+            CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), "rescue", "usb:old", target], catch_exceptions=False)

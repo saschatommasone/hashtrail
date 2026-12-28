@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QVBoxLayout, QWidget
 
-from hashtrail.analysis.copying import CopyPlan, FileToCopy, plan_copying
+from hashtrail.analysis.copying import CopyPlan, FileToCopy, folder_for_copies, plan_copying
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog
 from hashtrail.gui.session import LatestSearch, Session
@@ -26,7 +26,7 @@ class CopyDialog(QDialog):
         self.session = session
         self._search = LatestSearch(session)
         self._folder = self._copy_root = ""
-        self._target: Path | None = None
+        self._target = ""  # a path, or ROOT:PATH
         self._plan: CopyPlan | None = None
         self.setWindowTitle("Copy what exists nowhere else")
         self.resize(860, 520)
@@ -68,8 +68,11 @@ class CopyDialog(QDialog):
         layout.addLayout(row_of(None, close_button, self.save_button))
         session.catalog_changed.connect(self._look_again)
 
-    def ask(self, folder: str, copy_root: str = "", target: Path | None = None) -> None:
-        """Show what has to be copied before `folder` (ROOT:PATH) can go. Only copies in `copy_root` count, if it is given."""
+    def ask(self, folder: str, copy_root: str = "", target: str = "") -> None:
+        """Show what has to be copied before `folder` (ROOT:PATH) can go. Only copies in `copy_root` count, if it is given.
+
+        `target` is the folder for the copies, as a path or as ROOT:PATH. Without it, the user has to choose one.
+        """
         self._folder, self._copy_root, self._target = folder, copy_root, target
         self.open()
         self._look()
@@ -77,7 +80,7 @@ class CopyDialog(QDialog):
     def choose_target(self) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Where shall the copies go?")
         if chosen:
-            self._target = Path(chosen)
+            self._target = chosen
             self._look()
 
     def _look_again(self) -> None:
@@ -87,15 +90,15 @@ class CopyDialog(QDialog):
 
     def _look(self) -> None:
         folder_text, target, copy_roots = self._folder, self._target, [self._copy_root] if self._copy_root else []
-        self.target_label.setText(str(target) if target else "")
-        if target is None:
+        self.target_label.setText(target)
+        if not target:
             self._search.drop()
             self._show_message(NO_TARGET)
             return
 
         def work(db, report_progress, should_stop) -> CopyPlan:  # runs in the background
             root, folder = resolve_location(db, folder_text)
-            return plan_copying(db, root, folder, target, copy_roots, should_stop)
+            return plan_copying(db, root, folder, folder_for_copies(db, target), copy_roots, should_stop)
 
         self._show_message("Looking at the files…")
         self._search.start(work, self._show_plan, on_failure=lambda error: self._show_message(error_text(error), "bad"))
@@ -104,6 +107,7 @@ class CopyDialog(QDialog):
         self._show(text, tone, None)
 
     def _show_plan(self, plan: CopyPlan) -> None:
+        self.target_label.setText(str(plan.target))
         self._show(plan.verdict, "neutral" if plan.files else "good", plan)
 
     def _show(self, verdict: str, tone: str, plan: CopyPlan | None) -> None:

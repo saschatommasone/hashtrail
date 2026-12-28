@@ -108,11 +108,28 @@ def test_only_copies_in_one_root_count(window, tmp_path):
     window.check_folder("usb:old")
     wait_for_quiet(window)
     tab.copy_button.click()
-    window.copy_dialog._target = tmp_path / "nas"
+    window.copy_dialog._target = str(tmp_path / "nas")
     window.copy_dialog._look()
     wait_for_quiet(window)
     assert len(rows(window.copy_dialog)) == 10
     window.copy_dialog.close()
+
+
+def test_folder_on_another_machine_is_not_taken_for_one_here(window, tmp_path):
+    """The other folder of a pair can be on a NAS that is scanned over SSH. A folder here can have the same path."""
+    db = open_catalog(tmp_path / "catalog.db")
+    db.execute("UPDATE root SET host = 'ssh://nas' WHERE name = 'nas'")
+    db.commit()
+    db.close()
+    page = window.similar_folders_page
+    window.show_page(page)
+    wait_for_quiet(window)
+    actions = {action.text(): action for action in page.table.row_menu(0).actions()}
+    actions["Copy to A what is only in B…"].trigger()
+    wait_for_quiet(window)
+    dialog = window.copy_dialog
+    assert "is on another machine" in dialog.verdict.text() and rows(dialog) == {} and not dialog.save_button.isEnabled()
+    dialog.close()
 
 
 def test_from_a_pair_of_similar_folders(window, tmp_path):

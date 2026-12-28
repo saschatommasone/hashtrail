@@ -25,7 +25,7 @@ class SimilarFoldersPage(SearchPage):
     comparison_wanted = pyqtSignal(str, str)  # what is different in these two folders?
     check_wanted = pyqtSignal(str)  # the user wants to know whether this folder (ROOT:PATH) can be deleted
     cleanup_wanted = pyqtSignal(str, str)  # what could go from this folder, if there is a copy in the other one?
-    copying_wanted = pyqtSignal(str, object)  # what has to be copied from this folder to the other one (its path on the disk)?
+    copying_wanted = pyqtSignal(str, str)  # what has to be copied from this folder to the other one?
 
     def __init__(self, session: Session):
         super().__init__(session)
@@ -155,7 +155,7 @@ class SimilarFoldersPage(SearchPage):
             )
             menu.addAction(
                 f"Copy to {other_name} what is only in {name}…",
-                lambda folder=folder, other=other: self.copying_wanted.emit(folder.label, other.disk_path),
+                lambda folder=folder, other=other: self.copying_wanted.emit(folder.label, other.label),
             )
             add_place_actions(menu, self, folder)
 

@@ -28,7 +28,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import are_different_disks
 from hashtrail.paths import comparable, join
 from hashtrail.scan.results import ScanCancelled
-from hashtrail.scan.targets import path_as_on_disk, root_containing
+from hashtrail.scan.targets import local_path, path_as_on_disk, resolve_location, root_containing
 from hashtrail.shell_scripts import fits_into_script, for_comment
 from hashtrail.units import format_size, plural
 
@@ -145,6 +145,23 @@ def plan_copying(
     if free < plan.total_bytes:
         raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")
     return plan
+
+
+def folder_for_copies(db: sqlite3.Connection, text: str) -> Path:
+    """The folder on this computer that is meant by `text`: a path, or a place in the catalog (ROOT:PATH).
+
+    A root on another machine has a path, too, but on that machine. Here, it can be another folder, or none.
+    """
+    folder = local_path(text)
+    if folder.is_dir():
+        return folder
+    try:
+        root, path = resolve_location(db, text)
+    except HashtrailError:
+        return folder  # the plan explains what is wrong with it
+    place = Location(root.name, root.path, path)
+    refuse_what_cannot_be_looked_at(place, root)
+    return place.disk_path
 
 
 def _refuse_target(target: Path, folder: Location) -> None:

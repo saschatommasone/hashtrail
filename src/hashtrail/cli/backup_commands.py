@@ -8,16 +8,15 @@ import typer
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
-from hashtrail.analysis.copying import plan_copying
+from hashtrail.analysis.copying import folder_for_copies, plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
-from hashtrail.errors import HashtrailError
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
-from hashtrail.scan.targets import local_path, resolve_location
+from hashtrail.scan.targets import resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, parse_size, plural
 
@@ -105,14 +104,7 @@ def rescue(
     """
     with catalog_connection(ctx) as db:
         root, folder = resolve_location(db, folder_text)
-        try:
-            target_folder = local_path(target)
-            if not target_folder.is_dir():  # maybe ROOT:PATH
-                target_root, path = resolve_location(db, target)
-                target_folder = target_root.path / path
-        except HashtrailError:
-            pass  # the plan explains what is wrong with it
-        plan = plan_copying(db, root, folder, target_folder, copies_in or [])
+        plan = plan_copying(db, root, folder, folder_for_copies(db, target), copies_in or [])
     if output is not None:
         save_script(plan, output)
     shown = plan.files[:limit] if limit else plan.files
