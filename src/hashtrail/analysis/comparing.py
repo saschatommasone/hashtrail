@@ -162,6 +162,7 @@ class _File:
     content_id: int
     size: int | None
     inode: int | None
+    links: int | None  # number of names (hard links) on the disk
     mtime_ns: int | None  # None: only known from an imported list
 
 
@@ -169,7 +170,7 @@ def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Call
     """{path relative to the folder: file} for all current files in it and below it."""
     rows = db.execute(
         f"""
-        SELECT f.path AS folder, v.name, v.content_id, c.size, v.inode, v.mtime_ns
+        SELECT f.path AS folder, v.name, v.content_id, c.size, v.inode, v.links, v.mtime_ns
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id
         JOIN content AS c ON c.id = v.content_id
@@ -182,7 +183,7 @@ def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Call
         if number % ROWS_BETWEEN_STOP_CHECKS == 0 and should_stop():
             raise ScanCancelled("The comparison was cancelled.")
         files[path_inside(folder, join(row["folder"], row["name"])) or ""] = _File(
-            row["content_id"], row["size"], row["inode"], row["mtime_ns"]
+            row["content_id"], row["size"], row["inode"], row["links"], row["mtime_ns"]
         )
     return files
 
@@ -208,6 +209,14 @@ def _doubts_about_two_folders(
             "A and B are probably one and the same folder, reached in two ways, and not copies of each other. If you delete one "
             "of them, both are gone!"
         )
+    if root_a.id == root_b.id:
+        files_in_b = {(file.inode, file.content_id) for file in in_b.values() if file.inode is not None}
+        count = sum(file.links == 1 and (file.inode, file.content_id) in files_in_b for file in in_a.values())
+        if count:
+            doubts.append(
+                f"{plural(count, 'file in A is the same one on the disk as in B, not a copy', 'files in A are the same ones on the disk as in B, not copies')}. "
+                f"Probably, {'it was' if count == 1 else 'they were'} moved after one of the two folders was scanned. Scan {root_a.name} again."
+            )
     for name, files in (("A", in_a), ("B", in_b)):
         only_listed = sum(file.mtime_ns is None for file in files.values())
         if only_listed:

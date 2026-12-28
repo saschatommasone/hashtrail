@@ -115,7 +115,7 @@ def measure_waste(
     cursor.row_factory = None  # for a million files, plain tuples make a difference
     cursor.execute(
         """
-        SELECT v.content_id, c.size, v.folder_id, v.id, v.inode, v.links
+        SELECT v.content_id, c.size, v.folder_id, v.id, v.inode
         FROM file_version AS v JOIN content AS c ON c.id = v.content_id
         WHERE v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL  -- not those that are only in an imported list
           AND c.size > 0 AND c.size >= ?
@@ -135,12 +135,11 @@ def measure_waste(
 def _add_waste(files: Sequence[tuple], around: dict[int, tuple[FolderWaste, ...]], across_roots: bool) -> None:
     """Add what could go because of one content. `files` are all files that have it."""
     size = files[0][1]
-    # Several names of one file (hard links) take no extra space. It is only gone if all of them are.
+    # Several names of one file (hard links, see duplicates.py) take no extra space. It is only gone if all of them are.
     names_of_copy: dict[object, list[tuple[FolderWaste, ...]]] = defaultdict(list)
-    for _, _, folder_id, version_id, inode, links in files:
+    for _, _, folder_id, version_id, inode in files:
         folders = around[folder_id]
-        has_one_name = links == 1 or inode is None
-        names_of_copy[version_id if has_one_name else (id(folders[-1]), inode)].append(folders)
+        names_of_copy[version_id if inode is None else (id(folders[-1]), inode)].append(folders)
     if len(names_of_copy) < 2:
         return
     if across_roots and len({id(names[0][-1]) for names in names_of_copy.values()}) < 2:

@@ -8,6 +8,7 @@ import pytest
 from typer.testing import CliRunner
 
 from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, Comparison, compare_folders
+from hashtrail.catalog.roots import require_root
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
@@ -29,6 +30,19 @@ def compare(db, a: str, b: str, **options) -> Comparison:
 
 def listed(comparison: Comparison) -> list[tuple]:
     return [(it.kind, it.path_a, it.path_b) for it in comparison.differences]
+
+
+def test_file_that_is_listed_in_both_folders_but_is_only_there_once(db, tmp_path):
+    write_files(tmp_path / "usb", {"a/1.jpg": "one", "a/2.jpg": "two", "x": "x"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    (tmp_path / "usb/a").rename(tmp_path / "usb/b")
+    scan_tree(db, tmp_path / "usb", "usb")
+    db.execute("UPDATE file_version SET removed_in_scan_id = NULL")  # as version 1.0.0 left it if the scan was stopped
+    usb = require_root(db, "usb")
+    [doubt] = compare_folders(db, usb, "a", usb, "b").doubts
+    assert doubt.startswith("2 files in A are the same ones on the disk as in B, not copies.") and doubt.endswith("Scan usb again.")
+    db.execute("UPDATE file_version SET links = 2")  # these are hard links: both names are there
+    assert compare_folders(db, usb, "a", usb, "b").doubts == []
 
 
 def test_every_kind_of_difference(db, tmp_path):

@@ -3,6 +3,7 @@
 import os
 
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
+from hashtrail.analysis.wasted_space import measure_waste
 
 from helpers import scan_tree, write_files
 
@@ -42,6 +43,20 @@ def test_hardlinks_are_no_wasted_space(db, tmp_path):
     os.link(folder / "x.bin", folder / "hardlink.bin")
     scan_tree(db, folder.resolve(), "a")
     assert find_duplicates(db) == []
+
+
+def test_one_file_that_is_listed_twice_is_no_duplicate(db, tmp_path):
+    """Network disks don't tell that a file has several names. And version 1.0.0 listed a moved file twice if its scan was stopped."""
+    folder = tmp_path / "a"
+    write_files(folder, {"x.bin": "data"})
+    os.link(folder / "x.bin", folder / "same file.bin")
+    scan_tree(db, folder, "a")
+    db.execute("UPDATE file_version SET links = 1")
+    assert find_duplicates(db) == [] and summarize_duplicates(db).groups == 0
+    assert [folder.wasted_files for folder in measure_waste(db)] == [0]
+    write_files(folder, {"copy.bin": "data"})
+    scan_tree(db, folder, "a")
+    assert [group.copies for group in find_duplicates(db)] == [2] and [folder.wasted_files for folder in measure_waste(db)] == [1]
 
 
 def test_filters_by_size_and_root(db, tmp_path):

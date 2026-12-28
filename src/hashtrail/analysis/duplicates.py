@@ -1,7 +1,9 @@
 """Finding duplicates: contents that currently exist in more than one place.
 
 Hardlinks (several names for the same file on disk) take no extra space, so they count as
-one copy: a group is only a duplicate if there are at least two physical copies.
+one copy: a group is only a duplicate if there are at least two physical copies. Files in a root
+that have the same inode number are one file, also if it is said to have only one name: network
+disks often don't know better, or it was moved, and is still listed in its old place.
 """
 
 import sqlite3
@@ -94,8 +96,8 @@ def _duplicate_groups_sql(
     sql = f"""
         SELECT v.content_id, c.sha256, c.size,
                -- Hardlinks (same root, same inode) are one file on disk: count them once.
-               -- A file with only one name, or without an inode (imported), counts on its own.
-               COUNT(DISTINCT CASE WHEN v.links = 1 OR v.inode IS NULL THEN 'version ' || v.id
+               -- A file without an inode (e.g. imported) counts on its own.
+               COUNT(DISTINCT CASE WHEN v.inode IS NULL THEN 'version ' || v.id
                                    ELSE f.root_id || ':' || v.inode END) AS copies,
                COUNT(DISTINCT f.root_id) AS root_count
         FROM file_version AS v
