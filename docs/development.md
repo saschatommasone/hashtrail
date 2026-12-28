@@ -120,15 +120,23 @@ PyInstaller finds modules by itself, but no other files. If hashtrail reads a ne
 
 ## Releasing a new version
 
-1. Change the version in [`src/hashtrail/__init__.py`](../src/hashtrail/__init__.py), and write in the [changelog](../CHANGELOG.md) what is new.
-2. After a commit, push it together with a tag:
+1. Change the version in [`src/hashtrail/__init__.py`](../src/hashtrail/__init__.py), and write in the [changelog](../CHANGELOG.md) what is new: its section
+   "Not released yet" gets the number of the version.
+2. After a commit, push it, and wait until GitHub has run [the tests](../.github/workflows/tests.yml), also with the oldest Python that hashtrail supports. If
+   a job for the Mac was cancelled, GitHub had no Mac free: start it again there.
 
    ```bash
-   git tag v1.1.0 && git push origin master v1.1.0
+   git push origin master
    ```
 
-3. GitHub builds the app on one of its Macs, and prepares a release that only you can see (see [`mac-app.yml`](../.github/workflows/mac-app.yml)).
-4. Download the app from there and try it. Then publish the release.
+3. Only then, push a tag. (`-s` signs it. Without a key: `-a`.)
+
+   ```bash
+   git tag -s v1.1.0 -m "hashtrail 1.1.0" && git push origin v1.1.0
+   ```
+
+4. GitHub builds the app on one of its Macs, and prepares a release that only you can see (see [`mac-app.yml`](../.github/workflows/mac-app.yml)).
+5. Download the app from there and try it. Then write what is new, and publish the release.
 
 Better don't upload an app that was built on your own Mac: with a Python from Homebrew, it only runs on your version of macOS and newer ones.
 
