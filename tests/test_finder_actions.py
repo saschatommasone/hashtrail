@@ -236,6 +236,35 @@ def test_without_a_window_nobody_takes_a_request(qt_app, tmp_path, monkeypatch):
     assert not hand_over(catalog, request)
 
 
+@pytest.mark.parametrize("has_hard_links", [True, False])
+def test_requests_at_the_same_moment_do_not_get_lost(qt_app, tmp_path, monkeypatch, has_hard_links):
+    def refuse(*places):
+        raise PermissionError("not on this disk")
+
+    if not has_hard_links:  # e.g. on exFAT
+        monkeypatch.setattr(requests.os, "link", refuse)
+    catalog, answers, received = tmp_path / "catalog.db", [], []
+    inbox = RequestInbox(qt_app, catalog)
+    inbox.received.connect(lambda request: received.append(request.paths[0]))
+    names = [f"/{number}" for number in range(8)]
+    everybody_is_ready = threading.Barrier(len(names))
+
+    def click(name: str) -> None:
+        everybody_is_ready.wait()
+        answers.append(hand_over(catalog, make_request(WHERE, [name])))
+
+    for name in names:
+        threading.Thread(target=click, args=(name,), daemon=True).start()
+    while len(answers) < len(names):
+        inbox.look()
+        time.sleep(0.001)
+    inbox.close()
+    if has_hard_links:
+        assert answers == [True] * len(names) and sorted(received) == names
+    else:  # nobody can be sure there, but whoever was told so was heard
+        assert answers.count(True) >= 1 and len(received) == len(set(received))
+
+
 def test_new_window_does_what_it_was_started_for(qt_app, tmp_path, monkeypatch):
     done = []
     monkeypatch.setattr(MainWindow, "carry_out", lambda window, request: done.append(request) or window.close())

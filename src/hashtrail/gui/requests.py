@@ -49,25 +49,46 @@ def hand_over(catalog: Path, request: Request) -> bool:
     """Let an open window do it. False if there is none, or if it doesn't take the request."""
     if not _has_window(catalog):
         return False
-    file = request_file_for(catalog)
-    unfinished = file.with_name(f"hashtrail-{uuid.uuid4().hex}.unfinished")
+    file, own_id = request_file_for(catalog), uuid.uuid4().hex
+    unfinished = file.with_name(f"hashtrail-{own_id}.unfinished")
     give_up_at = time.monotonic() + SECONDS_TO_ANSWER
     try:
-        unfinished.write_text(json.dumps(asdict(request)), encoding="utf-8")
-        while file.exists() and time.monotonic() < give_up_at:  # somebody has clicked twice
-            time.sleep(0.05)
-        unfinished.replace(file)
-        while file.exists() and time.monotonic() < give_up_at:
-            time.sleep(0.05)
-        try:
-            file.unlink()  # nobody has taken it
-        except FileNotFoundError:
-            return True
-        return False
+        unfinished.write_text(json.dumps({**asdict(request), "id": own_id}), encoding="utf-8")
+        while not _put_there(unfinished, file):  # another request is first: somebody has clicked twice
+            if time.monotonic() > give_up_at:
+                return False
+            time.sleep(0.02)
+        while _id_of(file) == own_id:  # as soon as it is taken, the next one can be there
+            if time.monotonic() > give_up_at:
+                file.unlink(missing_ok=True)
+                return False
+            time.sleep(0.02)
+        return True
     except OSError:
         return False
     finally:
         unfinished.unlink(missing_ok=True)
+
+
+def _put_there(unfinished: Path, file: Path) -> bool:
+    """Give a request the name that the window looks for. False if another one has it: that one must not be replaced."""
+    try:
+        os.link(unfinished, file)
+    except FileExistsError:
+        return False
+    except OSError:  # this disk doesn't know hard links, e.g. exFAT. Then this is nearly as good
+        if file.exists():
+            return False
+        unfinished.replace(file)
+    return True
+
+
+def _id_of(file: Path) -> str | None:
+    """Whose request it is. None if there is none."""
+    try:
+        return json.loads(file.read_text(encoding="utf-8")).get("id")
+    except (OSError, ValueError, AttributeError):
+        return None
 
 
 def _has_window(catalog: Path) -> bool:
