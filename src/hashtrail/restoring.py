@@ -51,7 +51,7 @@ def restore(catalog: Path, backup: Backup) -> Restored:
     try:
         with lock_for_file(catalog):
             _copy_and_check(backup, checked_copy)
-            if not log_file.exists() and backup.log.exists():  # now, because the next event begins a new one
+            if _is_missing_or_empty(log_file) and backup.log.exists():  # now, because the next event begins a new one
                 shutil.copyfile(backup.log, log_file)
             highest_scan_id = _highest_scan_id_ever(catalog, checked_copy)
             saved_as = _save_current(catalog)
@@ -67,6 +67,11 @@ def restore(catalog: Path, backup: Backup) -> Restored:
             file.unlink(missing_ok=True)
     log.info("backup.restored", backup=str(backup.folder), catalog_before=str(saved_as) if saved_as else None)
     return Restored(backup, saved_as)
+
+
+def _is_missing_or_empty(log_file: Path) -> bool:
+    """The command line opens the log before it does anything else. So one that was deleted is there again, but empty."""
+    return not log_file.exists() or not log_file.stat().st_size
 
 
 def find_backup(catalog: Path, name: str) -> Backup:

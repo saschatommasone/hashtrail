@@ -211,6 +211,16 @@ def test_log_that_is_gone_comes_back(catalog, tmp_path):
     assert events[0] == "root.created" and events[-1] == "backup.restored"
 
 
+def test_log_that_is_gone_comes_back_on_the_command_line(catalog, tmp_path):
+    log_file = tmp_path / "hashtrail.log.jsonl"
+    [backup] = find_backups(catalog)
+    log_file.unlink()
+    result = CliRunner().invoke(app, ["--catalog", str(catalog), "backup", "--restore", "last"])
+    assert result.exit_code == 0, result.output
+    assert log_file.read_bytes().startswith(backup.log.read_bytes())
+    assert json.loads(log_file.read_text().splitlines()[-1])["event"] == "backup.restored"  # and it goes on
+
+
 @pytest.mark.parametrize("seed", range(15))
 def test_no_history_is_ever_lost(tmp_path, seed):
     """Whatever somebody does, and however often they go back: all that ever was in the catalog is still in one of the backups."""
