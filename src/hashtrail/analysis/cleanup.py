@@ -8,7 +8,8 @@ hashtrail doesn't delete them. It writes a script (see cleanup_script.py) that t
 removes files, the list is even more careful than coverage.py:
 
 - The user says which folder is cleaned up. Files in other places are never in the list.
-- The copy that stays isn't in the list itself, so the last copy of a content can't be in it.
+- The copy that stays isn't in the list itself, so the last copy of a content can't be in it. Not even if it is reached in another
+  way, through a link.
 - Both files are looked at right now, and must be as the last scan has seen them. So both have to be on disks that are
   connected to this computer. What is only known from a scan or from a list doesn't count.
 - Two names of the same file on the disk (hard links) are left alone, and so are two ways to the same file.
@@ -191,6 +192,8 @@ def plan_cleanup(
             left_alone += [FileInfo(file.location, file.size, why_not) for file, why_not in without_copy]
         elif len(without_copy) > 1:
             only_inside_count += len(without_copy)
+    found, in_the_list_itself = finder.sort_out_copies_that_go(found)
+    left_alone += in_the_list_itself
     return CleanupPlan(
         place,
         file_count,
@@ -356,6 +359,20 @@ class _Finder:
         if problem:
             return "it is only in the cloud" if problem == DiskCheck.ONLY_IN_CLOUD else "it is gone or has changed since the last scan"
         return ""
+
+    def sort_out_copies_that_go(self, found: Sequence[SuperfluousFile]) -> tuple[list[SuperfluousFile], list[FileInfo]]:
+        """Returns the files whose copy really stays, and the others, with the reason.
+
+        If a folder was moved, a link is often left in its old place. So a copy can lie in the folder that is cleaned up, although it
+        seems to be somewhere else, and be in the list itself.
+        """
+        going = {self._disk.without_links(file.file_on_disk) for file in found}
+        goes_too = {file for file in found if self._disk.without_links(file.stays_on_disk) in going}
+        reason = "the copy {} is in this folder itself, reached in another way"
+        return (
+            [file for file in found if file not in goes_too],
+            [FileInfo(file.file, file.size, reason.format(file.stays.label)) for file in found if file in goes_too],
+        )
 
     def superfluous(self, file: Copy, stays: Copy) -> SuperfluousFile:
         return SuperfluousFile(

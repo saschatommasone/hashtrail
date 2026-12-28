@@ -83,6 +83,9 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
   also if the root is extended or moved, if scans are stopped, and on disks that give the inode numbers of deleted files to new ones.
 - [`test_against_brute_force.py`](../tests/test_against_brute_force.py) compares every analysis with a simple and slow calculation from the files themselves,
   after random changes.
+- [`test_traps.py`](../tests/test_traps.py) lets something happen after the last scan, at random and full of traps: links are left behind, files change
+  places, disks get other names, inode numbers are given to new files. Then it compares every green answer, and every file that could go, with what is
+  really on the disks.
 - [`test_cleanup.py`](../tests/test_cleanup.py) runs the scripts for cleaning up after random changes, in every shell it finds, and checks that every
   content that was on the disks before is still there. No test may use the real Trash.
 - [`test_copying.py`](../tests/test_copying.py) does the same with the scripts that copy files: they never change a file, and if the check says after that

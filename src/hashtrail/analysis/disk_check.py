@@ -195,6 +195,10 @@ class DiskCheck:
             place /= self._names_in(place).get(name, name)
         return place
 
+    def without_links(self, place: Path) -> Path:
+        """Where a file really is, if a folder above it is a symbolic link."""
+        return self._real_folder(place.parent) / place.name
+
     def _names_in(self, folder: Path) -> dict[str, str]:
         if folder not in self._names:
             try:

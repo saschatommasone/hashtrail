@@ -252,6 +252,21 @@ def test_files_that_are_needed_where_they_are(db, tmp_path):
     assert {label.removeprefix("usb:") for label in pairs(plan(db, "nas:", keep="usb:")).values()} == set(fine)
 
 
+def test_two_copies_do_not_vouch_for_each_other_through_a_link(db, tmp_path):
+    """A folder was moved into the one that is cleaned up, and a link was left in its old place. "a" could go because "b" stays, and
+    "b" because "a" stays. The script would notice it, but somebody can also delete the files in the list."""
+    scan(db, tmp_path, old={"a": "same", "b": "same", **{f"{number}": f"deleted since {number}" for number in range(5)}}, usb={"c": "c"})
+    for number in range(5):
+        (tmp_path / "old" / str(number)).unlink()
+    (tmp_path / "old").rename(tmp_path / "usb/old")
+    (tmp_path / "old").symlink_to(tmp_path / "usb/old")
+    scan_tree(db, tmp_path / "usb", "usb")
+    for also_inside in (False, True):
+        made = plan(db, "usb:", also_inside=also_inside)
+        assert made.files == () and set(reasons(made)) == {"usb:old/a", "usb:old/b"}
+        assert "is in this folder itself, reached in another way" in reasons(made)["usb:old/a"]
+
+
 def test_files_that_must_all_stay_are_not_offered_again(db, tmp_path):
     """The user has asked for copies in the folder itself. If none of them can go, "You can clean them up, too" makes no sense."""
     scan(db, tmp_path, usb={"Old.app/a.png": "a", "Old.app/b.png": "a", "x/c": "c", "y/c": "c"})
