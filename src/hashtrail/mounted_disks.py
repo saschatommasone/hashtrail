@@ -3,6 +3,7 @@
 import os
 import re
 import subprocess
+import time
 from pathlib import Path
 
 NETWORK_FILE_SYSTEMS = {
@@ -16,6 +17,10 @@ LOCAL_FILE_SYSTEMS = {
     "apfs", "hfs", "exfat", "msdos", "vfat", "ntfs", "ntfs3", "fuseblk", "ext2", "ext3", "ext4", "xfs", "btrfs",
     "zfs", "ufs",
 }  # fmt: skip
+
+# The backup check asks for each file on a cloned disk. Asking the system takes some milliseconds, so 100,000 files would take
+# many minutes. Nobody connects disks that fast.
+SECONDS_TO_REMEMBER = 1.0
 
 _LINUX_LIST = Path("/proc/self/mounts")
 _MOUNT_LINE = re.compile(r".+? on (?P<place>/.*) \((?P<kind>[^,)]+).*\)")  # as the `mount` command of a Mac prints it
@@ -56,8 +61,18 @@ def _disk_of(folder: Path) -> tuple[str, str]:
     return max(disks_around, key=lambda disk: len(Path(disk[0]).parts), default=("", ""))  # the innermost one
 
 
+_remembered: tuple[float, list[tuple[str, str]]] = (float("-inf"), [])  # when the system was asked, and its answer
+
+
 def _mounted_disks() -> list[tuple[str, str]]:
-    """(folder where it is mounted, kind of file system) for every disk."""
+    """(folder where it is mounted, kind of file system) for every disk, as it was a moment ago at most."""
+    global _remembered
+    if time.monotonic() - _remembered[0] >= SECONDS_TO_REMEMBER:
+        _remembered = time.monotonic(), _ask_for_disks()
+    return _remembered[1]
+
+
+def _ask_for_disks() -> list[tuple[str, str]]:
     if _LINUX_LIST.exists():
         lines = [line.split(" ") for line in _LINUX_LIST.read_text(errors="surrogateescape").splitlines()]
         return [(_unescape(place), kind) for _, place, kind, *_ in lines]

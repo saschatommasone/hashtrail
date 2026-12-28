@@ -39,6 +39,7 @@ Fixed:
   wrong folder. Files of the root with the same names didn't count as copies anymore, until the next scan.
 - "Show in Finder", or a double-click on a file, showed a file on this Mac if the one that was meant is on another machine and has the same path there, as on
   two Macs of the same person. Now, hashtrail says where the file is.
+- The check of a folder on a cloned disk took very long: 20 minutes for 100,000 files. It asked macOS about its disks again for each file.
 
 ## 1.0.0
 

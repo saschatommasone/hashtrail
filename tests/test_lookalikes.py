@@ -118,12 +118,24 @@ def test_kinds_of_disks(monkeypatch, tmp_path, system, top):
     if system == "linux":
         list_of_disks.write_text(LINUX)
     monkeypatch.setattr(mounted_disks, "_LINUX_LIST", list_of_disks)
+    monkeypatch.setattr(mounted_disks, "SECONDS_TO_REMEMBER", 0)
     monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=MAC))
     monkeypatch.setattr(os.path, "realpath", str)
     assert is_on_network_disk(Path(top, "My Share (1)/Photos")) and is_on_network_disk(Path(top, "nfs"))
     assert not is_on_network_disk(Path(top, "My Share (1)/usb/Photos"))  # another disk, mounted inside the share
     assert not is_on_network_disk(Path(top, "My Share (1) else")) and not is_on_network_disk(Path("/home/me"))
     assert is_on_system_disk(Path("/home/me")) and not is_on_system_disk(Path(top, "nfs/x"))
+
+
+def test_system_is_not_asked_for_every_file(monkeypatch):
+    """That takes some milliseconds. The check of a cloned disk with 100,000 files took 20 minutes only because of that."""
+    asked = []
+    monkeypatch.setattr(mounted_disks, "_ask_for_disks", lambda: asked.append(1) or [("/", "apfs")])
+    monkeypatch.setattr(mounted_disks, "_remembered", (float("-inf"), []))
+    monkeypatch.setattr(mounted_disks, "SECONDS_TO_REMEMBER", 60)
+    assert all(is_on_system_disk(Path(f"/home/me/{number}.jpg")) for number in range(50)) and len(asked) == 1
+    monkeypatch.setattr(mounted_disks, "SECONDS_TO_REMEMBER", 0)  # some time later: there can be other disks now
+    assert is_on_system_disk(Path("/home/me/a.jpg")) and len(asked) == 2
 
 
 def test_kind_of_disk_can_be_unknown(monkeypatch):
