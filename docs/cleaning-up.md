@@ -82,6 +82,11 @@ a folder of your choice:
 - Of several files with the same content, one is copied. That is enough so that nothing gets lost.
 - `sh copy.sh --check` only says what it would do.
 
+## If the catalog itself is in the folder
+
+The catalog, the log, and the backups next to them are in `.hashtrail` in your home folder, unless you chose another place. Scans skip them. If they are in a
+folder that you check, the answer is "Don't delete …: the catalog of hashtrail is in it", because the whole history would be gone.
+
 ## What counts as a copy
 
 Because folders get deleted because of the answer, the check of a folder is careful. A copy is a file with the same SHA-256 hash outside of

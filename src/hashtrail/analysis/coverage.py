@@ -35,6 +35,7 @@ from functools import cached_property
 from hashtrail.analysis.blind_spots import skipped_patterns
 from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck
 from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.catalog.database import catalog_file
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
 from hashtrail.catalog.lookalikes import (
     MAX_TIME_DIFFERENCE_NS,
@@ -88,6 +89,7 @@ class CoverageReport:
     unreadable: list[UnreadablePath] = field(default_factory=list)
     changed_since_scan: list[str] = field(default_factory=list)  # new or changed
     skipped: list[str] = field(default_factory=list)  # matching the root's own exclude patterns
+    own_catalog: str = ""  # where the catalog is, if it lies in the folder itself: it would be deleted, too
 
     catalog_only: bool = False  # the user didn't want to look at the disks
     checked_now: bool = False  # whether the folder was compared with the disk just now
@@ -102,7 +104,12 @@ class CoverageReport:
     def is_covered(self) -> bool:
         """True if the folder could be deleted without losing anything, as far as can be told."""
         return not (
-            self.uncovered or self.unreadable or self.changed_since_scan or self.skipped or self.may_have_more_files
+            self.uncovered
+            or self.unreadable
+            or self.changed_since_scan
+            or self.skipped
+            or self.own_catalog
+            or self.may_have_more_files
         )
 
     @property
@@ -136,6 +143,8 @@ class CoverageReport:
                 f"Don't delete {self.folder.label} yet: no scan has ever seen all of it, so there may be more files "
                 f"in it than the {self.file_count:,} in the catalog."
             )
+        if self.own_catalog and not (self.unreadable or self.changed_since_scan or self.skipped):
+            return f"Don't delete {self.folder.label}: the catalog of hashtrail is in it."
         if not self.is_covered:
             return f"Don't delete {self.folder.label} yet: some of its files aren't in the catalog."
         if self.was_checked_completely:
@@ -182,6 +191,11 @@ class CoverageReport:
                 f"{plural(len(self.skipped), 'file')} skipped by scans of {self.folder.root_name} "
                 f"({', '.join(self.skipped_patterns)}), e.g. {self.skipped[0]}. Look at them yourself."
             )
+        if self.own_catalog:
+            remarks.append(
+                f"hashtrail's own files are in this folder, too: the catalog {self.own_catalog}, the log, and all backups that are "
+                "next to them. If you delete it, the whole history is gone. Scans skip these files, so they aren't counted here."
+            )
         if not self.checked_now:
             remarks.append(
                 f"{self.folder.root_name} can't be looked at right now, so files that are new or changed since the "
@@ -221,6 +235,7 @@ def check_coverage(
         unreadable=list_unreadable(db, root.id, folder),
         skipped_patterns=skipped_patterns(db, root, folder),
         catalog_only=not look_at_disks,
+        own_catalog=_catalog_in(db, root, folder),
     )
     if not files_by_folder and _is_file(db, root, folder):
         raise HashtrailError(
@@ -257,6 +272,15 @@ def check_coverage(
     report.copy_places.sort(key=lambda place: -place.file_count)
     report.maybe_same_disk = sorted(copy_finder.maybe_same_disk)
     return report
+
+
+def _catalog_in(db: sqlite3.Connection, root: Root, folder: str) -> str:
+    """Where the catalog is, if it lies in this folder. "" if it is somewhere else."""
+    if root.is_remote or root.is_imported:
+        return ""
+    catalog = path_as_on_disk(catalog_file(db))
+    top = path_as_on_disk(Location(root.name, root.path, folder).disk_path)
+    return str(catalog) if catalog.is_relative_to(top) else ""
 
 
 def _is_file(db: sqlite3.Connection, root: Root, path: str) -> bool:

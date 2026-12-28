@@ -3,6 +3,7 @@
 import os
 import shutil
 import unicodedata
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -10,6 +11,8 @@ import pytest
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.coverage import check_coverage
+from hashtrail.backups import back_up
+from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import require_root, set_root_excludes
 from hashtrail.catalog.scans import list_scans
 
@@ -46,6 +49,23 @@ def test_folder_is_covered_when_every_file_exists_elsewhere(db, tmp_path):
     scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/sub/b.txt": "b", "new/a.txt": "a", "new/b.txt": "b"})
     report = check_coverage(db, require_root(db, "pool"), "old")
     assert (report.file_count, report.covered_count, report.is_covered) == (2, 2, True)
+
+
+def test_folder_with_the_catalog_itself_is_not_covered(tmp_path):
+    """E.g. the home folder: hashtrail's own files are in there. Whoever deletes it also deletes the history, and its backups."""
+    (tmp_path / "home/.hashtrail").mkdir(parents=True)
+    with closing(open_catalog(tmp_path / "home/.hashtrail/catalog.db")) as db:
+        scan(db, tmp_path, "home", {"a": "a", "Photos/b": "b"})
+        scan(db, tmp_path, "nas", {"a": "a", "b": "b"})
+        back_up(db)
+        home = require_root(db, "home")
+        for look_at_disks in (True, False):
+            report = check_coverage(db, home, "", look_at_disks=look_at_disks)
+            assert not report.is_covered and not report.uncovered and report.tone == "bad"
+            assert report.verdict == "Don't delete home:/: the catalog of hashtrail is in it."
+            assert any("the whole history is gone" in remark for remark in report.remarks)
+        assert check_coverage(db, home, "Photos").is_covered
+        assert check_coverage(db, require_root(db, "nas"), "").is_covered
 
 
 def test_files_without_copy_outside_the_folder_are_reported(db, tmp_path):

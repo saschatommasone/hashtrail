@@ -27,6 +27,8 @@
 - **Automatic backups** of the catalog and the log: once a day, after a scan or an import. Best choose a folder on another disk for them
   (`hashtrail backup --folder FOLDER`, or click "Last backup: …" in the window). Old backups are deleted, but only if a newer one has everything that is
   in them. See [Backups](docs/catalog-and-logs.md#backups).
+- **The check of a folder** ("Can this folder be deleted?") says no if the catalog of hashtrail itself is in it, e.g. for the home folder. Before, it didn't
+  mention that the catalog and its backups would be deleted, too.
 - What a scan could not read is easier to find in the log: the word "error" finds it now, and a right-click on a scan (on the pages "History" and
   "Logs") leads right to it. Before, the log said `errors=3` at the end of a scan, but the entries of these files had another name, and thousands of
   files that are only in the cloud could hide them. The number is called `unreadable` in the log now, like the entries.
