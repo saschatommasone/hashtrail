@@ -177,7 +177,8 @@ def find_gone(root_folder, paths):
         found = look_into(folder)
         if found is not None and name not in found[1]:
             gone.append(path)
-    return gone
+    # If the disk was unplugged in the meantime, everything seems to be gone.
+    return gone if has_content(root_folder) else []
 
 
 def names_in(folder):

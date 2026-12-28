@@ -18,7 +18,7 @@ from hashtrail.catalog.scans import ABORTED, list_scans
 from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.remote import helper
-from hashtrail.remote.helper import InodeNumbers
+from hashtrail.remote.helper import InodeNumbers, names_in
 from hashtrail.scan import hashing, recorder
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.hashing import HashOutcome, read_and_hash
@@ -214,6 +214,30 @@ def test_file_outside_of_the_scanned_part_stays_in_the_catalog_unless_it_is_cert
     is_gone = why.startswith("link") or (why == "unreadable" and os.geteuid() == 0)
     state = catalog_state(db, "test")
     assert "sub/b.jpg" in state and ("photos/b.jpg" not in state and "photos/ü.jpg" not in state) == is_gone
+
+
+@pytest.mark.parametrize("folder_stays", [False, True])
+@pytest.mark.parametrize("folders_read_before", [0, 1])
+def test_no_file_is_gone_only_because_its_disk_was_unplugged(db, tree, tmp_path, monkeypatch, folders_read_before, folder_stays):
+    """While a part of it is scanned. An empty folder can stay where the disk was."""
+    give_own_times(tree)
+    scan_tree(db, tree)
+    (tree / "sub").mkdir()
+    os.link(tree / "photos/b.jpg", tree / "sub/b.jpg")
+    folders_read = []
+
+    def read_until_unplugged(folder):
+        if len(folders_read) == folders_read_before:
+            tree.rename(tmp_path / "unplugged")
+            if folder_stays:
+                tree.mkdir()
+        folders_read.append(folder)
+        return names_in(folder)
+
+    monkeypatch.setattr(helper, "names_in", read_until_unplugged)
+    scan_address(db, str(tree / "sub"))
+    assert len(folders_read) > folders_read_before
+    assert {"photos/b.jpg", "sub/b.jpg"} <= catalog_state(db, "test").keys()
 
 
 def test_folder_whose_name_has_an_upper_case_letter_now(db, tree):
