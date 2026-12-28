@@ -262,7 +262,7 @@ def compare(
     ]
     if is_table:
         say(f"A is {comparison.folder_a.label}, B is {comparison.folder_b.label}.")
-        say(comparison.verdict, style="green" if comparison.are_same else "")
+        say(comparison.verdict, style="green" if comparison.are_same and not comparison.doubts else "")
     if rows or not is_table:
         print_rows(rows, columns, output_format)
     if is_table and not comparison.are_same:

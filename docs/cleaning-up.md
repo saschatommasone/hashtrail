@@ -118,6 +118,10 @@ a root's folder is gone, files can't be read, or scans skip names because of you
 
 ## Similar folders
 
+Before you delete one of two folders because `compare` says that they are the same, read the lines with "But:" below that. They say if both could be one
+and the same folder, reached in two ways (e.g. a share that is connected twice), or if one of them is only known from an imported list. And check the
+folder on the page "Backup check": only that looks at the disks right now.
+
 A folder is compared by the distinct contents in it and in all its subfolders, so a folder that only holds subfolders (like a whole
 backup) is compared too. A pair is shown if at least 80% of one folder is also in the other (`--min-overlap`).
 

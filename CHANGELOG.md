@@ -14,7 +14,8 @@
 - **Notifications:** a Mac tells you if a scan fails, if files are damaged or can't be read anymore, and if there was no backup of the catalog for a week. Only
   if you aren't looking at the window, and not again and again. See [Notifications about problems](docs/window.md#notifications-about-problems).
 - **Compare two folders:** the new page "Compare folders" (and `hashtrail compare FOLDER_A FOLDER_B`) lists what is only in one of them, what is
-  different, and what is in another place. The disks don't have to be connected.
+  different, and what is in another place. The disks don't have to be connected. If both could be one folder that is reached in two ways, it warns you:
+  these are no copies.
 - **Which folders waste the most space?** The page "Duplicates" can show that now ("by folder", or `hashtrail dupes --by-folder`), so you know where to
   begin cleaning up.
 - **Copy the last few files first:** if a folder can't be deleted because of some files that exist nowhere else, "Copy these first…" on the page "Backup

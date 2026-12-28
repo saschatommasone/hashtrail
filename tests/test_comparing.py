@@ -10,10 +10,11 @@ from typer.testing import CliRunner
 from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, Comparison, compare_folders
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
+from hashtrail.importing.manifest import import_manifests
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import resolve_location
 
-from helpers import scan_tree, unplug, write_files
+from helpers import copy_folder, scan_tree, sha256, unplug, write_files
 
 
 def scan(db, tmp_path, **roots: dict[str, str]) -> None:
@@ -62,6 +63,48 @@ def test_several_copies_of_one_content(db, tmp_path):
     scan(db, tmp_path, a={"1": "x", "2": "x", "3": "x"}, b={"3": "x", "4": "x"})
     assert listed(compare(db, "a:", "b:")) == [(MOVED, "1", "4"), (MOVED, "2", "3")]  # nothing is missing
     assert listed(compare(db, "b:", "a:")) == [(MOVED, "3", "2"), (MOVED, "4", "1")]
+
+
+def reach_in_another_way(db, name: str, other_name: str) -> None:
+    """Let the files of a root have the inode numbers of the same files in another one, as if a share was mounted twice."""
+    inodes = {
+        content: inode
+        for content, inode in db.execute(
+            "SELECT v.content_id, v.inode FROM file_version v JOIN folder f ON f.id = v.folder_id JOIN root r ON r.id = f.root_id"
+            " WHERE r.name = ?", (other_name,),
+        )
+    }  # fmt: skip
+    for content, inode in inodes.items():
+        db.execute(
+            "UPDATE file_version SET inode = ? WHERE content_id = ? AND folder_id IN"
+            " (SELECT f.id FROM folder f JOIN root r ON r.id = f.root_id WHERE r.name = ?)", (inode, content, name),
+        )  # fmt: skip
+    db.commit()
+
+
+def test_one_folder_reached_in_two_ways(db, tmp_path):
+    """Whoever deletes one of two folders that are "the same" must not lose both."""
+    files = {f"P/{number}": f"content {number}" for number in range(10)}
+    scan(db, tmp_path, nas=files)
+    copy_folder(tmp_path / "nas", tmp_path / "share")
+    scan_tree(db, tmp_path / "share", "share")
+    assert not compare(db, "nas:", "share:").doubts  # real copies
+    reach_in_another_way(db, "share", "nas")
+    result = compare(db, "nas:", "share:")
+    assert result.are_same and "one and the same folder" in result.doubts[0]
+    # Also if the roots have much else in them, so that they don't look alike as a whole.
+    scan(db, tmp_path, nas=files | {f"mine {number}": f"mine {number}" for number in range(50)})
+    scan(db, tmp_path, share=files | {f"yours {number}": f"yours {number}" for number in range(50)})
+    reach_in_another_way(db, "share", "nas")
+    assert "one and the same folder" in compare(db, "nas:P", "share:P").doubts[0]
+
+
+def test_folder_that_is_only_in_an_imported_list(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "a", "b": "b"})
+    (tmp_path / "list").write_text("".join(f"{sha256(name).hex()}  /old/{name}\n" for name in "ab"))
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    result = compare(db, "usb:", "old:")
+    assert result.are_same and result.doubts[0].startswith("2 files in B are only known from an imported list")
 
 
 def test_folders_that_cannot_be_compared(db, tmp_path):

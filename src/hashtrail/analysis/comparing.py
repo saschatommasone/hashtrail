@@ -5,6 +5,8 @@ Files are compared by their places in the two folders, and by their contents. A 
 was moved or renamed, so it isn't missing.
 
 Both folders can be anywhere, also on disks that aren't connected: this is what the last scans have found.
+
+People delete one of two folders that are the same. So if both could be one folder, reached in two ways, that is said.
 """
 
 import sqlite3
@@ -14,6 +16,7 @@ from dataclasses import dataclass
 
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.locations import Location
+from hashtrail.catalog.lookalikes import MIN_SHARED_FRACTION, find_lookalike_roots, is_on_another_disk
 from hashtrail.catalog.roots import Root
 from hashtrail.catalog.sql import within_folder
 from hashtrail.catalog.unreadable import list_unreadable
@@ -147,7 +150,8 @@ def compare_folders(
         len(same),
         count_missing(places_a, in_a, places_b),
         count_missing(places_b, in_b, places_a),
-        _doubts(db, (root_a, path_a, folder_a), (root_b, path_b, folder_b)),
+        _doubts_about_two_folders(db, root_a, root_b, in_a, in_b, same)
+        + _doubts(db, (root_a, path_a, folder_a), (root_b, path_b, folder_b)),
     )
 
 
@@ -155,13 +159,15 @@ def compare_folders(
 class _File:
     content_id: int
     size: int | None
+    inode: int | None
+    mtime_ns: int | None  # None: only known from an imported list
 
 
 def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Callable[[], bool]) -> dict[str, _File]:
     """{path relative to the folder: file} for all current files in it and below it."""
     rows = db.execute(
         f"""
-        SELECT f.path AS folder, v.name, v.content_id, c.size
+        SELECT f.path AS folder, v.name, v.content_id, c.size, v.inode, v.mtime_ns
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id
         JOIN content AS c ON c.id = v.content_id
@@ -173,7 +179,9 @@ def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Call
     for number, row in enumerate(rows):
         if number % ROWS_BETWEEN_STOP_CHECKS == 0 and should_stop():
             raise ScanCancelled("The comparison was cancelled.")
-        files[path_inside(folder, join(row["folder"], row["name"])) or ""] = _File(row["content_id"], row["size"])
+        files[path_inside(folder, join(row["folder"], row["name"])) or ""] = _File(
+            row["content_id"], row["size"], row["inode"], row["mtime_ns"]
+        )
     return files
 
 
@@ -184,6 +192,42 @@ def _places_of_contents(files: dict[str, _File], without: dict[str, _File] | Non
         if without is None or path not in without:
             places[files[path].content_id].append(path)
     return dict(places)
+
+
+def _doubts_about_two_folders(
+    db: sqlite3.Connection, root_a: Root, root_b: Root, in_a: dict[str, _File], in_b: dict[str, _File], same: set[str]
+) -> list[str]:
+    """Why these may not be two folders on two disks, each with its own files. That matters most of all, so it comes first."""
+    doubts = []
+    if root_a.id != root_b.id and (
+        root_b.name in find_lookalike_roots(db, root_a) or _have_same_inodes(root_a, root_b, in_a, in_b, same)
+    ):
+        doubts.append(
+            "A and B are probably one and the same folder, reached in two ways, and not copies of each other. If you delete one "
+            "of them, both are gone!"
+        )
+    for name, files in (("A", in_a), ("B", in_b)):
+        only_listed = sum(file.mtime_ns is None for file in files.values())
+        if only_listed:
+            doubts.append(
+                f"{plural(only_listed, 'file')} in {name} {'is' if only_listed == 1 else 'are'} only known from an imported list. "
+                "Nobody knows whether that is still true."
+            )
+    return doubts
+
+
+def _have_same_inodes(root_a: Root, root_b: Root, in_a: dict[str, _File], in_b: dict[str, _File], same: set[str]) -> bool:
+    """True if nearly all files that both have are the same on the disk. The rest of the two roots can be different."""
+
+    def is_one_file(path: str) -> bool:
+        one, other = in_a[path], in_b[path]
+        if None in (one.inode, other.inode, one.mtime_ns, other.mtime_ns):
+            return False
+        return one.inode == other.inode and one.mtime_ns // 1000 == other.mtime_ns // 1000  # as in lookalikes.py
+
+    filled = [path for path in same if in_a[path].size != 0]
+    count = sum(map(is_one_file, filled))
+    return count > 0 and count >= MIN_SHARED_FRACTION * len(filled) and not is_on_another_disk(root_a, root_b)
 
 
 def _doubts(db: sqlite3.Connection, *folders: tuple[Root, str, Location]) -> list[str]:
