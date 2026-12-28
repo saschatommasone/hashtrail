@@ -7,6 +7,7 @@ from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import QFileDialog, QFrame, QInputDialog, QLabel, QMenu, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
+from hashtrail.analysis.locations import Location
 from hashtrail.catalog.lock import catalog_lock
 from hashtrail.catalog.roots import (
     SILENT_DISK,
@@ -27,7 +28,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.gui.automatic_scans import AutomaticScans
 from hashtrail.gui.automatic_scans_bar import AutomaticScansBar
 from hashtrail.gui.desktop import file_manager_name
-from hashtrail.gui.dialogs import confirm, error_text, export_with_dialog, show_busy, show_error, show_on_disk
+from hashtrail.gui.dialogs import confirm, error_text, export_with_dialog, show_busy, show_error, show_place
 from hashtrail.gui.new_root_dialog import NewRootDialog
 from hashtrail.gui.root_dialogs import SkippedNamesDialog, show_unreadable_files
 from hashtrail.gui.scan_runner import ScanRequest, ScanRunner
@@ -321,7 +322,7 @@ class RootsPage(QWidget):
     def show_selected_root(self) -> None:
         root = self.selected_root()
         if root is not None:
-            show_on_disk(self, Path(root["path"]))
+            show_place(self, self.session, Location(root["name"], Path(root["path"]), ""))
 
     def show_unreadable_files(self) -> None:
         name = self.table.selected_key()

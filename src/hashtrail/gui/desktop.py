@@ -1,11 +1,14 @@
 """What is around the window: the system's file manager (Finder, Explorer, ...), and whether somebody is looking."""
 
+import os
 import subprocess
 import sys
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QUrl
 from PyQt6.QtGui import QDesktopServices, QGuiApplication
+
+from hashtrail.silent_disks import ask_disk
 
 
 def is_somebody_looking() -> bool:
@@ -18,8 +21,8 @@ def file_manager_name() -> str:
 
 
 def show_in_file_manager(path: Path) -> bool:
-    """Show `path` in the file manager, selected if possible. False if it isn't on this computer."""
-    if not path.exists():
+    """Show `path` in the file manager, selected if possible. False if it isn't on this computer (right now)."""
+    if not ask_disk(os.path.exists, str(path), if_silent=False):
         return False
     if sys.platform == "darwin":
         subprocess.run(["open", "-R", str(path)], check=False)

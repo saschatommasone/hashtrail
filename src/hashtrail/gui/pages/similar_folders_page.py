@@ -157,7 +157,7 @@ class SimilarFoldersPage(SearchPage):
                 f"Copy to {other_name} what is only in {name}…",
                 lambda folder=folder, other=other: self.copying_wanted.emit(folder.label, other.label),
             )
-            add_place_actions(menu, self, folder)
+            add_place_actions(menu, self, self.session, folder)
 
     def _compare(self, pair: SimilarFolders) -> None:
         self.comparison_wanted.emit(pair.folder_a.label, pair.folder_b.label)

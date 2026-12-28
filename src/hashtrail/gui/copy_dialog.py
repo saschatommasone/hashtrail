@@ -1,7 +1,5 @@
 """The dialog about what has to be copied before a folder can go (see analysis/copying.py), and saving a script for that."""
 
-from pathlib import Path
-
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.analysis.copying import CopyPlan, FileToCopy, folder_for_copies, plan_copying
@@ -123,7 +121,7 @@ class CopyDialog(QDialog):
         self.save_button.setEnabled(bool(files))
 
     def _add_file_actions(self, menu: QMenu, file: FileToCopy) -> None:
-        add_place_actions(menu, self, file.file)
+        add_place_actions(menu, self, self.session, file.file)
 
     def save(self) -> None:
         """Ask where to save the script, and tell how to run it."""

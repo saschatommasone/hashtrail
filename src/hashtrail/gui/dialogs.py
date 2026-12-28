@@ -10,7 +10,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMenu, QMessageBox, QVBoxLayout, QWidget
 
 from hashtrail.analysis.locations import Location
-from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.roots import get_root, require_root
 from hashtrail.errors import HashtrailError
 from hashtrail.export import write_manifest_file
 from hashtrail.gui.desktop import file_manager_name, show_in_file_manager
@@ -85,9 +85,21 @@ def show_on_disk(parent: QWidget, path: Path) -> None:
         )
 
 
-def add_place_actions(menu: QMenu, parent: QWidget, place: Location) -> None:
+def show_place(parent: QWidget, session: Session, place: Location) -> None:
+    """The same for a place in the catalog. If it is on another machine, say so: here, another file can have the same path."""
+    with session.catalog() as db:
+        root = get_root(db, place.root_name)
+    if root is not None and root.is_remote:
+        QMessageBox.information(
+            parent, "hashtrail", f"This is not on this computer, but on another machine ({root.host}). Its path there:\n\n{place.disk_path}"
+        )
+        return
+    show_on_disk(parent, place.disk_path)
+
+
+def add_place_actions(menu: QMenu, parent: QWidget, session: Session, place: Location) -> None:
     """The entries that every menu of a file or folder has."""
-    menu.addAction(f"Show in {file_manager_name()}", lambda: show_on_disk(parent, place.disk_path))
+    menu.addAction(f"Show in {file_manager_name()}", lambda: show_place(parent, session, place))
     menu.addAction("Copy path", lambda: QApplication.clipboard().setText(str(place.disk_path)))
 
 

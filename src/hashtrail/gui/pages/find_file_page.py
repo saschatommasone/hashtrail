@@ -27,7 +27,7 @@ from hashtrail.analysis.file_history import (
     versions_of_file,
 )
 from hashtrail.catalog.roots import require_root
-from hashtrail.gui.dialogs import add_place_actions, error_text, show_on_disk
+from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
 from hashtrail.gui.pages.file_search_tab import FileSearchTab
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
@@ -134,7 +134,7 @@ class FilePlacesTab(QWidget):
         self.find_button.clicked.connect(self.find)
         self.query.returnPressed.connect(self.find)
         self.places.itemSelectionChanged.connect(self._find_versions_of_selected_place)
-        self.places.doubleClicked.connect(lambda: show_on_disk(self, self.places.selected_key().location.disk_path))
+        self.places.doubleClicked.connect(lambda: show_place(self, session, self.places.selected_key().location))
         session.catalog_changed.connect(self._drop_old_answer)
 
     def look_up(self, what: str | Path) -> None:
@@ -190,7 +190,7 @@ class FilePlacesTab(QWidget):
         self.verdict.show_verdict(error_text(error), "bad")
 
     def _add_place_actions(self, menu: QMenu, sighting: Sighting) -> None:
-        add_place_actions(menu, self, sighting.location)
+        add_place_actions(menu, self, self.session, sighting.location)
 
     # --- versions ----------------------------------------------------------------------------
 

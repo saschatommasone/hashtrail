@@ -8,7 +8,7 @@ from PyQt6.QtWidgets import QApplication, QCheckBox, QHeaderView, QLabel, QMenu,
 from hashtrail.analysis.duplicates import DuplicateGroup, DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
-from hashtrail.gui.dialogs import add_place_actions, show_on_disk
+from hashtrail.gui.dialogs import add_place_actions, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.pages.search_page import SearchPage
 from hashtrail.gui.session import Session
@@ -143,14 +143,14 @@ class DuplicatesPage(SearchPage):
     def _add_folder_actions(self, menu: QMenu, folder: Location) -> None:
         menu.addAction("Clean it up…", lambda: self.cleanup_wanted.emit(folder.label, ""))
         menu.addAction("Can it be deleted?", lambda: self.check_wanted.emit(folder.label))
-        add_place_actions(menu, self, folder)
+        add_place_actions(menu, self, self.session, folder)
 
     # --- single files ------------------------------------------------------------------------
 
     def _show_file(self, item: QTreeWidgetItem) -> None:
         place = item.data(FILE_COLUMN, DATA_ROLE)
         if isinstance(place, Location):
-            show_on_disk(self, place.disk_path)
+            show_place(self, self.session, place)
 
     def _open_menu(self, position: QPoint) -> None:
         item = self.tree.itemAt(position)
@@ -162,7 +162,7 @@ class DuplicatesPage(SearchPage):
         menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         data = item.data(FILE_COLUMN, DATA_ROLE)
         if isinstance(data, Location):
-            add_place_actions(menu, self, data)
+            add_place_actions(menu, self, self.session, data)
             menu.addAction("Every place and version of this file", lambda: self.details_wanted.emit(data.label))
             folder = location(data.root_name, split(data.path)[0])
             menu.addAction("Clean up its folder…", lambda: self.cleanup_wanted.emit(folder, ""))

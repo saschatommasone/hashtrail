@@ -335,6 +335,33 @@ def test_folder_on_another_machine_can_be_added(window, tmp_path, monkeypatch):
     assert "nas is scanned\n1 unchanged file" in page.scans.card.text() and page.table.rowCount() == 2
 
 
+def test_file_on_another_machine_is_not_mistaken_for_one_with_the_same_path_here(window, tmp_path, monkeypatch):
+    """On two Macs of the same person, the same paths exist. Who deletes the file that is shown must not delete the wrong one."""
+    shown, told = [], []
+    monkeypatch.setattr(dialogs, "show_in_file_manager", lambda path: shown.append(path) or True)
+    monkeypatch.setattr(QMessageBox, "information", lambda parent, title, text: told.append(text))
+    with window.session.catalog() as db:
+        root = require_root(db, "data")
+        roots.relocate_root(db, root, root.path, "ssh://other-mac")
+    window.session.catalog_changed.emit()
+    duplicates, search_tab, places_tab = window.duplicates_page, window.find_file_page.search_tab, window.find_file_page.places_tab
+    without_backup = window.backup_check_page.without_backup_tab
+    duplicates.find()
+    search_tab.words.setText("a.txt")
+    search_tab.find()
+    without_backup.check()
+    places_tab.look_up("data:a.txt")
+    wait_for_quiet(window)
+    duplicates.tree.itemDoubleClicked.emit(duplicates.tree.topLevelItem(0).child(0), 0)
+    for table in (window.roots_page.table, search_tab.table, without_backup.table, places_tab.places):
+        table.selectRow(0)
+        table.doubleClicked.emit(table.model().index(0, 0))
+        actions = {action.text(): action for action in table.row_menu(0).actions()}
+        actions[f"Show in {dialogs.file_manager_name()}"].trigger()
+    assert not shown and len(told) == 8  # in the menu of the root, this entry is switched off
+    assert all("ssh://other-mac" in text for text in told) and str(root.path / "a.txt") in told[0]
+
+
 # --- roots: adding and managing them -------------------------------------------------------
 
 

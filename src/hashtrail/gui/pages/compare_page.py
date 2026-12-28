@@ -153,7 +153,8 @@ class ComparePage(QWidget):
         ):
             if path is not None:
                 menu.addSection(f"File in {name}")
-                add_place_actions(menu, self, Location(folder.root_name, folder.root_folder, put_into(folder.path, path)))
+                place = Location(folder.root_name, folder.root_folder, put_into(folder.path, path))
+                add_place_actions(menu, self, self.session, place)
 
     # Folders dropped here are compared: two at once, or one after the other. Anything else is left to the window.
 

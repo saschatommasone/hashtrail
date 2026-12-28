@@ -37,6 +37,8 @@ Fixed:
 
 - If you said that a root is in another folder now, and that was the wrong one, hashtrail left the root where it was, but noted what it could not read in the
   wrong folder. Files of the root with the same names didn't count as copies anymore, until the next scan.
+- "Show in Finder", or a double-click on a file, showed a file on this Mac if the one that was meant is on another machine and has the same path there, as on
+  two Macs of the same person. Now, hashtrail says where the file is.
 
 ## 1.0.0
 

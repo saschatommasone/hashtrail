@@ -7,7 +7,7 @@ from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import QCheckBox, QDateEdit, QLabel, QLineEdit, QMenu, QVBoxLayout
 
 from hashtrail.analysis.file_search import FileQuery, FoundFile, SearchResult, find_files
-from hashtrail.gui.dialogs import add_place_actions, show_on_disk
+from hashtrail.gui.dialogs import add_place_actions, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.pages.search_page import SearchPage
 from hashtrail.gui.session import Session
@@ -67,7 +67,7 @@ class FileSearchTab(SearchPage):
             stretch=["name", "folder"],
         )
         self.table.set_row_menu(self._add_file_actions)
-        self.table.doubleClicked.connect(lambda: show_on_disk(self, self.table.selected_key().location.disk_path))
+        self.table.doubleClicked.connect(lambda: show_place(self, session, self.table.selected_key().location))
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 14, 0, 0)
@@ -157,7 +157,7 @@ class FileSearchTab(SearchPage):
 
     def _add_file_actions(self, menu: QMenu, file: FoundFile) -> None:
         menu.addAction("Every place and version of this file", lambda: self.details_wanted.emit(file.location.label))
-        add_place_actions(menu, self, file.location)
+        add_place_actions(menu, self, self.session, file.location)
 
 
 def _day_field(day: QDate) -> QDateEdit:

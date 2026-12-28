@@ -17,7 +17,7 @@ from hashtrail.analysis.coverage import CoverageReport, check_coverage
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.unreadable import hints_for
-from hashtrail.gui.dialogs import add_place_actions, error_text, show_on_disk
+from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
@@ -77,8 +77,8 @@ class _CheckTab(QWidget):
         self.verdict = VerdictLabel()
         self.remarks = hint_label()
         self.table = table
-        self.table.set_row_menu(lambda menu, place: add_place_actions(menu, self, place))
-        self.table.doubleClicked.connect(lambda: show_on_disk(self, self.table.selected_key().disk_path))
+        self.table.set_row_menu(lambda menu, place: add_place_actions(menu, self, session, place))
+        self.table.doubleClicked.connect(lambda: show_place(self, session, self.table.selected_key()))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 14, 0, 0)
         layout.setSpacing(12)
