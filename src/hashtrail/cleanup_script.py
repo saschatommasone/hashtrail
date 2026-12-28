@@ -54,7 +54,7 @@ esac
 removed=0
 left_alone=0
 is_stopped=no
-trap 'is_stopped=yes' INT TERM
+trap 'is_stopped=yes' HUP INT TERM # HUP: somebody closes the window of the Terminal
 
 leave_alone() { # REASON
     left_alone=$((left_alone + 1))
@@ -93,7 +93,8 @@ move_to_trash() { # FILE
 delete_for_good() { # FILE COPY
     # First, it gets another name. If the copy has that name then, too, or is gone, both are the same file, reached in two
     # ways. (It can seem to be there under its former name, too: computers remember the names on network disks for a while.)
-    if [ -e "$1.hashtrail-delete" ] || ! mv "$1" "$1.hashtrail-delete"; then
+    # (What counts is whether it has the new name: mv can be stopped right after it has done its work.)
+    if [ -e "$1.hashtrail-delete" ] || { ! mv "$1" "$1.hashtrail-delete" && [ ! -e "$1.hashtrail-delete" ]; }; then
         leave_alone "It can't be deleted."
     elif [ ! -e "$2.hashtrail-delete" ] && cmp -s "$1.hashtrail-delete" "$2" && rm -f "$1.hashtrail-delete"; then
         note_removed "$2"

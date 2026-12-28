@@ -300,6 +300,12 @@ def test_files_that_the_user_wants_to_keep(db, tmp_path):
 # --- the script ----------------------------------------------------------------------------
 
 
+def listen_to_signals() -> None:
+    """They are ignored if the tests run in the background, and a script can't change that."""
+    for number in (signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, signal.SIG_DFL)
+
+
 class Script:
     """Runs a script as the user would, but with a stand-in for the Trash."""
 
@@ -324,7 +330,7 @@ class Script:
             capture_output=True,
             check=False,
             timeout=60,
-            preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL),  # it is ignored if the tests run in the background
+            preexec_fn=listen_to_signals,
         )
         result.stdout, result.stderr = result.stdout.decode(errors="replace"), result.stderr.decode(errors="replace")
         return result
@@ -478,7 +484,26 @@ def test_script_that_was_killed_in_the_middle_of_a_file_puts_it_back(db, tmp_pat
     assert files_in(tmp_path / "usb") == {"a.jpg", "a.jpg.hashtrail-delete"}
 
 
-@pytest.mark.parametrize("how", [signal.SIGINT, signal.SIGTERM])
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("during", ["cmp", "mv", "rm"])
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_no_file_keeps_its_other_name_if_the_script_is_stopped(db, tmp_path, script, shell, during, how):
+    """While a file is compared and deleted, it has another name. If somebody closes the Terminal right then, it gets its name back.
+
+    The system tells that to the script, and also to the program that it has just started.
+    """
+    files = {"a.jpg": "a", "b.jpg": "b", "c.jpg": "c"}
+    scan(db, tmp_path, usb=files, nas=files)
+    save_script(plan(db, "usb:"), script.file)
+    write_files(tmp_path / "programs", {during: f"#!/bin/sh\n/{'usr/' if during == 'cmp' else ''}bin/{during} \"$@\"\nkill -{how.value} $PPID $$\nsleep 5\n"})
+    (tmp_path / "programs" / during).chmod(0o755)
+    result = script.run("--delete", shell=shell)
+    assert result.returncode == 130 and "Go on?" in result.stdout
+    assert files_in(tmp_path / "usb") in (set(files), set(files) - {"a.jpg"})  # whole files, with their own names
+    assert files_in(tmp_path / "nas") == set(files)
+
+
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
 def test_ctrl_c_stops_the_script_after_a_file(db, tmp_path, script, how):
     files = {f"{number}.jpg": str(number) for number in range(50)}
     scan(db, tmp_path, usb=files, nas=files)
