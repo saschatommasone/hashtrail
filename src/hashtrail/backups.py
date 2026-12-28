@@ -561,7 +561,7 @@ class BackupOverview:
 
     is_on: bool
     folder: Path
-    backups: tuple[Backup, ...]  # the newest first
+    backups: tuple[Backup, ...]  # the newest first; also those of a former catalog in the same place
     when: str  # one is made, in a sentence
     what: str  # there is, in a sentence
     problem: str  # what doesn't work; "" if all is well
@@ -581,7 +581,9 @@ def look_at_backups(db: sqlite3.Connection) -> BackupOverview:
             found = find_backups(catalog)
             folder = found[0].folder.parent if found else catalog.with_name(BACKUP_FOLDER_NAME)
     is_there = ask_disk(os.path.isdir, str(folder), if_silent=False)
-    backups = tuple(list_backups(folder, catalog.name)) if is_there else ()
+    # Next to the catalog, there can also be some of a former one, in a folder of their own. If it was lost, and a new one was
+    # begun, these are the ones that the user is looking for.
+    backups = tuple(find_backups(catalog)) if is_there or status.folder is None else ()
     when = (
         "hashtrail makes a backup of the catalog and the log once a day, if something was scanned or imported since the last one."
         if status.is_on

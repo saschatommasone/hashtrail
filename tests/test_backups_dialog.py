@@ -5,6 +5,7 @@ Run without a screen (Qt's "offscreen" platform). Skipped if PyQt6 is not instal
 
 import os
 import time
+from contextlib import closing
 from datetime import date
 
 import pytest
@@ -185,6 +186,24 @@ def test_window_offers_a_backup_if_the_catalog_is_damaged_or_gone(window, tmp_pa
     else:
         assert (tmp_path / "catalog.db").exists() == (problem == "damaged")
     assert len(errors) == (problem == "damaged" and answer == "Go back to it")
+
+
+def test_backups_of_a_former_catalog_are_shown(window, tmp_path, errors):
+    """The catalog was lost, and a new one was begun by mistake. The way back must be in the list."""
+    former = tmp_path / "former"
+    former.mkdir()
+    with closing(open_catalog(former / "catalog.db")) as db:
+        write_files(tmp_path / "photos", {"a": "a"})
+        scan_tree(db, tmp_path / "photos", "photos")
+        old = back_up(db)
+    old.folder.parent.rename(tmp_path / "hashtrail.backups")
+    with closing(open_catalog(tmp_path / "catalog.db")) as db:
+        new = back_up(db)
+    assert new.folder.parent.name == "hashtrail.backups-2"
+    dialog = open_dialog(window)
+    names = shown_in(dialog)
+    assert sorted(names) == sorted([new.folder.name, f"hashtrail.backups/{old.folder.name}"])
+    assert "There are 2 backups" in dialog.summary.text() and errors == []
 
 
 def test_folder_can_only_be_shown_when_it_is_known(window, monkeypatch, errors):

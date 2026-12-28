@@ -46,6 +46,11 @@ ON_SAME_DISK = (
 )
 
 
+def _name_of(backup: Backup, folder: Path) -> str:
+    """If it isn't in the folder that is used now, that one is shown, too: then it is from a former catalog."""
+    return backup.folder.name if backup.folder.parent == folder else f"{backup.folder.parent.name}/{backup.folder.name}"
+
+
 class BackupsDialog(QDialog):
     """Belongs to the window, and is only hidden when it is closed: an answer can still be on its way."""
 
@@ -138,7 +143,7 @@ class BackupsDialog(QDialog):
         self.show_button.setEnabled(True)
         self.table.set_empty_text("" if overview.problem else "There is no backup yet.")
         rows = [
-            {"made_at": to_utc_text(backup.made_at), "size": backup.size, "name": backup.folder.name}
+            {"made_at": to_utc_text(backup.made_at), "size": backup.size, "name": _name_of(backup, overview.folder)}
             for backup in overview.backups
         ]
         self.table.set_rows(rows, keys=overview.backups)
