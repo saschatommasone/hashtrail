@@ -22,7 +22,7 @@ from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
 from hashtrail.catalog.sql import named_list
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.paths import join
-from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.excludes import ExcludeRules, is_in_bin
 
 
 @dataclass(frozen=True)
@@ -62,6 +62,7 @@ def files_without_copy_in_other_roots(
     counted_ids = [other.id for other in counted_roots if other.id != root.id and not is_gone(other)]
     root_filter, root_params = named_list("counted", counted_ids)
     root_params["unreadable"] = json.dumps(list(unreadable_version_ids(db)))
+    root_params["in_bins"] = json.dumps(_folders_in_bins(db, counted_roots))
     if not other_roots:
         root_params["on_other_disks"] = json.dumps([other.id for other in counted_roots if is_on_another_disk(other, root)])
     rows = db.execute(
@@ -81,6 +82,7 @@ def files_without_copy_in_other_roots(
                 AND copy.removed_in_scan_id IS NULL
                 AND copy_folder.root_id IN ({root_filter})
                 AND copy.id NOT IN (SELECT value FROM json_each(:unreadable))
+                AND copy.folder_id NOT IN (SELECT value FROM json_each(:in_bins))
                 {only_real_copies}
           )
         ORDER BY c.size DESC, f.path, v.name
@@ -88,6 +90,16 @@ def files_without_copy_in_other_roots(
         {"root_id": root.id, "min_size": min_size, **root_params},
     )
     return [FileInfo(Location(root.name, root.path, join(row["folder"], row["name"])), row["size"]) for row in rows]
+
+
+def _folders_in_bins(db: sqlite3.Connection, roots: Sequence[Root]) -> list[int]:
+    """The recycle bins and snapshots in these roots (the ids of their folders): what is in there is no backup."""
+    folders = []
+    for root in roots:
+        is_bin_itself = is_in_bin(root.path.as_posix())
+        rows = db.execute("SELECT id, path FROM folder WHERE root_id = ?", (root.id,))
+        folders += [folder_id for folder_id, path in rows if is_bin_itself or is_in_bin(path)]
+    return folders
 
 
 def find_lost_contents(

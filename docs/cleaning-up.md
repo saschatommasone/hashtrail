@@ -97,6 +97,7 @@ replaced. These are *not* copies, and the answer says why:
 - Files that are gone or were changed since the last scan, or whose root was deleted.
 - Files that the last scan couldn't read anymore, e.g. because the disk is failing.
 - Files that are only in the cloud, and not on this Mac.
+- Files in a recycle bin or in a snapshot: they can be gone tomorrow. (Scans skip them, unless you have switched that off, or have scanned a recycle bin itself.)
 - Files that are only known from imported lists: they may be gone.
 - The same file, reached in another way: through a symbolic link, or because a share was scanned both as a network disk and over SSH, or is
   mounted twice. This is judged by the inode numbers and places of the files. If hashtrail is wrong about that, name the root whose copies

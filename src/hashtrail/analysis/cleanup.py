@@ -33,7 +33,7 @@ from hashtrail.catalog.sql import within_folder
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join
-from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.excludes import ExcludeRules, is_in_bin
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.settings import is_backup_folder_name
 from hashtrail.shell_scripts import fits_into_script
@@ -61,7 +61,7 @@ SYSTEM_FOLDERS = tuple(
 USER_LIBRARY = Path.home() / "Library"
 CLOUD_FOLDERS = tuple(USER_LIBRARY / name for name in ("Mobile Documents", "CloudStorage"))
 
-_USUAL_CLUTTER = ExcludeRules()  # recycle bins, snapshots, thumbnails: only in the catalog if the user has switched that off
+_USUAL_CLUTTER = ExcludeRules()  # thumbnails and the like: only in the catalog if the user has switched that off
 
 
 @dataclass(frozen=True)
@@ -218,10 +218,12 @@ def _shortest_path_first(file: Copy) -> tuple[int, str]:
 
 def why_needed_there(place: Location) -> str:
     """Why a file is needed exactly where it is, also if there is a copy of it. "" if nothing speaks for that."""
+    if is_in_bin(place.disk_path.parent.as_posix()):
+        return "it is in a recycle bin or a snapshot"
     if any(name.startswith(".") for name in place.path.split("/")):
         return "it is hidden, so a program may need it there"
     if _USUAL_CLUTTER.matches_any_part(place.path):
-        return "it is in a recycle bin, a snapshot or the like"
+        return "the system has made it by itself, e.g. as a thumbnail"
     *folders, _ = place.disk_path.parts
     package = next((name for name in folders if PurePath(name).suffix.lower() in PACKAGES), None)
     if package is not None:

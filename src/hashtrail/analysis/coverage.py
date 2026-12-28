@@ -10,7 +10,7 @@ folders because of this answer, so it is careful:
   the same folder (see catalog/lookalikes.py). All of them count if the user asks for their
   root by name, or if both files are seen on different disks right now (e.g. a cloned disk).
 - A copy that the last scan couldn't read is no copy, nor is one in a root whose folder was
-  deleted or moved away.
+  deleted or moved away, or one in a recycle bin.
 - Files without a known content are reported: those that couldn't be read, and those that
   scans skip because of patterns the user added for the root.
 - If the folder can't be looked at right now, a scan of it must have got to its end once.
@@ -51,7 +51,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import is_on_system_disk
 from hashtrail.paths import is_within, join, split
 from hashtrail.scan.compare import compare_folder
-from hashtrail.scan.excludes import ExcludeRules, own_files
+from hashtrail.scan.excludes import ExcludeRules, is_in_bin, own_files
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
@@ -408,6 +408,8 @@ class _CopyFinder:
             return f"the folder of {copy.root.name} doesn't exist anymore"
         if copy.version_id in self._unreadable_ids:
             return "the last scan could not read the copy"
+        if is_in_bin(copy.location.disk_path.parent.as_posix()):
+            return "it is in a recycle bin or a snapshot, so it can be gone tomorrow"
         if copy.mtime_ns is None and not self._only_named_roots:
             return "only listed in an imported manifest"
         if copy.inode is not None and copy.inode == file.inode:

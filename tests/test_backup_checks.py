@@ -10,6 +10,7 @@ import pytest
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
+from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
@@ -402,6 +403,24 @@ def test_copies_are_found_however_the_disk_writes_their_names(db, tmp_path, monk
 
 
 @pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
+@pytest.mark.parametrize("bin_name", [".Trash", ".Trashes", "@Recycle", "#recycle", "$RECYCLE.BIN", ".Trash-1000", "@Recently-Snapshot"])
+@pytest.mark.parametrize("is_root", [True, False])
+def test_copy_in_a_recycle_bin_is_no_copy(db, tmp_path, bin_name, is_root):
+    """It is gone as soon as somebody empties the bin. Usually, scans skip it. But it can be a root itself."""
+    write_files(tmp_path, {"old/a.jpg": "photo", f"nas/{bin_name}/501/a.jpg": "photo"})
+    scan_tree(db, tmp_path / "old", "old")
+    scan_tree(db, tmp_path / "nas" / (bin_name if is_root else ""), "nas", use_default_excludes=False)
+    old = require_root(db, "old")
+    for copy_roots in ([], ["nas"]):
+        report = check_coverage(db, old, "", copy_roots)
+        assert not report.is_covered and "it is in a recycle bin or a snapshot" in report.uncovered[0].note
+        assert len(files_without_copy_in_other_roots(db, old, copy_roots)) == 1
+    [file] = plan_cleanup(db, old, "").left_alone
+    assert "it is in a recycle bin or a snapshot" in file.note
+    nas = require_root(db, "nas")  # the other way round, all is well: the bin can be emptied
+    assert check_coverage(db, nas, "").is_covered and files_without_copy_in_other_roots(db, nas) == []
+
+
 def test_copy_that_is_only_in_the_cloud_is_no_copy(db, tmp_path, monkeypatch):
     # A Mac can remove the content of a file from its disk, and leave it in iCloud. The file still looks the same.
     simulate_cloud(monkeypatch)

@@ -39,6 +39,8 @@ Fixed:
   wrong folder. Files of the root with the same names didn't count as copies anymore, until the next scan.
 - "Show in Finder", or a double-click on a file, showed a file on this Mac if the one that was meant is on another machine and has the same path there, as on
   two Macs of the same person. Now, hashtrail says where the file is.
+- A file in a recycle bin or in a snapshot doesn't count as a copy anymore, when you check a folder or look for files without a backup. That was only possible
+  if you had scanned a recycle bin itself, or without the usual exceptions.
 - "Duplicates" and "Similar folders" (`hashtrail dupes` and `dirs`) warn you if two roots look like one and the same folder, e.g. a share that is connected
   twice. Before, only the first scan of the second one said so, and after that, everything in there looked like a copy that can go.
 - An address such as `ssh://@-…/photos` was taken for an option of the program `ssh`.

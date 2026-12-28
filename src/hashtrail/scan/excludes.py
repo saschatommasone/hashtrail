@@ -61,6 +61,21 @@ DEFAULT_EXCLUDE_PATTERNS = (
 )
 
 
+# Whatever is in here can be gone tomorrow: somebody empties the recycle bin, and old snapshots are deleted. So it is no backup.
+BINS_AND_SNAPSHOTS = (
+    ".Trash", ".Trashes", ".Trash-*", "$RECYCLE.BIN", "@Recycle", "#recycle", "@Recently-Snapshot", "#snapshot", ".zfs",
+)  # fmt: skip
+_BIN_OR_SNAPSHOT = re.compile("|".join(map(fnmatch.translate, BINS_AND_SNAPSHOTS)), re.IGNORECASE)
+
+
+def is_in_bin(folder: str) -> bool:
+    """True if a folder (its path, separated by "/") is a recycle bin or a snapshot, or lies in one.
+
+    Usually, scans skip them. But the user can have switched that off, or have scanned a recycle bin as a root.
+    """
+    return any(map(_BIN_OR_SNAPSHOT.match, folder.split("/")))
+
+
 class ExcludeRules:
     """Which names to skip: the default patterns (unless switched off), plus own patterns."""
 
