@@ -23,6 +23,7 @@ from hashtrail.analysis.disk_check import DiskCheck, identity_of
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.files import current_files_by_folder
 from hashtrail.catalog.roots import Root, list_roots
+from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import are_different_disks
 from hashtrail.paths import comparable, join
@@ -100,10 +101,14 @@ def plan_copying(
     seen_contents, names = set(), _Names(target, root.name, should_stop)
     same_count = there_count = 0
     odd_names: list[str] = []
-    for missing in sorted(report.uncovered, key=lambda file: file.location.path):
+    # What the catalog says about these isn't true anymore. If one of them stood for a content, another file that still has it
+    # would be left out, and that one could be the last.
+    changed = set(report.changed_since_scan)
+    not_readable = {problem.path for problem in list_unreadable(db, root.id, folder)}
+    for missing in sorted(report.uncovered, key=lambda file: (file.location.path in not_readable, file.location.path)):
         content, source = content_of[missing.location.path], disk.place_of(missing.location)
-        if not source.is_file():
-            continue  # the report says that something has changed since the last scan
+        if missing.location.path in changed or not source.is_file():
+            continue  # the remarks say so
         if content in seen_contents:
             same_count += 1
         elif not fits_into_script(source):
@@ -132,6 +137,7 @@ def plan_copying(
         remarks.append(f"{target} isn't in the catalog yet. Add it after that: copies only count when a scan has seen them.")
     if identity_of(target) and os.stat(target).st_dev == os.stat(top).st_dev:
         remarks.append("Both folders are on the same disk. If it breaks, both are gone.")
+    files.sort(key=lambda file: file.file.path)
     plan = CopyPlan(place, target, target_root.name if target_root else "", tuple(files), tuple(remarks))
     free = shutil.disk_usage(target).free
     if free < plan.total_bytes:

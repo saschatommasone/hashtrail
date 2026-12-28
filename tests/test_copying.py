@@ -136,10 +136,27 @@ def test_what_the_catalog_does_not_know(db, tmp_path):
     (tmp_path / "usb/secret").chmod(0)
     (tmp_path / "target").mkdir()
     made = plan(db, "usb:", tmp_path / "target")
-    assert set(pairs(made)) == {"a", "changed"}
+    assert set(pairs(made)) == {"a"}
     remarks = "\n".join(made.remarks)
     assert "3 more files aren’t in the catalog as they are now" in remarks and "Copy 1 file yourself" in remarks
     assert "isn't in the catalog yet" in remarks and "Both folders are on the same disk" in remarks
+
+
+@pytest.mark.parametrize("problem", ["changed", pytest.param("not readable", marks=needs_locked_files)])
+def test_file_that_is_not_as_the_catalog_says_stands_for_no_other_one(db, tmp_path, problem):
+    """Two files had the same content. One of them was changed since: then the other one is the last that has it."""
+    scan(db, tmp_path, usb={"a": "same", "b": "same", "c": "c"}, nas={})
+    if problem == "changed":
+        write_files(tmp_path / "usb", {"a": "something else"})
+    else:
+        (tmp_path / "usb/a").chmod(0)
+        scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    made = plan(db, "usb:", tmp_path / "nas")
+    assert pairs(made) == {"b": "b", "c": "c"}
+    save_script(made, tmp_path / "copy.sh")
+    run(tmp_path / "copy.sh")
+    assert files_in(tmp_path / "nas") == {"b": b"same", "c": b"c"}
+    assert problem != "changed" or any("Scan usb again" in remark for remark in made.remarks)
 
 
 def test_disk_that_is_not_connected(db, tmp_path):
