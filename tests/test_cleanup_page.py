@@ -182,6 +182,19 @@ def test_old_list_disappears_when_the_catalog_changes(window, tmp_path):
     assert len(rows(page)) == 4
 
 
+def test_menu_that_is_still_open_when_the_list_disappears(window):
+    """An automatic scan can end while somebody looks at the menu."""
+    page = look_up(window, "usb:old")
+    actions = {action.text(): action for action in page.table.row_menu(0).actions()}
+    window.session.catalog_changed.emit()
+    with pytest.MonkeyPatch.context() as patch:
+        errors = []
+        patch.setattr(sys, "excepthook", lambda *error: errors.append(error))
+        actions["Keep this file"].trigger()
+        assert not errors
+    assert rows(page) == {} and "Please look again" in page.verdict.text()
+
+
 def test_folder_can_be_dropped_or_chosen(window, tmp_path, monkeypatch):
     page = window.cleanup_page
     data = QMimeData()
@@ -240,6 +253,13 @@ def test_folder_that_has_to_stay_can_be_cleaned_up_nevertheless(window):
     tab.cleanup_button.click()
     wait_for_quiet(window)
     assert window.cleanup_page.keep.text() == "nas:/" and rows(window.cleanup_page)["usb:old/a.jpg"] == "nas:Photos/a.jpg"
+
+    window.check_folder("usb:old")
+    tab.copies_in.choose("")  # while it is still checking: the answer is about the choice before
+    wait_for_quiet(window)
+    tab.cleanup_button.click()
+    wait_for_quiet(window)
+    assert window.cleanup_page.keep.text() == "nas:/"
 
     for folder in ("nas:Photos", "usb:typo"):  # everything could go, so the whole folder can; or there is an error
         tab.copies_in.choose("")

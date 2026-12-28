@@ -166,15 +166,15 @@ class _FolderTab(_CheckTab):
             root, folder = resolve_location(db, text)
             return check_coverage(db, root, folder, [copy_root] if copy_root else [], should_stop=should_stop)
 
-        self.start_check(work, self._show_report)
+        self.start_check(work, lambda report: self._show_report(report, copy_root))
 
     def _show(self, *answer, **details) -> None:
         super()._show(*answer, **details)
         for button in (self.copy_button, self.cleanup_button):
             button.hide()  # until it is known that there is anything to copy or to clean up
 
-    def _show_report(self, report: CoverageReport) -> None:
-        copy_root = self.copies_in.value()
+    def _show_report(self, report: CoverageReport, copy_root: str) -> None:
+        """`copy_root` is what was asked for. Something else can be chosen by now."""
         self._cleanup = (report.folder.label, location(copy_root, "") if copy_root else "")
         self._copying = (report.folder.label, copy_root)
         self._show(

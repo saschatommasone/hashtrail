@@ -164,7 +164,8 @@ class CleanupPage(QWidget):
             menu.addAction(f"Keep all {len(neighbours):,} files in {where}", lambda: self._keep(neighbours))
 
     def _keep(self, files: Sequence[SuperfluousFile]) -> None:
-        self._show_plan(self._plan.without(files))
+        if self._plan is not None:  # while the menu was open, a scan can have ended: then the list is gone
+            self._show_plan(self._plan.without(files))
 
     # --- the script --------------------------------------------------------------------------
 
