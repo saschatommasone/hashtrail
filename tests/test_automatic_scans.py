@@ -25,10 +25,11 @@ from hashtrail.catalog.roots import (  # noqa: E402
     forget_root,
     list_roots,
     relocate_root,
+    rename_root,
     require_root,
     set_root_schedule,
 )
-from hashtrail.catalog.scans import list_scans  # noqa: E402
+from hashtrail.catalog.scans import finish_scan, list_scans, start_scan  # noqa: E402
 from hashtrail.gui import automatic_backups, automatic_scans, automatic_scans_bar, main_window, scan_runner  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.pages import roots_page  # noqa: E402
@@ -37,6 +38,7 @@ from hashtrail.importing.manifest import import_manifests  # noqa: E402
 from hashtrail.remote import connection  # noqa: E402
 from hashtrail.scan import scanner  # noqa: E402
 from hashtrail.settings import notification_file_for  # noqa: E402
+from hashtrail.timestamps import utc_now  # noqa: E402
 
 from helpers import let_days_pass, scan_tree, sha256, write_files  # noqa: E402
 
@@ -49,7 +51,7 @@ def no_dialogs(monkeypatch):
         monkeypatch.setattr(QMessageBox, kind, lambda parent, title, text: shown.append(text))
     monkeypatch.setattr(QMessageBox, "exec", lambda box: shown.append(box.text()))
     monkeypatch.setattr(QDialog, "exec", lambda dialog: shown.append(dialog.windowTitle()))
-    yield
+    yield shown
     assert not shown
 
 
@@ -248,6 +250,93 @@ def test_another_program_that_scans_is_no_problem(window, tmp_path):
     window.roots_page.automatic_scans._not_before.clear()  # an hour later
     look(window)
     assert scans_of(window, "one") == ["complete"] * 2
+
+
+@pytest.fixture
+def nothing_due(window):
+    """Else, the next look would scan something, and the pages would be refreshed because of that."""
+    with window.session.catalog() as db:
+        for name in ("one", "two"):
+            set_root_schedule(db, require_root(db, name), None)
+    window.session.catalog_changed.emit()
+    look(window)
+
+
+def states_shown(window) -> dict[str, str]:
+    """The last column of the page "Roots", for every root."""
+    table = window.roots_page.table
+    return {table.item(row, 0).text(): table.item(row, table.columnCount() - 1).text() for row in range(table.rowCount())}
+
+
+@pytest.fixture
+def other_program(window, tmp_path, nothing_due):
+    """It is scanning "one" right now, e.g. the background job. The result is a function that ends this scan."""
+    db = open_catalog(tmp_path / "catalog.db")
+    lock = catalog_lock(db)
+    lock.__enter__()
+    scan_id = start_scan(db, require_root(db, "one").id, "", "scan", "one", utc_now())
+
+    def ends(status: str) -> None:
+        if status != "killed":
+            finish_scan(db, scan_id, status, {})
+        lock.__exit__(None, None, None)
+
+    yield ends
+    db.close()
+
+
+@pytest.mark.parametrize(
+    "status, state", [("complete", ""), ("aborted", "last scan not finished"), ("killed", "last scan not finished")]
+)
+def test_end_of_a_scan_in_another_program_is_noticed(window, no_dialogs, other_program, status, state):
+    """Also if the pages were refreshed in the middle of it, because the user has tried something."""
+    window.roots_page.table.select_key("one")
+    window.roots_page.scan_button.click()
+    wait_for_quiet(window)
+    assert "Another scan or import is using this catalog" in card_text(window) + "".join(no_dialogs)
+    no_dialogs.clear()
+    assert states_shown(window)["one"] == "being scanned right now"
+    other_program(status)
+    look(window)
+    assert states_shown(window)["one"] == state
+
+
+def test_window_that_was_opened_during_a_scan_notices_its_end(window, tmp_path, other_program):
+    second_window = MainWindow(tmp_path / "catalog.db")
+    try:
+        wait_for_quiet(second_window)
+        assert states_shown(second_window)["one"] == "being scanned right now"
+        other_program("complete")
+        look(second_window)
+        assert states_shown(second_window)["one"] == ""
+    finally:
+        second_window.session.stop_all_jobs()
+        second_window.close()
+
+
+def test_changes_of_a_root_by_another_program_are_noticed(window, tmp_path, nothing_due):
+    db = open_catalog(tmp_path / "catalog.db")
+    rename_root(db, require_root(db, "one"), "photos")
+    db.close()
+    look(window)
+    assert states_shown(window) == {"photos": "", "two": ""}
+
+
+def test_answers_do_not_disappear_without_a_reason(window, tmp_path, nothing_due):
+    """Every refresh drops the answers on some pages. After a scan in this window, there is one, and no second one a minute later."""
+    new_window, refreshed = MainWindow(tmp_path / "catalog.db"), []
+    new_window.session.catalog_changed.connect(lambda: refreshed.append(1))
+    try:
+        look(new_window)
+        assert refreshed == []
+        new_window.roots_page.scans.run([ScanRequest(str(tmp_path / "one"))])
+        wait_for_quiet(new_window)
+        look(new_window)
+        look(new_window)
+        assert refreshed == [1]
+    finally:
+        new_window.session.stop_all_jobs()
+        new_window.close()
 
 
 def test_running_scan_or_import_is_not_disturbed(window):

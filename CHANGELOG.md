@@ -46,6 +46,8 @@ Fixed:
 - "Duplicates" and "Similar folders" (`hashtrail dupes` and `dirs`) warn you if two roots look like one and the same folder, e.g. a share that is connected
   twice, or a folder that was moved and has left a link in its old place. Before, only the first scan of the second one said so, and after that, everything
   in there looked like a copy that can go.
+- If something else has scanned a root while the window was open, e.g. a scan in the Terminal or in the background, the window sometimes went on showing what
+  was in the catalog in the middle of that scan. Now it always notices the end of such a scan within a minute, and also if a root was changed.
 - An address such as `ssh://@-…/photos` was taken for an option of the program `ssh`.
 - Folders whose path isn't valid UTF-8, as on some old disks and NAS boxes, led to an unexpected error. If they are below a scanned folder, they can be scanned
   on their own now, too. Only the folder of a root itself can't have such a path, and hashtrail explains that.

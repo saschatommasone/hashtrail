@@ -6,7 +6,9 @@ from datetime import date, datetime, timedelta
 import structlog
 from PyQt6.QtCore import QObject, QTimer
 
+from hashtrail.catalog.lock import is_locked
 from hashtrail.catalog.roots import Root
+from hashtrail.errors import HashtrailError
 from hashtrail.gui.scan_runner import ScanRequest, ScanRunner
 from hashtrail.gui.session import Session
 from hashtrail.scan.scanner import roots_to_scan_again
@@ -25,7 +27,7 @@ class AutomaticScans(QObject):
     That is only done for the catalog that the window was opened with. Other catalogs are opened to look at
     them, e.g. a copy from before a root was removed, and must stay as they are.
 
-    When it looks, it also notices if another program has scanned something, e.g. the background job.
+    When it looks, it also notices if another program has changed something, e.g. if the background job has scanned a root.
     """
 
     def __init__(self, session: Session, scans: ScanRunner):
@@ -35,9 +37,10 @@ class AutomaticScans(QObject):
         self._is_looking = False
         self._not_before: dict[str, datetime] = {}  # name of a root -> when it may be tried again
         self._stopped_on: date | None = None  # the day on which the user has stopped a scan
-        self._scans_seen: tuple | None = None  # see _scans_in; None: they were changed here, so that's no news
+        # What the pages show (see _state_of): they are made after this, and refreshed after `_remember_state`.
+        self._state_shown = self._current_state()
         scans.card.cancel_requested.connect(self._user_wants_quiet)
-        session.catalog_changed.connect(self._changed_here)
+        session.catalog_changed.connect(self._remember_state)
 
         self._timer = QTimer(self)
         self._timer.setInterval(LOOK_EVERY_MS)
@@ -69,7 +72,7 @@ class AutomaticScans(QObject):
         catalog = self._session.catalog_path
 
         def work(db, report_progress, should_stop) -> tuple[list[Root], tuple]:  # runs in the background
-            return roots_to_scan_again(db, only_due=True).connected, _scans_in(db)
+            return roots_to_scan_again(db, only_due=True).connected, _state_of(db)
 
         def finish(result: tuple[list[Root], tuple] | None) -> None:
             self._is_looking = False
@@ -80,15 +83,25 @@ class AutomaticScans(QObject):
             work, on_success=finish, on_failure=lambda error: finish(None)  # the next look will tell
         )
 
-    def _looked(self, due_roots: list[Root], scans: tuple) -> None:
-        if self._scans_seen not in (None, scans):
-            self._session.catalog_changed.emit()  # another program has scanned: show that
-        self._scans_seen = scans
+    def _looked(self, due_roots: list[Root], state: tuple) -> None:
+        if state != self._state_shown:
+            self._session.catalog_changed.emit()  # that was another program: show what it has done
         if not self._session.shows_other_catalog() and self._stopped_on != date.today():
             self._scan(due_roots)
 
-    def _changed_here(self) -> None:
-        self._scans_seen = None
+    def _remember_state(self) -> None:
+        """All pages are refreshed right after this. So what is there now is no news anymore, but whatever comes later is.
+
+        For example, the end of a scan that another program is in the middle of.
+        """
+        self._state_shown = self._current_state()
+
+    def _current_state(self) -> tuple | None:
+        try:
+            with self._session.catalog() as db:
+                return _state_of(db)
+        except (HashtrailError, sqlite3.Error):  # e.g. somebody has moved it away: the pages say so
+            return None
 
     def _scan(self, due_roots: list[Root]) -> None:
         now = datetime.now()
@@ -105,6 +118,9 @@ class AutomaticScans(QObject):
         self._stopped_on = date.today()
 
 
-def _scans_in(db: sqlite3.Connection) -> tuple:
-    """Something that is different after every scan, and while one is running."""
-    return tuple(db.execute("SELECT MAX(id), COUNT(*), SUM(status = 'running') FROM scan").fetchone())
+def _state_of(db: sqlite3.Connection) -> tuple:
+    """Something that is different after every scan, while one is running, and if anything about a root was changed."""
+    highest_id, count, running = db.execute("SELECT MAX(id), COUNT(*), SUM(status = 'running') FROM scan").fetchone()
+    is_somebody_scanning = bool(running) and is_locked(db)  # if not, that program was killed (see root_summaries)
+    roots = db.execute("SELECT id, name, path, host, excludes, schedule FROM root ORDER BY id")
+    return highest_id, count, running, is_somebody_scanning, *map(tuple, roots)
