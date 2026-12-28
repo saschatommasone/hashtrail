@@ -63,7 +63,9 @@ wants to read one of them for the first time, macOS asks whether "hashtrail" may
 
 - **You said no, or a folder can't be read:** allow it in System Settings > Privacy & Security > Files and Folders.
   For a whole disk or your whole home folder, "Full Disk Access" is better.
-- **A machine in your own network can't be reached over SSH:** allow it under "Local Network", in the same place.
+- **A machine in your own network can't be reached over SSH:** allow it under "Local Network", in the same place. (If
+  hashtrail says "Permission denied", the machine was reached, but
+  [didn't accept your key](other-machines.md#ssh-works-in-the-terminal-but-hashtrail-says-permission-denied).)
 - **After an update**, macOS may ask again, because it can't tell that the new app is from the same developer. If a
   folder can't be read although hashtrail is switched on in the settings, remove it from the list there with "–", and
   add it again.

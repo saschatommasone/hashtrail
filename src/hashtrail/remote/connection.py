@@ -49,6 +49,9 @@ TIMEOUT_OPTIONS = ("-o", "ConnectTimeout=20", "-o", "ServerAliveInterval=15", "-
 SECONDS_TO_WAIT_FOR_END = 5
 CHECK_FOR_STOP_EVERY_SECONDS = 0.2
 
+# What ssh says if the other machine accepted no key, e.g. "me@nas: Permission denied (publickey,password)."
+KEY_REFUSED = "Permission denied ("
+
 _CONNECTION_LOST = object()  # put into the queues when the helper's output ends
 
 
@@ -291,6 +294,13 @@ class RemoteConnection:
             hint = f"Check that this works in a terminal: {command}"
             if self._error_output is not None:
                 hint += " (without asking for a password, so with an SSH key)"
+            if KEY_REFUSED in said:
+                # A setting such as SSH_AUTH_SOCK in ~/.zshrc isn't known to an app, nor to a job in the background.
+                hint += (
+                    ". If it does, your key probably comes from an SSH agent that only the terminal knows, such as gpg-agent. "
+                    "Then set IdentityAgent for this machine in ~/.ssh/config: see “Folders on other machines” in the "
+                    "documentation of hashtrail."
+                )
             return HashtrailError(f"Can't connect to {machine} over SSH.{said} {hint}")
         if exit_code == 127:
             return HashtrailError(f"python3 was not found on {machine}. It is needed there to read the files.{said}")

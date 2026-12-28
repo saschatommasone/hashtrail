@@ -147,7 +147,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - Real disks (images) with APFS, case-sensitive APFS, HFS+, exFAT and FAT: mounted again, unplugged in the middle of a scan, cloned and damaged. Photos that
   were restored in another order: FAT and exFAT then really give them each other's inode numbers. A root that was extended beyond its disk. A catalog on a
   disk that got full: during a scan, when a root was removed, and when the catalog was upgraded.
-- SSH with a real server on the same Mac: odd names, verify, a lost connection, a disk that was unplugged there, extending a root.
+- SSH with a real server on the same Mac: odd names, verify, a lost connection, a disk that was unplugged there, extending a root. A key that only an SSH
+  agent has (`ssh-agent`, not gpg-agent): refused without `IdentityAgent`, accepted with it.
 - 1,700 programs that were killed at random moments, during scans (also with a closed window), upgrades of the catalog, and removals of a root. Ten scans at
   the same time.
 - Catalogs made by all older versions (formats 1 to 4), also while such a version was still scanning.

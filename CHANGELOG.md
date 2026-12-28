@@ -6,6 +6,9 @@
   after a first scan. Without the tick, scans still leave these files alone.
 - The page "Duplicates" says how many empty files it doesn't count. Before, a folder with 15 files and its copy had only 14 "contents that exist more than
   once" if one of the files was empty, and nothing said why.
+- If another machine doesn't accept your SSH key although `ssh` works in the terminal, the message says why that can be: the key comes from an SSH agent
+  that only the terminal knows, such as gpg-agent. Before, it only said that `ssh` has to work in a terminal. See
+  [what to do then](docs/other-machines.md#ssh-works-in-the-terminal-but-hashtrail-says-permission-denied).
 
 ## 1.1.0
 

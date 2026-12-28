@@ -138,6 +138,25 @@ def test_without_a_terminal_the_message_of_ssh_is_part_of_the_error(monkeypatch)
         RemoteConnection(parse_ssh_address("ssh://nas/x"), SshSettings(has_terminal=False))
 
 
+def test_refused_key_that_the_terminal_gets_from_an_agent_is_explained(monkeypatch):
+    # An app that was started from the Finder doesn't know the agent that ~/.zshrc names. Before, the message only said that
+    # ssh has to work in a terminal, and there it did.
+    def message(ssh_says: str, has_terminal: bool = False) -> str:
+        fake_ssh(monkeypatch, f"echo '{ssh_says}' >&2; exit 255")
+        with pytest.raises(HashtrailError) as caught:
+            RemoteConnection(parse_ssh_address("ssh://me@nas/x"), SshSettings(has_terminal=has_terminal))
+        return caught.value.message
+
+    refused = "me@nas: Permission denied (publickey,password)."
+    explained = message(refused)
+    assert refused in explained and "terminal: ssh me@nas (without asking for a password" in explained
+    assert "SSH agent" in explained and "IdentityAgent" in explained and "~/.ssh/config" in explained
+    # Another reason has nothing to do with keys. And on the command line, ssh knows everything that the terminal knows.
+    for other_reason in ("ssh: connect to host nas port 22: No route to host", "Host key verification failed."):
+        assert other_reason in message(other_reason) and "agent" not in message(other_reason)
+    assert "agent" not in message(refused, has_terminal=True)
+
+
 def test_ssh_gives_up_if_the_other_machine_is_gone_and_never_asks_without_terminal(monkeypatch):
     command = connection.ssh_command(parse_ssh_address("ssh://nas/x"), "run this", ("-i", "my-key"))
     assert command[:3] == ["ssh", "-i", "my-key"] and command[-2:] == ["nas", "run this"]
