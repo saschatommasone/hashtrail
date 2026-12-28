@@ -84,6 +84,19 @@ def test_names_that_are_taken(db, tmp_path):
     assert any("1 file is in" in remark and "already" in remark for remark in made.remarks)
 
 
+@pytest.mark.parametrize("root_name", ["old/usb", "line\nbreak", "ü" * 200])
+def test_name_of_a_root_that_no_file_can_have(db, tmp_path, root_name):
+    long_name = "ä" * 120 + ".jpg"
+    write_files(tmp_path / "usb", {"a": "mine", long_name: "mine, too"})
+    scan_tree(db, tmp_path / "usb", root_name)
+    write_files(tmp_path / "nas", {"a": "other", long_name: "another one"})
+    made = plan_copying(db, require_root(db, root_name), "", tmp_path / "nas")
+    save_script(made, tmp_path / "copy.sh")
+    assert "2 copied" in run(tmp_path / "copy.sh").stdout
+    contents = list(files_in(tmp_path / "nas").values())
+    assert sorted(contents) == sorted([b"mine", b"other", b"mine, too", b"another one"])
+
+
 def test_names_that_only_differ_in_case(db, tmp_path):
     scan(db, tmp_path, usb={"x/a.jpg": "1", "X2/A.JPG": "2"}, nas={})
     # Such names can come from a disk that tells them apart. Here, both files are made to want the same place.

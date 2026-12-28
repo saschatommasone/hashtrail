@@ -29,10 +29,12 @@ from hashtrail.mounted_disks import are_different_disks
 from hashtrail.paths import comparable, join
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk, root_containing
-from hashtrail.shell_scripts import fits_into_script
+from hashtrail.shell_scripts import fits_into_script, for_comment
 from hashtrail.units import format_size, plural
 
 BLOCK_SIZE = 1024 * 1024
+LONGEST_NAME = 255  # bytes, on most disks
+LONGEST_ORIGIN = 40  # characters of the root's name that get into the name of a copy
 
 
 @dataclass(frozen=True)
@@ -169,18 +171,27 @@ def _are_probably_one_folder(one: Path, other: Path) -> bool:
         return False
 
 
+def _name_with(addition: str, file: Path) -> str:
+    """The name of the file with something added before its ending. If that is too long for a disk, the name is shortened."""
+    stem = file.stem
+    while addition and len(stem) > 1 and len(os.fsencode(f"{stem}{addition}{file.suffix}")) > LONGEST_NAME:
+        stem = stem[:-1]
+    return f"{stem}{addition}{file.suffix}"
+
+
 class _Names:
     """Finds places for copies, so that no other file is in the way, and no two copies get the same name."""
 
     def __init__(self, target: Path, root_name: str, should_stop: Callable[[], bool]):
-        self._target, self._root_name, self._should_stop = target, root_name, should_stop
+        self._target, self._should_stop = target, should_stop
+        self._origin = for_comment(root_name).replace("/", "-")[:LONGEST_ORIGIN]  # a root can be called "old/usb", but no file
         self._taken: set[str] = set()
 
     def find_free_one(self, source: Path, wanted: Path) -> Path | None:
         """The wanted place in the target folder, or a similar one. None if the file is there already."""
         for number in range(1, 10_000):
-            suffix = "" if number == 1 else f" (from {self._root_name}{f' {number - 1}' if number > 2 else ''})"
-            place = self._target / wanted.with_name(f"{wanted.stem}{suffix}{wanted.suffix}")
+            addition = "" if number == 1 else f" (from {self._origin}{f' {number - 1}' if number > 2 else ''})"
+            place = self._target / wanted.with_name(_name_with(addition, wanted))
             if os.path.lexists(place):
                 if place.is_file() and not place.is_symlink() and self._is_same(source, place):
                     return None
