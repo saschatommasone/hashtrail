@@ -250,17 +250,20 @@ def test_programs_get_everything(lists_of_230, tmp_path):
         "find": ["find", "txt"],
         "diff": ["diff", "usb"],
         "damaged": ["damaged"],
+        "discard": ["discard", "--show", "1"],
     }
 
     def rows(command: str, *options) -> int:
         return len(json.loads(run_cli(catalog, *commands[command], "-f", "json", *options).stdout))
 
-    for command in list(commands)[:-1]:
+    for command in list(commands)[:-2]:
         assert rows(command) >= 230 and rows(command, "--limit", "3") in (3, 6), command  # `dupes` has two rows for each content
         assert rows(command, "--limit", "0") == rows(command)
     assert rows("dupes", "--by-folder") == 2 and rows("dupes", "--by-folder", "--limit", "1") == 1
     run_cli(catalog, "scan", tmp_path / "nas", "--verify")
-    assert rows("damaged") == 230 and rows("damaged", "--limit", "3") == 3
+    run_cli(catalog, "discard", "usb:only")
+    for command in ("damaged", "discard"):
+        assert rows(command) == 230 and rows(command, "--limit", "3") == 3
     # Whoever adds a command with a list that can be cut off has to add it here, too.
     with_limit = {command.name or command.callback.__name__ for command in app.registered_commands if "limit" in inspect.signature(command.callback).parameters}
     assert with_limit == commands.keys()

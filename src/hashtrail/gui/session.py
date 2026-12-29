@@ -34,6 +34,8 @@ class Session(QObject):
 
     catalog_changed = pyqtSignal()
     collecting_changed = pyqtSignal()
+    # The user says that a file or folder (ROOT:PATH) was discarded on purpose. Here, because the menu of every file has that. "": they say which one.
+    discarding_wanted = pyqtSignal(str)
 
     def __init__(self, catalog_path: Path):
         super().__init__()

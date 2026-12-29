@@ -137,6 +137,9 @@ it didn't work. Click it to see all backups, to make one now, to go back to one,
   "Backup check". (Or: `hashtrail wanted usb on`.)
 - **Where is that disk?** Right-click a root, "Note, e.g. where its disk is…", and write "the blue one, in the drawer". It is shown whenever this disk is needed, but
   isn't connected: when you find a file on it, or when copies on it would have to be looked at. (Or: `hashtrail note usb "the blue one, in the drawer"`.)
+- **Thrown away on purpose?** Right-click a file or folder in any list, "Discarded on purpose…", or click that button on the tab "Lost files". Then "Lost files" doesn't
+  list it anymore, and no check asks for a copy of it. The menu "Roots", "Discarded on purpose…", shows what was marked, and takes marks back. See
+  [Discarded on purpose](cleaning-up.md#discarded-on-purpose).
 - In all lists, files and folders are written as `ROOT:PATH`, with the name of the root in bold: so you see at once on which disk they are.
 - Right-click a row to see it in the Finder, copy its path, and more. Click on a heading to sort.
 - ⌘N adds a folder, ⌘R scans the selected root again, ⇧⌘R scans all, ⌘1–⌘9 and ⌘0 switch between the pages, ⌘B shows the backups of the

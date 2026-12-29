@@ -48,6 +48,7 @@ from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.analysis.synced_folders import SyncedFolders, is_link_to_document
 from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment, catalog_file
+from hashtrail.catalog.discards import discarded_hashes, list_discards
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
 from hashtrail.catalog.lookalikes import (
     MAX_TIME_DIFFERENCE_NS,
@@ -113,6 +114,8 @@ class CoverageReport:
     doubtful_count: int = 0
     only_because_named: list[str] = field(default_factory=list)
 
+    # Files that exist nowhere else, but the user has said before that this content was discarded on purpose. The note says when.
+    discarded: list[FileInfo] = field(default_factory=list)
     # Files that only have copies in other folders that could go as well, as the user has heard before: how many, and which folders (labels).
     either_or_count: int = 0
     either_or: list[str] = field(default_factory=list)
@@ -153,7 +156,7 @@ class CoverageReport:
     def was_checked_completely(self) -> bool:
         """True if the folder and all copies were looked at just now, not only in the catalog, and are certainly copies."""
         was_seen = self.checked_now and all(place.checked_now for place in self.copy_places)
-        return was_seen and not (self.only_because_named or self.maybe_changed or self.maybe_synced or self.either_or)
+        return was_seen and not (self.only_because_named or self.maybe_changed or self.maybe_synced or self.either_or or self.discarded)
 
     @property
     def tone(self) -> str:
@@ -182,6 +185,9 @@ class CoverageReport:
             return f"Don't delete {self.folder.label} yet: some of its files aren't in the catalog."
         if self.unreadable:
             return f"Don't delete {self.folder.label} yet: some of its files can't be read."
+        if self.discarded and not self.copy_places:
+            when, count = "" if self.checked_now else "According to the last scans, ", plural(len(self.discarded), "file")
+            return f"{when}{'n' if when else 'N'}othing in {self.folder.label} exists anywhere else, but you have discarded all of it on purpose ({count}, {format_size(self.total_bytes)})."
         if not self.copy_places:
             when = "" if self.checked_now else "According to the last scans, "
             return f"{when}{'t' if when else 'T'}here are only empty files in {folder}."
@@ -194,6 +200,10 @@ class CoverageReport:
             return describe_either_or(self.folder.label, self.either_or, self.either_or_count)
         if self.maybe_synced:
             return f"Everything in {folder} also exists somewhere else, but maybe not for long!"
+        if self.discarded:
+            when = "" if self.checked_now and all(place.checked_now for place in self.copy_places) else "According to the last scans, "
+            count = len(self.discarded)
+            return f"{when}{'e' if when else 'E'}verything in {folder} also exists somewhere else, apart from {plural(count, 'file')} that you have discarded on purpose."
         if self.was_checked_completely:
             return f"Everything in {folder} also exists somewhere else."
         return f"According to the last scans, everything in {folder} also exists somewhere else."
@@ -222,6 +232,12 @@ class CoverageReport:
     def doubts(self) -> list[str]:
         """What nobody can say, or only the user."""
         remarks = [*self.maybe_synced, *self.maybe_changed]
+        if self.discarded:
+            first, count = self.discarded[0], len(self.discarded)
+            remarks.append(
+                f"{plural(count, 'file')} ({format_size(sum(file.size or 0 for file in self.discarded))}) {'exists' if count == 1 else 'exist'} nowhere else, but you have "
+                f"discarded {'it' if count == 1 else 'them'} on purpose, e.g. {first.location.label} ({first.note})."
+            )
         not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now and not place.is_imported]
         if not_seen_now and not self.catalog_only:
             remarks.append(
@@ -366,6 +382,7 @@ def _find_copies(
 ) -> None:
     """Look for a copy of each file, and note in the report what was found."""
     copies_by_place: dict[str, list[Copy]] = defaultdict(list)
+    discarded, marks = discarded_hashes(copy_finder.db), {mark.id: mark.label for mark in list_discards(copy_finder.db)}
     for folder_path, files in files_by_folder.items():
         for file in files.values():
             if should_stop():
@@ -383,6 +400,8 @@ def _find_copies(
             copy, why_not = copy_finder.find_copy(file, where)
             if copy is not None:
                 copies_by_place[copy.root.name].append(copy)
+            elif file.sha256 in discarded:
+                report.discarded.append(FileInfo(where, file.size, marks[discarded[file.sha256]]))
             else:
                 report.uncovered.append(FileInfo(where, file.size, why_not))
 
@@ -502,7 +521,7 @@ class _CopyFinder:
         self._synced: Counter[tuple[str, str]] = Counter()  # (root, cloud): files that only have a copy in the same place of that cloud
         self._could_go = could_go
         self.either_or_count, self.either_or = 0, set[str]()  # see CoverageReport
-        self._db, self.touched = db, touched
+        self.db, self.touched = db, touched
         self._root = root
         self._only_named_roots = bool(copy_roots)
         roots = [other for other in [require_root(db, name) for name in copy_roots] or list_roots(db) if other.name not in without_roots]
@@ -592,9 +611,9 @@ class _CopyFinder:
     def describe_place(self, copies: Sequence[Copy]) -> CopyPlace:
         """The root that holds these copies."""
         root = copies[0].root
-        scans = complete_scans(self._db, root.id)
+        scans = complete_scans(self.db, root.id)
         verifies = [scan for scan in scans if scan.is_verify]
-        parts_in_doubt = unfinished_parts(self._db, root.id)
+        parts_in_doubt = unfinished_parts(self.db, root.id)
         is_connected_now = root.name in self._connected
 
         def last_seen(copy: Copy) -> str:
@@ -715,7 +734,7 @@ class _CopyFinder:
             content_in_folder = "SELECT value AS content_id FROM json_each(:contents)"
         roots_by_id = {other.id: other for other in self._roots.values()}
         root_filter, root_params = named_list("copy_root", list(roots_by_id))
-        rows = self._db.execute(
+        rows = self.db.execute(
             f"""
             WITH content_in_folder AS ({content_in_folder})
             SELECT copy.id, copy.content_id, f.root_id, f.path AS folder, copy.name, c.size, copy.mtime_ns, copy.inode,

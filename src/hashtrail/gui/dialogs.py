@@ -105,6 +105,7 @@ def add_place_actions(menu: QMenu, parent: QWidget, session: Session, place: Loc
     """The entries that every menu of a file or folder has."""
     menu.addAction(f"Show in {file_manager_name()}", lambda: show_place(parent, session, place))
     menu.addAction("Copy path", lambda: QApplication.clipboard().setText(str(place.disk_path)))
+    menu.addAction("Discarded on purpose…", lambda: session.discarding_wanted.emit(place.label))
 
 
 # --- lists ---------------------------------------------------------------------------------

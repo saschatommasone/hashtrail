@@ -141,6 +141,36 @@ scan on the page "History". (On the command line: `hashtrail rebuild usb:Photos`
 - **Each new file is checked by its hash.** If a copy has another content by now, no file is made of it.
 - The files get the names, folders and dates that they had. Tags, comments and empty folders don't come back: hashtrail doesn't know them.
 
+## Discarded on purpose
+
+If you have thrown something away on purpose, say so once, and nobody has to miss it anymore. In the window: right-click a file or folder in any list, "Discarded on purpose…", or click that button on the
+tab "Lost files". On the command line:
+
+```bash
+hashtrail discard usb:Old/2019 --note "all blurred"   # a folder or file, also if it is gone already
+hashtrail discard 9f86d081                            # or a content, by its hash
+hashtrail discard                                     # what was discarded so far
+hashtrail discard --undo 3                            # take a mark back
+```
+
+- **hashtrail remembers the contents, not the folder.** So it recognises them wherever they turn up again: on an old disk, under other names, or mixed with other files. (One hash for a whole
+  folder would be another one as soon as a single file is missing or new.)
+- **Only what exists nowhere else is marked.** If you throw away an old backup, most of its photos are also in your sorted folder, and those you still want. If they were marked, too, nobody
+  would tell you when the last copy of one gets lost. To mark them nevertheless, tick "also what still exists somewhere else" (`--also-copies`). A hash is always marked.
+- Of what is gone, only what was seen in that folder last belongs to it.
+- hashtrail deletes nothing. The list of marks says how much of it is still there.
+
+What changes:
+
+- "Lost files" doesn't list these contents anymore, and says how many that are.
+- "Can I delete a folder?" and "Retire this disk…" don't ask for a copy of them, and "Copy these first…" doesn't copy them. But the answer is never green because of that, and says which files it is about
+  (exit code 3).
+- "Files without backup" and "If a disk dies" don't count them, and say so.
+- "Where else is this file?" says when you have discarded it.
+
+A mark stays if you remove the root, and one that you take back stays in the history. On a memory card that isn't in the catalog, hashtrail only reads files whose size it knows. So it can't recognise a
+content there of which it only knows the hash.
+
 ## If the catalog itself is in the folder
 
 The catalog, the log, and the backups next to them are in `.hashtrail` in your home folder, unless you chose another place. Scans skip them. If they are in a
@@ -185,6 +215,7 @@ The window shows it in color, the command line also by its [exit code](command-l
 |---|---|
 | "Everything in … also exists somewhere else." (green) | The folder and all copies were looked at just now. |
 | "Either … can go or …, but not both", or "Delete only one of these: …" (not green) | The only copies are in a folder that you have checked before, and that could go as well. |
+| "… apart from … that you have discarded on purpose." (not green) | These files exist nowhere else, but you have [said before](#discarded-on-purpose) that you don't need them. |
 | "… also exists somewhere else, but maybe not for long!" (not green) | The only copies are in the same place of the same cloud on another computer, e.g. in Dropbox. |
 | "According to the last scans, …" (not green) | Some copies can't be looked at right now: their disk isn't connected, or they are on another machine. They may be gone. If the disk only has another name now, they may even be the files you are about to delete; the answer mentions that. |
 | "Don't delete …" (red) | Some files have no copy, are new or changed since the last scan, can't be read, or are skipped because of your own patterns. (The usual clutter such as thumbnails and `.DS_Store` is not reported.) Or the folder can't be looked at right now, and no scan has ever seen all of it. |

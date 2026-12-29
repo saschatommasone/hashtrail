@@ -68,6 +68,7 @@ def test_note_is_shown_when_the_disk_is_needed(db, tmp_path, usb):
 def test_catalog_of_an_older_version(db, tmp_path, usb):
     db.commit()
     with sqlite3.connect(tmp_path / "catalog.db") as older:
+        older.executescript("DROP TABLE discarded_content; DROP TABLE discard;")
         older.executescript("ALTER TABLE root DROP COLUMN note; ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 5;")
     older.close()
     upgraded = open_catalog(tmp_path / "catalog.db")

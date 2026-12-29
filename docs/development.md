@@ -66,6 +66,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/outside.py` | reading a folder that isn't in the catalog, e.g. a memory card, so that `coverage.py` can check it |
 | `analysis/rebuilding.py`, `rebuild_script.py` | bringing back a folder as it was after an earlier scan, and the script for that |
 | `analysis/damage.py`, `repair_script.py` | damaged files, and the script that replaces them by intact copies |
+| `catalog/discards.py`, `analysis/discarding.py` | what was discarded on purpose: the marks in the catalog, and what a new one would stand for |
 | `analysis/heaps.py` | the hint which of two similar folders to clean up: the one that isn't sorted |
 | `analysis/coverage.py` | can this folder be deleted? |
 | `analysis/cleanup.py`, `cleanup_script.py` | which files of a folder could go because a copy stays, and writing a script for that |
@@ -98,6 +99,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 - [`test_green_answers.py`](../tests/test_green_answers.py) asks every question, not only whether a folder can go: is there a backup of everything, is anything lost, what if a disk
   dies, are two folders the same, are there damaged files? Before that, files can't be read anymore, are damaged silently, are in caches and clouds, scans are stopped, and disks unplugged.
   If an answer is good, and no doubt is mentioned, it must be true. A new kind of good news belongs in there, too.
+- [`test_discards.py`](../tests/test_discards.py) marks and takes back at random what was discarded on purpose. Every content that is gone is either listed as lost, or somebody has marked it.
 - [`test_one_moment.py`](../tests/test_one_moment.py) lets another program change the catalog in the middle of an answer. The answer must be about the moment
   before that or after it, never a mixture. Whoever asks the catalog several questions for one answer needs `@about_one_moment` (in `catalog/database.py`).
 - [`test_cleanup.py`](../tests/test_cleanup.py) runs the scripts for cleaning up after random changes, in every shell it finds, and checks that every

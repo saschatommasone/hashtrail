@@ -66,6 +66,8 @@ class RootToRetire:
             return f"{plural(self.missing, 'file')} ({format_size(self.missing_bytes)}) only here"
         if not self.report.is_covered:
             return "some files aren't in the catalog, or can't be read"
+        if self.report.discarded:
+            return f"all of it is on other disks, apart from {plural(len(self.report.discarded), 'file')} that you have discarded on purpose"
         return "all of it is on other disks" if self.tone == "good" else "all of it is on other disks, according to the last scans"
 
 
@@ -115,6 +117,11 @@ class RetirePlan:
             return f"{self.disk_name} can't go yet: the backups of hashtrail's catalog are on it. Choose another folder for them first."
         if self.either_or:
             return describe_either_or(self.disk_name, self.either_or, sum(root.report.either_or_count for root in self.roots if root.report))
+        discarded = sum(len(root.report.discarded) for root in self.roots if root.report)
+        if discarded:
+            places = [place for root in self.roots if root.report for place in root.report.copy_places]
+            when = "E" if self.was_looked_at and all(place.checked_now for place in places) else "According to the last scans, e"
+            return f"{when}verything that was scanned on {self.disk_name} is also on other disks, apart from {plural(discarded, 'file')} that you have discarded on purpose."
         if self.tone == "neutral":
             return f"According to the last scans, everything that was scanned on {self.disk_name} is also on other disks."
         return f"{self.disk_name} can go: everything on it is also on other disks."

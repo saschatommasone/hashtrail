@@ -345,6 +345,7 @@ def test_numbers_of_scans_go_on_after_an_upgrade(db, tmp_path):
     write_files(tmp_path / "data", {"a.txt": "a"})
     for _ in range(3):
         scan_tree(db, tmp_path / "data", "data")
+    db.executescript("DROP TABLE discarded_content; DROP TABLE discard;")
     db.executescript("DROP TABLE used_scan_ids; ALTER TABLE root DROP COLUMN note; ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 4;")
     upgraded = open_catalog(tmp_path / "catalog.db")
     root = require_root(upgraded, "data")

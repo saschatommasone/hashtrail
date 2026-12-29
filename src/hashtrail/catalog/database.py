@@ -175,7 +175,9 @@ def _refuse_foreign_file(db: sqlite3.Connection, path: Path) -> None:
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     except sqlite3.OperationalError as error:  # e.g. no permission to read it
         raise HashtrailError(f"The catalog {path} can't be opened: {error}.") from error
-    except sqlite3.DatabaseError:
+    except sqlite3.DatabaseError as error:
+        if error.sqlite_errorcode & 0xFF == sqlite3.SQLITE_CORRUPT:  # a database, but damaged. Then it helps to go back to a backup
+            raise
         raise HashtrailError(f"{path} is not a hashtrail catalog.") from None
     if tables and "file_version" not in tables:
         raise HashtrailError(f"{path} is a database of another program, not a hashtrail catalog.")

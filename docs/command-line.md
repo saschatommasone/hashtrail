@@ -31,6 +31,7 @@ hashtrail disks                                 # what if a disk dies: how much 
 hashtrail retire usb-disk                       # can this disk go, with all roots on it? And what has to be copied before?
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
+hashtrail discard usb:Old                       # that was on purpose: nobody has to miss it
 hashtrail rebuild usb:Photos                    # the former states of a folder, also of one that is gone
 hashtrail rebuild usb:Photos /Volumes/new -o rebuild.sh   # a script that brings it back, from copies on all disks
 hashtrail damaged                               # files that a verify has found damaged, and where intact copies are
@@ -78,7 +79,7 @@ Ctrl-C stops a scan in good order; everything read so far is kept. `-v` shows ev
 | Command | 0 | 1 | Other |
 |---|---|---|---|
 | all | done | an error, explained on stderr | 2: wrong options |
-| `covered` | every file has a copy that is there right now | a file has no copy, or nothing can be said about it | 3: every file has a copy, but only according to the last scans, or in a root that you have named (`--in`), and that is probably no real copy |
+| `covered` | every file has a copy that is there right now | a file has no copy, or nothing can be said about it | 3: every file has a copy, but only according to the last scans, or in a root that you have named (`--in`), and that is probably no real copy. Or you have discarded the others on purpose |
 | `retire` | everything on the disk is also on others, and was seen there right now | something is only there, or nothing can be said about it | 3: it is on others, but only according to the last scans |
 | `compare` | the same files in the same places | there are differences | 3: they seem to be the same, but there is a reason to doubt that ("But: …"), e.g. because both are probably one and the same folder |
 | `scan --verify` | every file was read and is unchanged, or was saved normally | a file is damaged, could not be read (also because it is only in the cloud), or disappeared during the scan. Or `--stop-after` has stopped it | 130: stopped with Ctrl-C |

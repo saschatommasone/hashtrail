@@ -63,7 +63,7 @@ def test_original_is_not_cleaned_up_because_of_its_backup(db, backed_up):
 def test_catalog_of_an_older_version(db, tmp_path, backed_up):
     db.commit()
     with sqlite3.connect(tmp_path / "catalog.db") as older:
-        older.executescript("ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 6;")
+        older.executescript("DROP TABLE discarded_content; DROP TABLE discard; ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 6;")
     older.close()
     upgraded = open_catalog(tmp_path / "catalog.db")
     assert not require_root(upgraded, "usb").is_backup and set_root_backup(upgraded, require_root(upgraded, "usb"), True).is_backup

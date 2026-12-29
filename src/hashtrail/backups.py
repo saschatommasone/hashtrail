@@ -39,6 +39,7 @@ from urllib.parse import quote
 import structlog
 
 from hashtrail.catalog.database import catalog_file, copy_into
+from hashtrail.catalog.discards import state_of_discards
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import disk_behind
 from hashtrail.remote.helper import folder_is_gone
@@ -75,17 +76,20 @@ _CLUTTER = re.compile(r"\.DS_Store|\._.*")  # what a Mac leaves in folders that 
 # changed, so they don't matter here, nor do the details of a file such as its inode number.
 _IS_THERE = {
     "scan": """
-        here.started_at = there.started_at AND here.kind = there.kind AND here.source = there.source
+        here.id = there.id AND here.started_at = there.started_at AND here.kind = there.kind AND here.source = there.source
         AND (there.finished_at IS NULL OR (here.finished_at = there.finished_at AND here.stats IS there.stats))
     """,
-    "content": "here.sha256 = there.sha256",
-    "folder": "here.root_id = there.root_id",
+    "content": "here.id = there.id AND here.sha256 = there.sha256",
+    "folder": "here.id = there.id AND here.root_id = there.root_id",
     "file_version": """
-        here.folder_id = there.folder_id AND here.name = there.name AND here.content_id = there.content_id
+        here.id = there.id AND here.folder_id = there.folder_id AND here.name = there.name AND here.content_id = there.content_id
         AND here.added_in_scan_id = there.added_in_scan_id
         AND (there.removed_in_scan_id IS NULL OR here.removed_in_scan_id = there.removed_in_scan_id)
     """,
+    "discard": "here.id = there.id AND here.discarded_at = there.discarded_at AND here.what = there.what",
+    "discarded_content": "here.discard_id = there.discard_id AND here.sha256 = there.sha256",
 }
+_NEW_SINCE_FORMAT_8 = {"discard", "discarded_content"}  # an older backup doesn't have these tables
 
 
 # --- what is remembered --------------------------------------------------------------------
@@ -241,10 +245,11 @@ def _is_last_one_gone(db: sqlite3.Connection, status: BackupStatus) -> bool:
 
 
 def _describe_content(db: sqlite3.Connection) -> str:
-    """A short text that is another one after every scan and import, and if anything about a root was changed."""
+    """A short text that is another one after every scan and import, and if anything about a root or about what was discarded was changed."""
     scans = db.execute("SELECT COUNT(*), MAX(id), COUNT(finished_at), MAX(finished_at) FROM scan").fetchone()
     roots = db.execute("SELECT * FROM root ORDER BY id").fetchall()
-    everything = json.dumps([list(scans), [list(root) for root in roots]])
+    discards = list(state_of_discards(db))
+    everything = json.dumps([list(scans), [list(root) for root in roots], *([discards] if any(discards) else [])])
     return hashlib.sha256(everything.encode()).hexdigest()[:16]
 
 
@@ -508,7 +513,7 @@ def _worth_keeping(backups: Sequence[Backup]) -> list[Backup]:
 def _has_everything(backup: Backup, other: Backup) -> bool:
     """True if nothing would be lost without `other`, because everything that is in it is in `backup`, too.
 
-    - Every scan, every version of a file, and every hash. The history of a root that was removed from the catalog is only
+    - Every scan, every version of a file, every hash, and every mark of what was discarded. The history of a root that was removed from the catalog is only
       in backups from before that. And if somebody has begun a new catalog, or has gone back to an old one, both have
       something that the other one doesn't have.
     - The whole log. If it was deleted, a new one was begun.
@@ -524,11 +529,14 @@ def _has_everything(backup: Backup, other: Backup) -> bool:
             return False
         with closing(sqlite3.connect(address_to_read(backup.catalog), uri=True)) as db:
             db.execute("ATTACH DATABASE ? AS other", (address_to_read(other.catalog),))
+            in_other = {name for (name,) in db.execute("SELECT name FROM other.sqlite_master WHERE type = 'table'")}
             for table, is_there in _IS_THERE.items():
+                if table in _NEW_SINCE_FORMAT_8 - in_other:
+                    continue
                 missing = db.execute(
                     f"""
                     SELECT 1 FROM other.{table} AS there
-                    WHERE NOT EXISTS (SELECT 1 FROM main.{table} AS here WHERE here.id = there.id AND {is_there})
+                    WHERE NOT EXISTS (SELECT 1 FROM main.{table} AS here WHERE {is_there})
                     LIMIT 1
                     """
                 ).fetchone()

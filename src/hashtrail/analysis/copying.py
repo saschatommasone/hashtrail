@@ -65,6 +65,7 @@ class CopyPlan:
     there_count: int = 0  # files that are in the target already, but no scan has seen that yet
     has_catalog: bool = False  # the catalog of hashtrail is in the folder
     is_certain: bool = True  # False: some copies can't be looked at right now, or are probably none
+    discarded_count: int = 0  # files that aren't copied, because the user has discarded them on purpose
 
     @property
     def total_bytes(self) -> int:
@@ -98,6 +99,8 @@ class CopyPlan:
             return f"Don't delete {folder}: the catalog of hashtrail is in it."
         if self.there_count:
             return f"Nothing more has to be copied from {folder}. But the copies only count when {self.target_root or self.target} was scanned."
+        if self.discarded_count:
+            return f"Nothing has to be copied from {folder}: what exists nowhere else, you have discarded on purpose ({plural(self.discarded_count, 'file')})."
         return f"Nothing has to be copied from {folder}{'' if self.is_certain else ', if the copies are still there'}."
 
 
@@ -189,6 +192,9 @@ def plan_copying(
         remarks.append(f"Both folders are on {disk_of_target.name if disk_of_target.is_machine else 'the same disk'}. If it breaks, both are gone.")
     if report.own_catalog:
         remarks.insert(0, f"The catalog of hashtrail, its log and its backups are in {place.label}, too. They aren't in this list.")
+    if report.discarded and files:
+        count = len(report.discarded)
+        remarks.append(f"{plural(count, 'file')} that you have discarded on purpose {'isn’t' if count == 1 else 'aren’t'} in the list, e.g. {report.discarded[0].location.label}.")
     remarks = [*report.only_because_named, *remarks]
     files.sort(key=lambda file: file.file.path)
     plan = CopyPlan(
@@ -202,6 +208,7 @@ def plan_copying(
         there_count,
         bool(report.own_catalog),
         report.was_checked_completely,
+        len(report.discarded),
     )
     free = shutil.disk_usage(target).free
     if free < plan.total_bytes:

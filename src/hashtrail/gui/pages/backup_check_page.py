@@ -297,7 +297,11 @@ class _LostFilesTab(_CheckTab):
         self.check_button = primary_button("Check")
         self.rebuild_button = QPushButton("Rebuild a folder…")
         self.rebuild_button.setToolTip("Bring back a folder as it was before, from copies of its files on all disks.")
-        controls = row_of(QLabel("Files lost from"), self.root_choice, self.include_changed, None, self.rebuild_button, self.check_button)
+        self.discard_button = QPushButton("Discarded on purpose…")
+        self.discard_button.setToolTip("Say that a file or folder was thrown away on purpose, so that it isn't listed here.")
+        controls = row_of(
+            QLabel("Files lost from"), self.root_choice, self.include_changed, None, self.discard_button, self.rebuild_button, self.check_button
+        )
         columns = [
             Column("location", "Last seen at"),
             Column("size", "Size", format_size, align_right=True),
@@ -306,6 +310,7 @@ class _LostFilesTab(_CheckTab):
         ]
         super().__init__(session, controls, DataTable(columns, stretch=["location"], places=["location"]))
         self.rebuild_button.clicked.connect(lambda: self.rebuilding_wanted.emit(self._folder_of_selected_file()))
+        self.discard_button.clicked.connect(lambda: session.discarding_wanted.emit(self._folder_of_selected_file()))
         self.check_button.clicked.connect(self.check)
 
     def _folder_of_selected_file(self) -> str:

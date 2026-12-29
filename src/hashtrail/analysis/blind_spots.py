@@ -14,6 +14,7 @@ from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, 
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.synced_folders import is_link_to_document
 from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.discards import discarded_content_ids
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
 from hashtrail.catalog.roots import Root, first_roots_on_same_disks, is_gone, list_roots, require_root
@@ -41,6 +42,7 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
         _doubtful_copies_in_named_roots(db, root, other_roots),
         _not_scanned_for_long(db, [root]),
         _copies_not_seen_for_long(db, root, others, other_roots),
+        _discarded_files(db, root, other_roots),
     )
 
 
@@ -296,6 +298,16 @@ def _links_to_documents(db: sqlite3.Connection, root: Root) -> str:
         f"{plural(len(links), 'file')} of {root.name} {'is only a link to a document that is' if len(links) == 1 else 'are only links to documents that are'} online, e.g. "
         f"{links[0].label}. A copy of such a file is no backup of the document. To have one, export it, e.g. as a PDF."
     )
+
+
+def _discarded_files(db: sqlite3.Connection, root: Root, other_roots: Sequence[str]) -> str:
+    """Files without a backup that aren't in the list, because the user has said that nobody needs them."""
+    if not discarded_content_ids(db):
+        return ""
+    count = len(files_without_copy_in_other_roots(db, root, other_roots, also_discarded=True)) - len(files_without_copy_in_other_roots(db, root, other_roots))
+    if not count:
+        return ""
+    return f"{plural(count, 'file')} of {root.name} {'has' if count == 1 else 'have'} no backup, but {'isn’t' if count == 1 else 'aren’t'} listed: you have discarded {'it' if count == 1 else 'them'} on purpose."
 
 
 def _files_never_read(db: sqlite3.Connection, root: Root) -> str:

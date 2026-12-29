@@ -33,7 +33,7 @@ from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noq
 from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.mounted_disks import DiskBehind  # noqa: E402
-from hashtrail.gui import app, dialogs, log_view, main_window, retire_dialog, scan_runner, session, widgets  # noqa: E402
+from hashtrail.gui import app, dialogs, discard_dialogs, log_view, main_window, retire_dialog, scan_runner, session, widgets  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.scan.scanner import scan_address  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
@@ -1269,6 +1269,76 @@ def test_window_remembers_which_folders_could_go(window, tmp_path, monkeypatch):
     assert ask("data:first") == ("neutral", "Delete only one of these: data:first, data:second, usb:/. Otherwise, 2 files can be gone!")
     window.session.open_other_catalog(tmp_path / "other.db", may_be_new=True)
     assert window.session.could_go == []
+
+
+def test_lost_files_are_discarded_on_purpose(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "data", {"old/x/1": "one", "old/2": "two", "old/copy": "other"})
+    scan_again(window)
+    shutil.rmtree(tmp_path / "data/old")
+    scan_again(window)
+    tab, dialog, marks = window.backup_check_page.lost_tab, window.discard_dialog, window.discards_dialog
+    window.show_page(window.backup_check_page)
+    window.backup_check_page.tabs.setCurrentWidget(tab)
+    tab.check()
+    wait_for_quiet(window)
+    assert sorted(column_texts(tab.table)) == ["data:old/2", "data:old/x/1"] and tab.verdict.property("tone") == "bad"
+    tab.table.selectRow(column_texts(tab.table).index("data:old/x/1"))
+    tab.discard_button.click()
+    wait_for_quiet(window)
+    assert dialog.what.text() == "data:old/x" and column_texts(dialog.table) == ["data:old/x/1"]
+    dialog.above_button.click()
+    wait_for_quiet(window)
+    assert dialog.what.text() == "data:old" and "2 contents (6 B) of data:old will count as discarded on purpose." in dialog.verdict.text()
+    dialog.what.setText("data:ol")  # what is shown isn't about that
+    assert not dialog.mark_button.isEnabled() and dialog.table.rowCount() == 0
+    dialog.what.setText("data:old")
+    dialog.look()
+    wait_for_quiet(window)
+    dialog.note.setText("blurred")
+    dialog.mark_button.click()
+    wait_for_quiet(window)
+    assert not dialog.isVisible() and "Please check again" in tab.verdict.text()
+    tab.check()
+    wait_for_quiet(window)
+    assert tab.table.rowCount() == 0 and tab.verdict.text() == "Nothing is lost, apart from what you have discarded on purpose."
+    assert "Not listed: 2 contents that you have discarded on purpose." in tab.remarks.text()
+    window.find_file_page.look_up(sha256("one").hex())
+    wait_for_quiet(window)
+    assert "data:old, “blurred”" in window.find_file_page.places_tab.doubts_label.text()
+    # All marks, and taking one back.
+    marks.ask()
+    wait_for_quiet(window)
+    assert column_titled(marks.marks, "What") == ["data:old"] and column_titled(marks.marks, "Note") == ["blurred"]
+    assert column_texts(marks.table) == ["data:old/2", "data:old/x/1"]
+    monkeypatch.setattr(discard_dialogs, "confirm", lambda *arguments: True)
+    marks.take_back_button.click()
+    wait_for_quiet(window)
+    assert marks.marks.rowCount() == 0 == marks.table.rowCount() and not marks.take_back_button.isEnabled()
+    marks.marking_wanted.emit("")
+    assert dialog.isVisible() and not marks.isVisible() and dialog.verdict.text() == "What was discarded on purpose?"
+    dialog.list_wanted.emit()
+    assert marks.isVisible() and not dialog.isVisible()
+    marks.close()
+
+
+def test_every_file_can_be_marked_as_discarded(window):
+    dialog = window.discard_dialog
+    window.find_file_page.look_up("data:d.txt")
+    wait_for_quiet(window)
+    menu = window.find_file_page.places_tab.places.row_menu(0)
+    next(action for action in menu.actions() if action.text() == "Discarded on purpose…").trigger()
+    wait_for_quiet(window)
+    assert dialog.what.text() == "data:d.txt" and dialog.mark_button.isEnabled() and "1 of them is still there" in dialog.remarks.text()
+    dialog.ask("data:a.txt")  # it has a copy
+    wait_for_quiet(window)
+    assert not dialog.mark_button.isEnabled() and "There is nothing to mark" in dialog.verdict.text()
+    dialog.also_copies.click()
+    wait_for_quiet(window)
+    assert dialog.mark_button.isEnabled() and "You won't hear of it" in dialog.remarks.text()
+    dialog.ask("data:nothing")
+    wait_for_quiet(window)
+    assert "doesn't know data:nothing" in dialog.verdict.text() and not dialog.mark_button.isEnabled() and not dialog.also_copies.isChecked()
+    dialog.close()
 
 
 def test_files_are_found_by_hash(window):

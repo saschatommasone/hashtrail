@@ -29,6 +29,7 @@ from hashtrail.gui.automatic_backups import AutomaticBackups
 from hashtrail.gui.backups_dialog import BackupsDialog
 from hashtrail.gui.copy_dialog import CopyDialog
 from hashtrail.gui.dialogs import confirm, show_busy, show_error
+from hashtrail.gui.discard_dialogs import DiscardDialog, DiscardsDialog
 from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
 from hashtrail.gui.pages.backup_check_page import BackupCheckPage
 from hashtrail.gui.pages.cleanup_page import CleanupPage
@@ -78,6 +79,11 @@ class MainWindow(QMainWindow):
         self.copy_dialog = CopyDialog(self, self.session)
         self.rebuild_dialog = RebuildDialog(self, self.session)
         self.retire_dialog = RetireDialog(self, self.session)
+        self.discard_dialog = DiscardDialog(self, self.session)
+        self.discards_dialog = DiscardsDialog(self, self.session)
+        self.session.discarding_wanted.connect(self.discard_dialog.ask)
+        self.discard_dialog.list_wanted.connect(self._show_discards)
+        self.discards_dialog.marking_wanted.connect(self._mark_something)
 
         self.roots_page = RootsPage(self.session)
         self.duplicates_page = DuplicatesPage(self.session)
@@ -206,6 +212,7 @@ class MainWindow(QMainWindow):
         roots_menu.addSeparator()
         add(roots_menu, "Open other catalog…", self.choose_catalog, "Ctrl+O")
         self.backups_action = add(roots_menu, "Backups of the catalog…", self.backups_dialog.open, "Ctrl+B")
+        roots_menu.addAction("Discarded on purpose…", self.discards_dialog.ask)
         self.notifications_action = roots_menu.addAction("Notifications about problems", self._switch_notifications)
         self.notifications_action.setCheckable(True)
         self.notifications_action.setVisible(notifications.is_possible())
@@ -225,6 +232,15 @@ class MainWindow(QMainWindow):
         self.activity_action.setCheckable(True)
         about_action = view_menu.addAction("About hashtrail", lambda: QMessageBox.about(self, "About hashtrail", ABOUT))
         about_action.setMenuRole(QAction.MenuRole.AboutRole)  # a Mac shows it in the menu with the name of the app
+
+    def _show_discards(self) -> None:
+        """One dialog after the other: a Mac shows them as sheets of the window, and there can only be one."""
+        self.discard_dialog.close()
+        self.discards_dialog.ask()
+
+    def _mark_something(self, what: str) -> None:
+        self.discards_dialog.close()
+        self.discard_dialog.ask(what)
 
     def _show_notifications_state(self) -> None:
         self.notifications_action.setChecked(notifications.are_on(self.first_catalog))

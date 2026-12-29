@@ -18,6 +18,7 @@ from pathlib import Path
 
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.discards import discarded_content_ids, discarded_hashes
 from hashtrail.catalog.files import sha256_before_damage
 from hashtrail.catalog.lookalikes import find_lookalike_roots, is_on_another_disk
 from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
@@ -44,6 +45,7 @@ class LostContent:
     gone_since: str  # start of the scan that found it gone
     how: str  # DELETED, CHANGED or DAMAGED
     may_be_skipped: bool = False  # scans skip a file that had it now, so it may still exist there
+    is_discarded: bool = False  # the user has said that this was on purpose, see catalog/discards.py
 
 
 @about_one_moment
@@ -54,6 +56,7 @@ def files_without_copy_in_other_roots(
     min_size: int = 1,
     only_real_copies: bool = False,
     without_folders: Collection[int] = (),
+    also_discarded: bool = False,
 ) -> list[FileInfo]:
     """Current files of `root` whose content exists in no other root, the biggest first.
 
@@ -62,6 +65,7 @@ def files_without_copy_in_other_roots(
     only_real_copies  not those that are only known from an imported list, and not what is probably the same file, reached in another
                       way. If no roots are named, these never count
     without_folders   copies in these folders (their ids) don't count
+    also_discarded    also files whose content was discarded on purpose. Nobody has to have a backup of these
 
     Which files count as copies is described in coverage.py.
     """
@@ -80,6 +84,7 @@ def files_without_copy_in_other_roots(
     counted_ids = [other.id for other in counted_roots if other.id != root.id and not is_gone(other)]
     root_filter, root_params = named_list("counted", counted_ids)
     root_params["unreadable"] = json.dumps(list(unreadable_version_ids(db)))
+    root_params["discarded"] = json.dumps([] if also_discarded else discarded_content_ids(db))
     root_params["not_in"] = json.dumps([*folders_in_bins(db, counted_roots), *without_folders])
     if condition:
         root_params["on_other_disks"] = json.dumps([other.id for other in counted_roots if is_on_another_disk(other, root)])
@@ -92,6 +97,7 @@ def files_without_copy_in_other_roots(
         WHERE f.root_id = :root_id
           AND v.removed_in_scan_id IS NULL
           AND (c.size IS NULL OR c.size >= :min_size)
+          AND v.content_id NOT IN (SELECT value FROM json_each(:discarded))
           AND NOT EXISTS (
               SELECT 1
               FROM file_version AS copy
@@ -131,7 +137,8 @@ def find_lost_contents(
                      normally only contents of deleted and of damaged files are lost
     min_size         ignore smaller files; the default of 1 ignores empty files
 
-    Contents of files that scans skip now are in the list, too, but marked (`may_be_skipped`).
+    Contents of files that scans skip now are in the list, too, but marked (`may_be_skipped`). The same goes for those that were discarded on
+    purpose (`is_discarded`).
     """
     rules_by_root = {root.name: ExcludeRules.from_text(root.excludes) for root in list_roots(db)}
     rows = db.execute(
@@ -188,8 +195,9 @@ def find_lost_contents(
                 gone_since=row["gone_since"],
                 how=DAMAGED if is_damaged else CHANGED if row["changed"] else DELETED,
             )
+    discarded = discarded_hashes(db)
     return [
-        replace(lost, may_be_skipped=content_id in maybe_skipped_ids)
+        replace(lost, may_be_skipped=content_id in maybe_skipped_ids, is_discarded=lost.sha256 in discarded)
         for content_id, lost in lost_by_content.items()
         if include_changed or lost.how != CHANGED
     ]
@@ -198,6 +206,8 @@ def find_lost_contents(
 def describe_losses(everything: Sequence[LostContent], include_changed: bool) -> tuple[list[LostContent], str, list[str]]:
     """What to show of everything that `find_lost_contents` has found with `include_changed`: the list, the answer in one sentence, and what isn't
     in the list, although it is gone, or may be."""
+    discarded = sum(content.is_discarded for content in everything)
+    everything = [content for content in everything if not content.is_discarded]
     lost = [content for content in everything if not content.may_be_skipped and (include_changed or content.how != CHANGED)]
     old_contents = sum(content.how == CHANGED for content in everything if not content.may_be_skipped)
     skipped = sum(content.may_be_skipped for content in everything)
@@ -206,10 +216,16 @@ def describe_losses(everything: Sequence[LostContent], include_changed: bool) ->
         damaged = sum(content.how == DAMAGED for content in lost)
         verdict = f"{plural(len(lost), 'content exists', 'contents exist')} nowhere anymore"
         verdict += f", {damaged:,} of them because of a damaged file." if damaged else "."
+    elif old_contents and discarded:
+        verdict = "Nothing is lost, apart from what somebody has changed, and what you have discarded on purpose."
     elif old_contents:
         verdict = "Nothing is lost, apart from what somebody has changed."
+    elif discarded:
+        verdict = "Nothing is lost, apart from what you have discarded on purpose."
     else:
         verdict = "Nothing is lost: everything that the catalog knows still exists."
+    if discarded:
+        remarks.append(f"Not listed: {plural(discarded, 'content')} that you have discarded on purpose.")
     if old_contents and not include_changed:
         remarks.append(f"Not listed: {plural(old_contents, 'old content')} of files that were changed since.")
     if skipped:

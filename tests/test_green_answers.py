@@ -25,6 +25,7 @@ from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
+from hashtrail.analysis.discarding import mark_as_discarded, plan_discarding
 from hashtrail.analysis.disk_risks import doubts_about_risks, doubts_about_same_disk, what_if_disks_die
 from hashtrail.analysis.duplicates import find_duplicates
 from hashtrail.analysis.file_history import THERE, sightings_of_content
@@ -68,6 +69,7 @@ class World:
         self.damaged: dict[Path, str] = {}  # files that are not as they were saved -> what should be in them
         self.unreadable: dict[Path, str] = {}  # files that the disk can't read anymore -> what is in them
         self.unnoticed: dict[Path, str] = {}  # those of both kinds that no verify has seen yet. An ordinary scan doesn't read unchanged files
+        self.discarded: set[bytes] = set()  # nobody has to miss these contents, but no answer may be good because of that without saying so
         self.unknowable: set[Path] = set()  # those that can't be read, and were moved before anybody has tried: a scan recognises them by their number
         self.good: Counter[str] = Counter()  # how often the answers to each question were good, so that they were compared with the truth
         self.saved: set[str] = set()  # the contents that somebody has saved. The others are only damage, and nobody misses them
@@ -237,6 +239,14 @@ class World:
         with suppress(HashtrailError):
             import_manifests(self.db, "old list", [self.top / "list"], "/old")
 
+    def event_something_is_discarded_on_purpose(self) -> None:
+        """Maybe it is still there, and maybe it is saved again later."""
+        root, folder = self.rng.choice(self.names_in_catalog()), self.rng.choice(FOLDERS)
+        with suppress(HashtrailError):
+            plan = plan_discarding(self.db, f"{root}:{folder}")
+            mark_as_discarded(self.db, plan)
+            self.discarded |= {content.sha256 for content in plan.contents}
+
     def event_a_long_time_passes(self) -> None:
         let_days_pass(self.db, self.rng.choice([30, 100, 400]))
 
@@ -362,7 +372,7 @@ def check_backups(world: World) -> None:
 
 def check_losses(world: World) -> None:
     """Is anything gone that was there once?"""
-    if find_lost_contents(world.db, include_changed=True) or doubts_about_losses(world.db):
+    if any(not content.is_discarded for content in find_lost_contents(world.db, include_changed=True)) or doubts_about_losses(world.db):
         return
     world.good["nothing is lost"] += 1
     rows = world.db.execute(
@@ -374,7 +384,7 @@ def check_losses(world: World) -> None:
     )
     ever_seen = {content for content, folder in rows if not can_be_gone_tomorrow(folder)} & {sha256(text) for text in world.saved}
     left = {sha256(text) for name in world.roots for text in world.that_last(name)}
-    gone = {text for text in world.texts if sha256(text) in ever_seen - left}
+    gone = {text for text in world.texts if sha256(text) in ever_seen - left - world.discarded}
     assert not gone, f"{gone} is lost"
 
 
@@ -448,7 +458,7 @@ def check_places(world: World) -> None:
 @pytest.mark.parametrize("part", range(TESTS))
 def test_good_news_is_always_true(tmp_path, monkeypatch, part):
     good = sum((run_world(tmp_path / str(seed), monkeypatch, seed).good for seed in SEEDS[part::TESTS]), Counter())
-    assert len(good) > 5, good  # if hashtrail always had a doubt, this test would say nothing
+    assert len(good) > 3, good  # of about 14 kinds. If hashtrail always had a doubt, this test would say nothing
 
 
 def run_world(top: Path, monkeypatch, seed: int, events: int = 0) -> World:

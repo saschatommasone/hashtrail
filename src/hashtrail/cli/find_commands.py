@@ -8,10 +8,11 @@ from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.file_history import describe_sightings, doubts_about_sightings, resolve_content_hash, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
 from hashtrail.catalog.database import one_moment
+from hashtrail.catalog.discards import describe_mark
 from hashtrail.catalog.roots import known_names
 from hashtrail.cli.app import FIND, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, RootsOption, rows_to_show
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
+from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
 from hashtrail.timestamps import format_local, parse_period
 from hashtrail.units import format_size, parse_size, with_note
 
@@ -106,7 +107,7 @@ def where(
         sha256 = resolve_content_hash(db, what)
         with one_moment(db):
             sightings = sightings_of_content(db, sha256, read_again=True)
-            doubts = doubts_about_sightings(db, sightings)
+            doubts, mark = doubts_about_sightings(db, sightings), describe_mark(db, sha256)
 
     rows = [
         {
@@ -128,4 +129,6 @@ def where(
     print_rows(rows, columns, output_format, if_empty=describe_sightings(sightings))
     if output_format is OutputFormat.table and sightings:
         say(describe_sightings(sightings))
+    if mark:
+        (say if output_format is OutputFormat.table else say_aside)(mark)
     say_doubts(doubts, output_format)

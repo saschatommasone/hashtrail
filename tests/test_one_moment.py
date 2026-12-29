@@ -33,6 +33,7 @@ from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
+from hashtrail.analysis.discarding import mark_as_discarded, plan_discarding
 from hashtrail.analysis.disk_risks import doubts_about_same_disk, files_only_on, what_if_disks_die
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
@@ -45,6 +46,7 @@ from hashtrail.analysis.wasted_space import find_wasteful_folders
 from hashtrail.background_scans import describe_automatic_scans
 from hashtrail.catalog import database
 from hashtrail.catalog.database import about_one_moment, open_catalog
+from hashtrail.catalog.discards import list_discards
 from hashtrail.catalog.lookalikes import find_lookalike_pairs, find_lookalike_roots
 from hashtrail.catalog.roots import forget_root, list_roots, rename_root, require_root, root_summaries, set_root_schedule
 from hashtrail.cli import app
@@ -117,6 +119,8 @@ def change_something(db: sqlite3.Connection, top: Path, rng: random.Random) -> N
     for name in rng.sample([name for name in names if name != "one"], 2):
         root = require_root(db, name)
         rename_root(db, root, f"{name} (old)") if rng.random() < 0.5 else forget_root(db, root)
+    for text in (TEXTS[0], TEXTS[3]):  # discarded on purpose
+        mark_as_discarded(db, plan_discarding(db, sha256(text).hex()))
 
 
 def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sqlite3.Connection], object]]:
@@ -159,6 +163,8 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "doubts about backups on the same disk": lambda db: doubts_about_same_disk(db, one),
         "doubts about old scans": lambda db: doubts_about_old_scans(db),
         "doubts about losses": lambda db: doubts_about_losses(db),
+        "discard": lambda db: plan_discarding(db, "one:a"),
+        "what was discarded": lambda db: list_discards(db),
         "lookalikes": lambda db: find_lookalike_roots(db, one),
         "pairs of lookalikes": lambda db: find_lookalike_pairs(db),
     }

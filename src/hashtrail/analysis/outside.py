@@ -75,7 +75,8 @@ def read_outside_folder(
     if not folder.is_dir():
         raise HashtrailError(f"{folder} is not a folder. Is its disk connected?")
     outside = OutsideFolder(Root(0, suggest_root_name(folder, ()), folder, current_host()))
-    sizes = {row[0] for row in db.execute("SELECT DISTINCT size FROM content")}
+    # Also of what was discarded on purpose: then it needs no copy, see catalog/discards.py.
+    sizes = {row[0] for row in db.execute("SELECT size FROM content UNION SELECT size FROM discarded_content")}
     before = known.files if known is not None and known.root.path == folder else {}
     to_read: deque[tuple[str, ObservedFile]] = deque()
     bytes_to_read = 0

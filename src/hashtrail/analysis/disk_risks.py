@@ -18,6 +18,7 @@ from hashtrail.analysis.blind_spots import doubts_about_old_scans, doubts_about_
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
+from hashtrail.catalog.discards import discarded_content_ids
 from hashtrail.catalog.roots import Root, current_host, is_connected, is_gone, list_roots
 from hashtrail.catalog.scans import last_scan_of_whole_root, latest_scan_start
 from hashtrail.catalog.unreadable import unreadable_version_ids
@@ -166,7 +167,19 @@ def doubts_about_risks(db: sqlite3.Connection, risks: Sequence[DiskRisk], disk_n
     names = next((risk.roots for risk in risks if risk.name == disk_name), ())
     # What is only in the cloud isn't on the disk, so it isn't gone with it.
     in_catalog = doubts_about_places(db) + doubts_about_old_scans(db)
-    return _doubts_about_disks(risks) + in_catalog + doubts_about_unknown_files(db, names, also_in_cloud=False)
+    return _doubts_about_disks(risks) + in_catalog + doubts_about_unknown_files(db, names, also_in_cloud=False) + _discarded_on_one_disk(db)
+
+
+def _discarded_on_one_disk(db: sqlite3.Connection) -> list[str]:
+    """What isn't counted, because the user has said that nobody needs it."""
+    parameters = _parameters(db, disks_with_roots(db))
+    if parameters["discarded"] == "[]":
+        return []
+    query = f"{_CONTENTS_BY_DISK} SELECT COUNT(*) FROM only_one WHERE content_id IN (SELECT value FROM json_each(:these))"
+    count = db.execute(query, {**parameters, "discarded": "[]", "these": parameters["discarded"]}).fetchone()[0]
+    if not count:
+        return []
+    return [f"{plural(count, 'content')} that you have discarded on purpose {'is' if count == 1 else 'are'} only on one disk, too, but {'doesn’t' if count == 1 else 'don’t'} count here."]
 
 
 def _doubts_about_disks(risks: Sequence[DiskRisk]) -> list[str]:
@@ -192,7 +205,11 @@ _CONTENTS_BY_DISK = """
           AND v.id NOT IN (SELECT value FROM json_each(:unreadable))
           AND v.folder_id NOT IN (SELECT value FROM json_each(:in_bins))
     ),
-    only_one AS MATERIALIZED (SELECT content_id, MIN(disk) AS disk FROM place GROUP BY content_id HAVING COUNT(*) = 1)
+    only_one AS MATERIALIZED (
+        SELECT content_id, MIN(disk) AS disk FROM place
+        WHERE content_id NOT IN (SELECT value FROM json_each(:discarded))  -- nobody would miss those
+        GROUP BY content_id HAVING COUNT(*) = 1
+    )
 """
 
 
@@ -201,6 +218,7 @@ def _parameters(db: sqlite3.Connection, disks: Sequence[tuple[DiskBehind, Sequen
         "disk_of_root": json.dumps({root.id: number for number, (_, roots) in enumerate(disks) for root in roots}),
         "unreadable": json.dumps(list(unreadable_version_ids(db))),
         "in_bins": json.dumps(folders_in_bins(db, [root for _, roots in disks for root in roots])),
+        "discarded": json.dumps(discarded_content_ids(db)),
     }
 
 

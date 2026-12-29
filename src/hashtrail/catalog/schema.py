@@ -17,7 +17,27 @@ scan S can still be read back:
 This works because scan ids grow with every scan.
 """
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
+
+_DISCARDS = """
+CREATE TABLE discard (
+    id             INTEGER PRIMARY KEY,
+    discarded_at   TEXT NOT NULL,
+    what           TEXT NOT NULL,        -- where it was ("usb:Old/2019"), or the hash
+    note           TEXT,
+    taken_back_at  TEXT                  -- NULL as long as the mark counts
+);
+
+-- The contents that it stands for. Not as ids of `content`: that forgets a content when its last root is removed.
+CREATE TABLE discarded_content (
+    discard_id  INTEGER NOT NULL REFERENCES discard (id),
+    sha256      BLOB NOT NULL,
+    size        INTEGER,                 -- NULL if unknown
+    place       TEXT NOT NULL,           -- where the file was ("usb:Old/2019/a.jpg"); '' if only its hash was known
+    PRIMARY KEY (discard_id, sha256)
+) WITHOUT ROWID;
+CREATE INDEX discarded_content_sha256 ON discarded_content (sha256);
+"""
 
 # Changes for catalogs made by an older version, by the version they lead to. Each step is
 # applied completely or not at all (see database.py). SCHEMA below already contains all of
@@ -51,9 +71,10 @@ MIGRATIONS = {
     """,
     6: "ALTER TABLE root ADD COLUMN note TEXT;",
     7: "ALTER TABLE root ADD COLUMN is_backup INTEGER NOT NULL DEFAULT 0;",
+    8: _DISCARDS,
 }
 
-SCHEMA = """
+SCHEMA = f"""
 CREATE TABLE root (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL UNIQUE,  -- short name used in commands, e.g. "pool"
@@ -128,4 +149,7 @@ CREATE INDEX file_version_content ON file_version (content_id);
 -- Files with the same inode: lets a scan recognise moved files without reading them.
 CREATE INDEX file_version_inode ON file_version (inode);
 CREATE INDEX scan_root ON scan (root_id);
+
+-- What the user has discarded on purpose, see catalog/discards.py: a file, a folder with all that was in it, or a hash.
+{_DISCARDS}
 """

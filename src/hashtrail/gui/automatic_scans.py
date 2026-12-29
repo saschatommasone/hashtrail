@@ -6,6 +6,7 @@ from datetime import date, datetime, timedelta
 import structlog
 from PyQt6.QtCore import QObject, QTimer
 
+from hashtrail.catalog.discards import state_of_discards
 from hashtrail.catalog.lock import is_locked
 from hashtrail.catalog.roots import Root
 from hashtrail.errors import HashtrailError
@@ -119,8 +120,8 @@ class AutomaticScans(QObject):
 
 
 def _state_of(db: sqlite3.Connection) -> tuple:
-    """Something that is different after every scan, while one is running, and if anything about a root was changed."""
+    """Something that is different after every scan, while one is running, and if anything about a root or about what was discarded was changed."""
     highest_id, count, running = db.execute("SELECT MAX(id), COUNT(*), SUM(status = 'running') FROM scan").fetchone()
     is_somebody_scanning = bool(running) and is_locked(db)  # if not, that program was killed (see root_summaries)
     roots = db.execute("SELECT id, name, path, host, excludes, schedule FROM root ORDER BY id")
-    return highest_id, count, running, is_somebody_scanning, *map(tuple, roots)
+    return highest_id, count, running, is_somebody_scanning, state_of_discards(db), *map(tuple, roots)

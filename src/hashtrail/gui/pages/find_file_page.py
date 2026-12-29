@@ -30,6 +30,7 @@ from hashtrail.analysis.file_history import (
     versions_of_file,
 )
 from hashtrail.catalog.database import one_moment
+from hashtrail.catalog.discards import describe_mark
 from hashtrail.catalog.roots import require_root
 from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
 from hashtrail.gui.pages.file_search_tab import FileSearchTab
@@ -101,7 +102,7 @@ class FilePlacesTab(QWidget):
         layout.addLayout(query_row)
         self.verdict = VerdictLabel()
         self.best_before = BestBefore(self.verdict, "Press “Find” to look again.")
-        self.doubts_label = hint_label()  # why the file may not be in all of these places
+        self.doubts_label = hint_label()  # why the file may not be in all of these places, and whether it was discarded on purpose
         self.doubts_label.hide()
         layout.addWidget(self.verdict)
         layout.addWidget(self.doubts_label)
@@ -157,11 +158,11 @@ class FilePlacesTab(QWidget):
         if not what.strip():
             return
 
-        def work(db, report_progress, should_stop) -> tuple[list[Sighting], list[str]]:  # in the background: hashing takes a while
+        def work(db, report_progress, should_stop) -> tuple[list[Sighting], list[str], str]:  # in the background: hashing takes a while
             sha256 = resolve_content_hash(db, what, should_stop)
             with one_moment(db):
                 sightings = sightings_of_content(db, sha256, should_stop, read_again=True)
-                return sightings, doubts_about_sightings(db, sightings)
+                return sightings, doubts_about_sightings(db, sightings), describe_mark(db, sha256)
 
         self._show_places([])
         self.best_before.stop()
@@ -182,18 +183,18 @@ class FilePlacesTab(QWidget):
 
     # --- places ------------------------------------------------------------------------------
 
-    def _show_result(self, result: tuple[list[Sighting], list[str]]) -> None:
-        sightings, doubts = result
+    def _show_result(self, result: tuple[list[Sighting], list[str], str]) -> None:
+        sightings, doubts, mark = result
         states = Counter(sighting.state for sighting in sightings)
         # Mostly, one of the places is the file itself. So it only has a copy if there are two.
         tone = "good" if states[THERE] > 1 else "bad" if states.keys() <= {GONE, CHANGED} else "neutral"
         self.verdict.show_verdict(describe_sightings(sightings), tone)
         self.best_before.begin()
-        self._show_places(sightings, doubts)
+        self._show_places(sightings, [*(f"But: {doubt}" for doubt in doubts), *filter(None, [mark])])
 
-    def _show_places(self, sightings: Sequence[Sighting], doubts: Sequence[str] = ()) -> None:
-        self.doubts_label.setText("\n".join(f"But: {doubt}" for doubt in doubts))
-        self.doubts_label.setVisible(bool(doubts))
+    def _show_places(self, sightings: Sequence[Sighting], remarks: Sequence[str] = ()) -> None:
+        self.doubts_label.setText("\n".join(remarks))
+        self.doubts_label.setVisible(bool(remarks))
         rows = [
             {
                 "location": sighting.location.label,

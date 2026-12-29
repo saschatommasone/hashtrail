@@ -239,6 +239,8 @@ def make_format_3(catalog) -> None:
         DROP TABLE root;
         ALTER TABLE older_root RENAME TO root;
         DROP TABLE used_scan_ids;
+        DROP TABLE discarded_content;
+        DROP TABLE discard;
         PRAGMA user_version = 3;
     """)
     db.close()
