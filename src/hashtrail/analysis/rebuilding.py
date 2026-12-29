@@ -72,6 +72,7 @@ class RebuildPlan:
     there_count: int  # files that are in the target folder already
     missing: tuple[MissingFile, ...]
     remarks: tuple[str, ...]
+    empty_count: int = 0  # empty files without a copy. Nothing is lost with them, so they are only mentioned
 
     @property
     def total_bytes(self) -> int:
@@ -81,15 +82,17 @@ class RebuildPlan:
     def verdict(self) -> str:
         """The answer in one sentence."""
         when = f"{self.folder.label}, as it was on {format_local(self.state.started_at)}"
-        found = len(self.files) + self.there_count
+        found, wanted = len(self.files) + self.there_count, self.state.files - self.empty_count
+        if not wanted:
+            return f"There were only empty files in {when}."
         if not self.missing:
-            what = f"All {self.state.files:,} files" if self.state.files > 1 else "The only file"
+            what = f"All {wanted:,} files" if wanted > 1 else "The only file"
             if not self.files:
-                return f"{what} of {when}: {'they are' if self.state.files > 1 else 'it is'} all in {self.target} already."
+                return f"{what} of {when}: {'they are all' if wanted > 1 else 'it is'} in {self.target} already."
             return f"{what} of {when}, can be brought back ({format_size(self.total_bytes)} to copy)."
         if not found:
             return f"Nothing of {when}, can be brought back right now."
-        return f"{found:,} of the {self.state.files:,} files of {when}, can be brought back ({format_size(self.total_bytes)} to copy)."
+        return f"{found:,} of the {wanted:,} files of {when}, can be brought back ({format_size(self.total_bytes)} to copy)."
 
 
 @about_one_moment
@@ -166,12 +169,15 @@ def plan_rebuilding(
     names = FreeNames(target, root.name, place.disk_path, should_stop)
     files: list[FileToRebuild] = []
     missing: list[MissingFile] = []
-    there_count, renamed = 0, 0
+    there_count, renamed, empty_count = 0, 0, 0
     for row in wanted:
         if should_stop():
             raise ScanCancelled("The search was cancelled.")
         path = path_inside(folder, join(row["folder"], row["name"])) or ""
         source = sources.find(row["content_id"], target / path)
+        if source is None and row["size"] == 0:
+            empty_count += 1
+            continue
         if source is None:
             missing.append(MissingFile(path, row["size"], sources.why_not(row["content_id"])))
             continue
@@ -186,12 +192,14 @@ def plan_rebuilding(
             files.append(FileToRebuild(path, row["size"], row["mtime_ns"], row["sha256"], copy, copy_on_disk, new_file))
 
     target_root = root_containing(list_roots(db), target, host=None)
-    remarks = sources.advice([row["content_id"] for row in wanted])
+    remarks = sources.advice([row["content_id"] for row in wanted if row["size"] != 0])
+    if empty_count:
+        remarks.append(f"{plural(empty_count, 'empty file is', 'empty files are')} left out.")
     if there_count and files:
         remarks.append(f"{plural(there_count, 'file is', 'files are')} in {target} already.")
     if renamed:
         remarks.append(f"{plural(renamed, 'file gets', 'files get')} another name or folder, because there is something else in {target}.")
-    plan = RebuildPlan(place, state, target, target_root.name if target_root else "", tuple(files), there_count, tuple(missing), tuple(remarks))
+    plan = RebuildPlan(place, state, target, target_root.name if target_root else "", tuple(files), there_count, tuple(missing), tuple(remarks), empty_count)
     free = shutil.disk_usage(target).free
     if free < plan.total_bytes:
         raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")

@@ -6,6 +6,7 @@ The script is really run here, with invented files.
 import json
 import os
 import random
+import shutil
 import signal
 import subprocess
 import time
@@ -107,6 +108,22 @@ def test_former_state_in_the_same_place(db, tmp_path):
     save_script(made, tmp_path / "rebuild.sh")
     run(tmp_path / "rebuild.sh")
     assert files_in(tmp_path / "usb/P") == {"same": "same", "gone": "gone", "changed": "after", "changed (from usb)": "before"}
+
+
+def test_empty_files_are_not_lost(db, tmp_path):
+    """Before, a folder of which everything exists elsewhere was "2 of the 4 files", and two "exist nowhere anymore"."""
+    scan(db, tmp_path, usb={"P/a": "aaa", "P/b": "bbb", "P/.keep": "", "Q/empty": ""}, nas={"a": "aaa", "b": "bbb"})
+    shutil.rmtree(tmp_path / "usb/P")
+    shutil.rmtree(tmp_path / "usb/Q")
+    write_files(tmp_path / "usb", {"other": "other"})
+    scan_tree(db, tmp_path / "usb", "usb", allow_mass_removal=True)
+    made = plan_rebuilding(db, *resolve_location(db, "usb:P"), tmp_path / "usb")
+    assert not made.missing and made.verdict.startswith("All 2 files of usb:P") and made.remarks == ("1 empty file is left out.",)
+    made = plan_rebuilding(db, *resolve_location(db, "usb:Q"), tmp_path / "usb")
+    assert not made.files and made.verdict.startswith("There were only empty files in usb:Q")
+    write_files(tmp_path / "nas", {"nothing": ""})  # but if there is a copy, it is brought back
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert [file.path for file in plan_rebuilding(db, *resolve_location(db, "usb:Q"), tmp_path / "usb").files] == ["empty"]
 
 
 def test_disks_that_are_not_connected_and_lists(db, tmp_path):
