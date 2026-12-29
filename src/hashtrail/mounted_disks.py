@@ -108,6 +108,12 @@ def disk_behind(folder: Path, is_there: bool) -> DiskBehind:
     return DiskBehind(f"disk:{disk}", Path(place).name)
 
 
+def volumes_on(disk: DiskBehind) -> list[Path]:
+    """Where the volumes of a disk are mounted, or the shares of another machine, as far as they are connected right now."""
+    places = [Path(place) for _, place, kind in _mounts() if kind in LOCAL_FILE_SYSTEMS | NETWORK_FILE_SYSTEMS]
+    return sorted(place for place in places if disk_behind(place, is_there=False).key == disk.key)
+
+
 def machine_name(address: str) -> str:
     """The name of the machine in the address of a share, or in ssh://USER@HOST:PORT. One machine can have several names, though."""
     if "//" in address:

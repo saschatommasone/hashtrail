@@ -3,10 +3,14 @@
 That is the question of coverage.py for each of its roots, but copies in the other roots on the same disk don't count: they go, too.
 What is still missing elsewhere can be copied first (copying.py). After that, the roots can be removed from the catalog. Otherwise,
 hashtrail would say for years that a disk isn't connected, and count its files as copies "according to the last scans".
+
+The catalog only knows the folders that were scanned, but the whole disk shall go. So this also looks for other folders on it, and for
+other volumes on the same disk. If it isn't connected, or is another machine, nobody can do that, and the answer says so.
 """
 
+import os
 import sqlite3
-from collections.abc import Callable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -14,9 +18,19 @@ from hashtrail.analysis.coverage import CoverageReport, check_coverage
 from hashtrail.analysis.disk_risks import disks_with_roots, number_of
 from hashtrail.backups import read_status
 from hashtrail.catalog.database import about_one_moment, catalog_file
-from hashtrail.errors import HashtrailError
-from hashtrail.mounted_disks import disk_behind
+from hashtrail.catalog.files import count_current_files
+from hashtrail.catalog.roots import Root, is_connected
+from hashtrail.catalog.scans import complete_scans
+from hashtrail.catalog.unreadable import list_unreadable
+from hashtrail.mounted_disks import disk_behind, volumes_on
+from hashtrail.scan.excludes import ExcludeRules, own_files
+from hashtrail.scan.results import ScanCancelled
+from hashtrail.scan.targets import path_as_on_disk
+from hashtrail.scan.walker import walk_folders
 from hashtrail.units import format_size, plural
+
+# On the top level of a disk, besides what scans skip anyway. Nobody has put anything in there.
+_MADE_BY_SYSTEMS = frozenset({".VolumeIcon.icns", ".apdisk", ".com.apple.timemachine.donotpresent"})
 
 
 @dataclass(frozen=True)
@@ -25,6 +39,7 @@ class RootToRetire:
 
     name: str
     report: CoverageReport | None  # None if the catalog has no files in it
+    problem: str = ""  # why nobody knows what is in it, although the catalog has no files
 
     @property
     def missing(self) -> int:
@@ -36,13 +51,15 @@ class RootToRetire:
 
     @property
     def tone(self) -> str:
-        return self.report.tone if self.report else "good"
+        if self.report is None:
+            return "bad" if self.problem else "good"
+        return self.report.tone
 
     @property
     def state(self) -> str:
         """What stands in the way, in a few words."""
         if self.report is None:
-            return "empty"
+            return self.problem or "empty"
         if self.missing:
             return f"{plural(self.missing, 'file')} ({format_size(self.missing_bytes)}) only here"
         if not self.report.is_covered:
@@ -55,12 +72,17 @@ class RetirePlan:
     disk_name: str
     roots: tuple[RootToRetire, ...]
     has_backups: bool  # the backups of the catalog are on it
+    never_scanned: tuple[str, ...] = ()  # files, folders and volumes on it that aren't in any root
+    was_looked_at: bool = True  # False: it isn't connected, or is another machine, so there can be more that was never scanned
+    is_this_computer: bool = False
 
     @property
     def tone(self) -> str:
         """As in CoverageReport: the worst one of its roots."""
         tones = {root.tone for root in self.roots}
-        return "bad" if "bad" in tones or self.has_backups else "neutral" if "neutral" in tones else "good"
+        if "bad" in tones or self.has_backups or self.never_scanned or self.is_this_computer:
+            return "bad"
+        return "neutral" if "neutral" in tones or not self.was_looked_at else "good"
 
     @property
     def can_go(self) -> bool:
@@ -72,18 +94,28 @@ class RetirePlan:
         missing = sum(root.missing for root in self.roots)
         if missing:
             return f"{self.disk_name} can't go yet: {plural(missing, 'file')} ({format_size(sum(root.missing_bytes for root in self.roots))}) can't be found on any other disk."
+        if self.is_this_computer:
+            return "hashtrail can't say that about the disk of this computer: it only knows the folders that were scanned."
+        if self.never_scanned:
+            return f"{self.disk_name} can't go yet: {plural(len(self.never_scanned), 'file or folder', 'files or folders')} on it {'was' if len(self.never_scanned) == 1 else 'were'} never scanned."
         if any(root.tone == "bad" for root in self.roots):
             return f"{self.disk_name} can't go yet: nothing can be said about some of its files."
         if self.has_backups:
             return f"{self.disk_name} can't go yet: the backups of hashtrail's catalog are on it. Choose another folder for them first."
         if self.tone == "neutral":
-            return f"According to the last scans, everything on {self.disk_name} is also on other disks."
+            return f"According to the last scans, everything that was scanned on {self.disk_name} is also on other disks."
         return f"{self.disk_name} can go: everything on it is also on other disks."
 
     @property
     def remarks(self) -> list[str]:
         """What the answers about its roots are based on."""
-        remarks = [f"{root.name}: {remark}" for root in self.roots if root.report for remark in root.report.remarks]
+        remarks = []
+        if self.never_scanned:
+            some = ", ".join(self.never_scanned[:5]) + (", …" if len(self.never_scanned) > 5 else "")
+            remarks.append(f"Never scanned: {some}. Nobody knows whether that is anywhere else. Scan it, or look at it yourself and delete it.")
+        elif not self.was_looked_at:
+            remarks.append(f"Only the scanned folders on {self.disk_name} are known. If there are others, look at them yourself.")
+        remarks += [f"{root.name}: {remark}" for root in self.roots if root.report for remark in root.report.remarks]
         if self.has_backups and not self.verdict.count("backups"):
             remarks.append("The backups of hashtrail's catalog are on this disk, too. Choose another folder for them.")
         return remarks
@@ -95,17 +127,63 @@ def plan_retiring(db: sqlite3.Connection, disk_name: str, should_stop: Callable[
     disks = disks_with_roots(db)
     disk, roots = disks[number_of(disks, disk_name)]
     names = [root.name for root in roots]
-    checked = []
-    for root in roots:
-        try:
-            report = check_coverage(db, root, "", should_stop=should_stop, without_roots=names)
-        except HashtrailError:
-            if db.execute(
-                "SELECT 1 FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id WHERE f.root_id = ? AND v.removed_in_scan_id IS NULL LIMIT 1", (root.id,)
-            ).fetchone():
-                raise
-            report = None  # there are no files in it
-        checked.append(RootToRetire(root.name, report))
+    checked = [_check(db, root, names, should_stop) for root in roots]
     folder = read_status(catalog_file(db)).folder
     has_backups = folder is not None and disk_behind(Path(folder), is_there=False).key == disk.key
-    return RetirePlan(disk.name, tuple(checked), has_backups)
+    here = [root.path for root in roots if not root.is_remote and is_connected(root)]
+    was_looked_at = bool(here) and len(here) == len(roots) and not disk.is_machine
+    never_scanned: list[str] = []
+    if here and not disk.is_this_computer:
+        never_scanned = sorted(_find_never_scanned(volumes_on(disk) or here, here, own_files(db)))
+    return RetirePlan(disk.name, tuple(checked), has_backups, tuple(never_scanned), was_looked_at, disk.is_this_computer)
+
+
+def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: Callable[[], bool]) -> RootToRetire:
+    """One of the roots on the disk. `names` are all of them: copies in there don't count."""
+    if count_current_files(db, root.id) or list_unreadable(db, root.id):
+        return RootToRetire(root.name, check_coverage(db, root, "", should_stop=should_stop, without_roots=names))
+    # The catalog has no files in it. But that can also be because it was never read.
+    if not any(scan.subtree == "" for scan in complete_scans(db, root.id)):
+        return RootToRetire(root.name, None, "it was never scanned to the end")
+    if is_connected(root):
+        for listing in walk_folders(path_as_on_disk(root.path), "", ExcludeRules.from_text(root.excludes), skip_files=own_files(db)):
+            if should_stop():
+                raise ScanCancelled("The check was cancelled.")
+            if listing.error or listing.files or listing.unreadable:
+                return RootToRetire(root.name, None, "there are files in it that no scan has seen yet")
+    return RootToRetire(root.name, None)
+
+
+def _find_never_scanned(volumes: Iterable[Path], roots: Iterable[Path], skipped: Collection[str]) -> Iterator[str]:
+    """What is on these volumes, but in none of the roots. A folder counts as one, with all that is in it."""
+    clutter, scanned = ExcludeRules(), {Path(os.path.realpath(root)) for root in roots}
+    above_roots = {folder for root in scanned for folder in root.parents}
+    all_volumes = [Path(os.path.realpath(volume)) for volume in volumes]
+    for volume in all_volumes:
+        to_look_at = [volume]
+        while to_look_at:
+            folder = to_look_at.pop()
+            if any(folder == root or folder.is_relative_to(root) for root in scanned):
+                continue
+            if folder not in above_roots and folder != volume:
+                if _has_files(folder, clutter):
+                    yield str(folder)
+                continue
+            try:
+                entries = sorted(os.scandir(folder), key=lambda entry: entry.name, reverse=True)
+            except OSError:
+                yield str(folder)  # nobody can tell what is in it
+                continue
+            for entry in entries:
+                if clutter.matches(entry.name) or entry.name in _MADE_BY_SYSTEMS or entry.path in skipped or entry.is_symlink():
+                    continue
+                if entry.is_dir(follow_symlinks=False):
+                    if Path(entry.path) not in all_volumes:
+                        to_look_at.append(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size:
+                    yield entry.path
+
+
+def _has_files(folder: Path, clutter: ExcludeRules) -> bool:
+    """False if there are only empty files, empty folders and clutter in it. True if it can't be read."""
+    return any(listing.error or listing.unreadable or any(file.size for file in listing.files) for listing in walk_folders(folder, "", clutter))

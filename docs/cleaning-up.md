@@ -181,6 +181,7 @@ belong together, and so do all shares and SSH folders of one NAS: a copy on the 
 - To make copies of these files, use "Copy these first…" on the tab "Can I delete a folder?": [here](#when-a-few-files-have-to-be-copied-first) is how.
 - hashtrail asks the system which volumes are on the same disk. If a disk isn't connected, it only knows its name. And a NAS with two names, e.g. `nas` and its
   IP address, counts as two machines. The answer says so if that is possible.
+- Only what was scanned is counted. hashtrail doesn't know about other folders on these disks.
 - The disks inside of a NAS count as one. Whether it survives if one of them breaks depends on how it was set up.
 
 <picture>
@@ -194,6 +195,8 @@ An old disk shall go, or it is broken already? Select it there, and click "Retir
 
 1. **Copy what is only there:** hashtrail checks every root on it, and copies in the other roots on the same disk don't count: they go, too. "Copy these first…"
    makes [a script](#when-a-few-files-have-to-be-copied-first). Run it, and scan the folder with the copies.
+   hashtrail also looks for folders and volumes on the disk that were never scanned, and names them: nobody knows whether they are anywhere else. If the disk isn't
+   connected, or is another machine, it can't do that. Then look yourself.
 2. **When all roots are fine,** erase the disk, or put it away. hashtrail doesn't do that.
 3. **Remove its roots from the catalog.** Otherwise, hashtrail would go on counting its files as copies "according to the last scans". The history is kept in a
    copy of the catalog.

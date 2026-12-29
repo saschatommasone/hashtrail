@@ -16,7 +16,7 @@ from hashtrail.analysis.disk_risks import describe_risks, doubts_about_risks, fi
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
-from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name
+from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name, volumes_on
 
 from helpers import scan_tree, sha256, unplug, write_files
 
@@ -55,6 +55,11 @@ def test_which_folders_are_on_one_disk(mounts):
     assert key("/media/me/old/a", False) == "volume:/media/me/old" and key("/mnt/old/a", False) == "volume:/mnt/old"
     assert key("/Volumes/usb/folder that is gone", False) == "disk:disk4"  # its disk is there
     assert key("/data/mounted here/x", False) == "path:/data/mounted here/x"  # not on this computer: else, it would be there
+
+
+def test_volumes_on_one_disk(mounts):
+    assert volumes_on(disk_behind(Path("/Volumes/usb"), True)) == [Path("/Volumes/second part"), Path("/Volumes/usb"), Path("/Volumes/usb too")]
+    assert volumes_on(disk_behind(Path("/Volumes/music"), True)) == [Path("/Volumes/music"), Path("/Volumes/photos")]
 
 
 def test_names_of_machines():

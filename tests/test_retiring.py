@@ -18,6 +18,7 @@ from hashtrail.cli import app
 from hashtrail.copy_script import save_script
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import DiskBehind
+from hashtrail.scan.results import ScanCancelled
 
 from helpers import scan_tree, unplug, write_files
 
@@ -75,7 +76,7 @@ def test_disk_that_is_broken_already(db, tmp_path, on_disk):
     assert plan_retiring(db, "disk of usb").roots[0].state == "1 file (1 B) only here"
     scan(db, tmp_path, nas={"b": "b"})
     plan = plan_retiring(db, "disk of usb")
-    assert plan.tone == "neutral" and plan.can_go and plan.verdict.startswith("According to the last scans, everything on disk of usb")
+    assert plan.tone == "neutral" and plan.can_go and plan.verdict.startswith("According to the last scans, everything that was scanned on disk of usb")
 
 
 def test_empty_root_and_files_that_are_not_in_the_catalog(db, tmp_path, on_disk):
@@ -87,6 +88,55 @@ def test_empty_root_and_files_that_are_not_in_the_catalog(db, tmp_path, on_disk)
     write_files(tmp_path / "usb", {"new": "new"})
     plan = plan_retiring(db, "old")
     assert not plan.can_go and "nothing can be said about some of its files" in plan.verdict
+
+
+def test_folders_that_were_never_scanned(db, tmp_path, on_disk, monkeypatch):
+    """The catalog only knows the scanned folders, but the whole disk goes. Before, the answer was "everything on it is also on other disks"."""
+    files = {"photos/a": "a", "photos/2019/b": "b"}
+    write_files(tmp_path / "disks/usb", files)
+    write_files(tmp_path / "disks/usb too", {"x/c": "c"})
+    write_files(tmp_path / "nas", {"a": "a", "b": "b", "c": "c"})
+    on_disk.update({"photos": "old", "x": "old"})
+    for folder in ("disks/usb/photos", "disks/usb too/x", "nas"):
+        scan_tree(db, tmp_path / folder, Path(folder).name)
+    volumes = [tmp_path / "disks/usb", tmp_path / "disks/usb too"]
+    monkeypatch.setattr(retiring, "volumes_on", lambda disk: volumes)
+    write_files(tmp_path / "disks/usb", {".DS_Store": "clutter", ".Trashes/x": "deleted", "only empty/file": "", "empty.txt": ""})
+    (tmp_path / "disks/usb/empty folder").mkdir()
+    plan = plan_retiring(db, "old")
+    assert plan.never_scanned == () and plan.can_go and plan.verdict == "old can go: everything on it is also on other disks."
+    write_files(tmp_path / "disks/usb", {"my thesis/final.doc": "thesis", "loose.txt": "loose"})
+    volumes.append(tmp_path / "disks/third")  # another volume on the same disk, without any root
+    write_files(tmp_path / "disks/third", {"deep/er/file": "file"})
+    plan = plan_retiring(db, "old")
+    assert [Path(place).name for place in plan.never_scanned] == ["deep", "loose.txt", "my thesis"] and not plan.can_go
+    assert plan.verdict == "old can't go yet: 3 files or folders on it were never scanned." and "my thesis" in plan.remarks[0]
+
+
+def test_disks_that_nobody_can_look_through(db, tmp_path, on_disk, monkeypatch):
+    scan(db, tmp_path, usb={"a": "a"}, nas={"a": "a"})
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, root.name, is_machine=True))
+    plan = plan_retiring(db, "usb")
+    assert plan.tone == "neutral" and plan.can_go and "Only the scanned folders on usb are known." in plan.remarks[0]
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, "this computer" if root.name == "usb" else root.name, is_this_computer=root.name == "usb"))
+    plan = plan_retiring(db, "this computer")
+    assert not plan.can_go and "it only knows the folders that were scanned" in plan.verdict
+
+
+def test_root_that_was_never_read(db, tmp_path, on_disk):
+    """Its first scan was stopped before it stored anything. Before, it counted as empty, and the disk could go."""
+    scan(db, tmp_path, nas={"a": "a"})
+    write_files(tmp_path / "usb", {"x": "only here"})
+    with pytest.raises(ScanCancelled):
+        scan_tree(db, tmp_path / "usb", "usb", should_stop=lambda: True)
+    plan = plan_retiring(db, "disk of usb")
+    assert not plan.can_go and plan.roots[0].state == "it was never scanned to the end"
+    (tmp_path / "usb/x").unlink()
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert plan_retiring(db, "disk of usb").can_go
+    write_files(tmp_path / "usb", {"new": "new"})
+    plan = plan_retiring(db, "disk of usb")
+    assert not plan.can_go and plan.roots[0].state == "there are files in it that no scan has seen yet"
 
 
 def test_backups_of_the_catalog_on_the_disk(db, tmp_path, on_disk, monkeypatch):

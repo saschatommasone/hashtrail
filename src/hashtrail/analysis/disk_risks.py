@@ -125,7 +125,7 @@ def describe_risks(risks: Sequence[DiskRisk]) -> str:
         return f"Everything that was scanned is on {risks[0].name}. If that breaks, all of it is gone."
     at_risk = [risk for risk in risks if risk.only_here]
     if not at_risk:
-        return "Whichever disk breaks: everything on it also exists on another one."
+        return "Whichever disk breaks: everything that was scanned on it also exists on another one."
     return f"{plural(len(at_risk), 'disk holds', 'disks hold')} something that exists nowhere else. The most is on {at_risk[0].name}: {at_risk[0].loss}."
 
 
