@@ -225,6 +225,7 @@ def check_coverage(
     copy_roots: Sequence[str] = (),
     look_at_disks: bool = True,
     should_stop: StopCheck = lambda: False,
+    without_roots: Collection[str] = (),
 ) -> CoverageReport:
     """Does every file in `folder` (or below it) have a copy outside of the folder?
 
@@ -232,6 +233,7 @@ def check_coverage(
                    relied on (see the module description)
     look_at_disks  compare the catalog with the disks that are connected
     should_stop    asked regularly; if it returns True, ScanCancelled is raised
+    without_roots  copies in these roots don't count, e.g. because they are on the same disk, which is about to go
     """
     files_by_folder = current_files_by_folder(db, root.id, folder)
     last_scan = last_scan_of(folder, complete_scans(db, root.id))
@@ -257,7 +259,7 @@ def check_coverage(
     if look_at_disks and is_connected(root):
         _compare_with_disk(db, root, folder, files_by_folder, report, should_stop)
 
-    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks)
+    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, without_roots=without_roots)
     _find_copies(report, files_by_folder, lambda path: Location(root.name, root.path, path), copy_finder, should_stop)
     return report
 
@@ -380,12 +382,13 @@ class _CopyFinder:
         copy_roots: Sequence[str],
         look_at_disks: bool,
         contents: Collection[int] | None = None,
+        without_roots: Collection[str] = (),
     ):
         """`contents`: what is in the folder, if it isn't in the catalog."""
         self._db = db
         self._root = root
         self._only_named_roots = bool(copy_roots)
-        roots = [require_root(db, name) for name in copy_roots] or list_roots(db)
+        roots = [other for other in [require_root(db, name) for name in copy_roots] or list_roots(db) if other.name not in without_roots]
         self._roots = {other.name: other for other in roots}
         self._lookalikes = set() if copy_roots else set(find_lookalike_roots(db, root))
         self._possible_shares = {other.name for other in find_possible_shares(db, root)}

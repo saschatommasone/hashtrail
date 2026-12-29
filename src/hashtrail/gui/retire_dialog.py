@@ -1,0 +1,138 @@
+"""The dialog for a disk that is about to go: what is still missing elsewhere, copying that, and removing its roots from the catalog."""
+
+from collections.abc import Collection
+
+from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtWidgets import QDialog, QPushButton, QVBoxLayout, QWidget
+
+from hashtrail.analysis.retiring import RetirePlan, RootToRetire, plan_retiring
+from hashtrail.catalog.lock import catalog_lock
+from hashtrail.catalog.roots import forget_root, require_root
+from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error
+from hashtrail.gui.session import LatestSearch, Session
+from hashtrail.gui.tables import DataTable
+from hashtrail.gui.widgets import VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.output import Column
+from hashtrail.units import format_count, format_size
+
+STEPS = (
+    "1.  Copy what is only on this disk: select a root, and click “Copy these first…”. Run the script, and scan the folder with the copies.\n"
+    "2.  When all roots are fine, erase the disk, or put it away.\n"
+    "3.  Remove its roots from the catalog. Their history is kept in a copy of it."
+)
+
+
+class RetireDialog(QDialog):
+    """Belongs to the window, and is only hidden when it is closed: an answer can still be on its way."""
+
+    copying_wanted = pyqtSignal(str, list)  # copy what is only in this folder (ROOT:PATH); copies in these roots don't count
+
+    def __init__(self, parent: QWidget, session: Session):
+        super().__init__(parent)
+        self.session = session
+        self._search = LatestSearch(session)
+        self._disk_name = ""
+        self._plan: RetirePlan | None = None
+        self.resize(820, 520)
+        self.verdict = VerdictLabel()
+        self.remarks = hint_label()
+        self.table = DataTable(
+            [
+                Column("name", "Root"),
+                Column("missing", "Only here", format_count, align_right=True),
+                Column("missing_bytes", "Size", format_size, align_right=True),
+                Column("state", "State"),
+            ],
+            stretch=["state"],
+        )
+        self.table.itemSelectionChanged.connect(self._update_buttons)
+        self.copy_button = QPushButton("Copy these first…")
+        self.copy_button.clicked.connect(self._copy)
+        self.remove_button = primary_button("Remove its roots from the catalog…")
+        self.remove_button.clicked.connect(self.remove)
+        close_button = QPushButton("Close")
+        close_button.clicked.connect(self.close)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(24, 20, 24, 18)
+        layout.setSpacing(12)
+        layout.addWidget(self.verdict)
+        layout.addWidget(self.table, stretch=1)
+        layout.addWidget(self.remarks)
+        layout.addWidget(hint_label(STEPS))
+        layout.addLayout(row_of(self.copy_button, None, close_button, self.remove_button))
+        session.catalog_changed.connect(self._look_again)
+
+    def ask(self, disk_name: str) -> None:
+        self._disk_name = disk_name
+        self.setWindowTitle(f"Retire {disk_name}")
+        self.open()
+        self._look()
+
+    def _look_again(self) -> None:
+        if self.isVisible():
+            self._look()
+
+    def _look(self) -> None:
+        name = self._disk_name
+        self._show("Looking at the files…", "neutral", None)
+        self._search.start(
+            lambda db, report_progress, should_stop: plan_retiring(db, name, should_stop),
+            lambda plan: self._show(plan.verdict, plan.tone, plan),
+            lambda error: self._show(error_text(error), "bad", None),
+        )
+
+    def _show(self, verdict: str, tone: str, plan: RetirePlan | None) -> None:
+        self._plan = plan
+        self.verdict.show_verdict(verdict, tone)
+        remarks = plan.remarks if plan else []
+        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks[:8]))
+        self.remarks.setVisible(bool(remarks))
+        roots = plan.roots if plan else ()
+        rows = [{"name": root.name, "missing": root.missing, "missing_bytes": root.missing_bytes, "state": root.state} for root in roots]
+        self.table.set_rows(rows, keys=roots)
+        first = next((root for root in roots if root.missing), None)
+        if first is not None:
+            self.table.select_key(first)
+        self._update_buttons()
+
+    def _update_buttons(self) -> None:
+        root: RootToRetire | None = self.table.selected_key()
+        self.copy_button.setEnabled(root is not None and root.missing > 0)
+        self.remove_button.setEnabled(self._plan is not None and self._plan.can_go)
+
+    def _copy(self) -> None:
+        root: RootToRetire = self.table.selected_key()
+        self.copying_wanted.emit(f"{root.name}:", [other.name for other in self._plan.roots])
+
+    def remove(self) -> None:
+        """Let the catalog forget all roots on this disk, if the user really wants that."""
+        plan = self._plan
+        names: Collection[str] = [root.name for root in plan.roots]
+        doubt = "" if plan.tone == "good" else "Some copies can't be looked at right now: they are only known from the last scans.\n\n"
+        if not confirm(
+            self,
+            f"Remove {', '.join(names)} from the catalog?",
+            f"{doubt}The catalog forgets everything that is on {plan.disk_name}. The files themselves are not touched. The history is kept: a copy of "
+            "the whole catalog, as it is now, is saved next to it.",
+            "Remove",
+        ):
+            return
+        if self.session.is_collecting():
+            show_busy(self)
+            return
+
+        def work(db, report_progress, should_stop) -> None:  # runs in the background
+            with catalog_lock(db):
+                for name in names:
+                    forget_root(db, require_root(db, name))
+
+        def done(result: None) -> None:
+            self.close()
+            self.session.catalog_changed.emit()
+
+        def failed(error: Exception) -> None:
+            show_error(self, error)
+            self.session.catalog_changed.emit()
+
+        self.remove_button.setEnabled(False)
+        self.session.run_in_background(work, on_success=done, on_failure=failed, collects=True)

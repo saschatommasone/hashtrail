@@ -396,9 +396,14 @@ class _DamagedFilesTab(_CheckTab):
 class _DisksTab(_CheckTab):
     """What would be lost if a disk broke? The disks are above, and the files that are only on the selected one below."""
 
+    retiring_wanted = pyqtSignal(str)  # can this disk go?
+
     def __init__(self, session: Session):
         self.check_button = primary_button("Check")
-        controls = row_of(QLabel("What exists only on one disk, and would be gone with it?"), None, self.check_button)
+        self.retire_button = QPushButton("Retire this disk…")
+        self.retire_button.setToolTip("Copy what exists only there, and then remove its roots from the catalog.")
+        self.retire_button.setEnabled(False)
+        controls = row_of(QLabel("What exists only on one disk, and would be gone with it?"), None, self.retire_button, self.check_button)
         self.disks = DataTable(
             [
                 Column("name", "Disk"),
@@ -417,6 +422,7 @@ class _DisksTab(_CheckTab):
         self.layout().insertWidget(self.layout().count() - 1, self.disks)
         self.check_button.clicked.connect(self.check)
         self.disks.itemSelectionChanged.connect(self._list_files)
+        self.retire_button.clicked.connect(lambda: self.retiring_wanted.emit(self.disks.selected_key().name))
 
     def check(self) -> None:
         def work(db, report_progress, should_stop) -> tuple[list[DiskRisk], list[str]]:  # runs in the background
@@ -443,6 +449,7 @@ class _DisksTab(_CheckTab):
 
     def _list_files(self) -> None:
         risk: DiskRisk | None = self.disks.selected_key()
+        self.retire_button.setEnabled(risk is not None)
         self.table.set_rows([])
         if risk is None or not risk.only_here:
             self._files.drop()

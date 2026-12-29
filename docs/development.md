@@ -61,6 +61,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/duplicates.py`, `analysis/wasted_space.py` | duplicate files, and the folders with the most of them |
 | `analysis/similar_folders.py`, `analysis/comparing.py` | similar folders, and what is different in two folders |
 | `analysis/disk_risks.py`, `mounted_disks.py` | what exists only on one disk, and which folders are on the same one |
+| `analysis/retiring.py` | whether a whole disk can go, with all roots on it |
 | `analysis/outside.py` | reading a folder that isn't in the catalog, e.g. a memory card, so that `coverage.py` can check it |
 | `analysis/rebuilding.py`, `rebuild_script.py` | bringing back a folder as it was after an earlier scan, and the script for that |
 | `analysis/damage.py`, `repair_script.py` | damaged files, and the script that replaces them by intact copies |

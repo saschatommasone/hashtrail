@@ -41,6 +41,7 @@ from hashtrail.gui.pages.logs_page import LogsPage
 from hashtrail.gui.pages.roots_page import RootsPage
 from hashtrail.gui.pages.similar_folders_page import SimilarFoldersPage
 from hashtrail.gui.rebuild_dialog import RebuildDialog
+from hashtrail.gui.retire_dialog import RetireDialog
 from hashtrail.gui.requests import ADD, CHECK, COMPARE, WHERE, Request, RequestInbox
 from hashtrail.gui.session import Session
 from hashtrail.gui.widgets import dropped_paths, set_tone
@@ -76,6 +77,7 @@ class MainWindow(QMainWindow):
         self.backups_dialog.catalog_wanted.connect(self.open_catalog)
         self.copy_dialog = CopyDialog(self, self.session)
         self.rebuild_dialog = RebuildDialog(self, self.session)
+        self.retire_dialog = RetireDialog(self, self.session)
 
         self.roots_page = RootsPage(self.session)
         self.duplicates_page = DuplicatesPage(self.session)
@@ -117,6 +119,8 @@ class MainWindow(QMainWindow):
             page.cleanup_wanted.connect(self.clean_up_folder)
         self.backup_check_page.folder_tab.copying_wanted.connect(self.copy_dialog.ask)
         self.similar_folders_page.copying_wanted.connect(lambda folder, target: self.copy_dialog.ask(folder, target=target))
+        self.backup_check_page.disks_tab.retiring_wanted.connect(self.retire_dialog.ask)
+        self.retire_dialog.copying_wanted.connect(lambda folder, without_roots: self.copy_dialog.ask(folder, without_roots=without_roots))
         self.backup_check_page.lost_tab.rebuilding_wanted.connect(self.rebuild_dialog.ask)
         self.history_page.rebuilding_wanted.connect(self.rebuild_dialog.ask)
         self.history_page.log_wanted.connect(self.show_scan_in_log)

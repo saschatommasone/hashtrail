@@ -13,7 +13,7 @@ them, and says where in another folder they could go. hashtrail doesn't copy the
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -84,11 +84,12 @@ def plan_copying(
     copy_roots: Sequence[str] = (),
     should_stop: Callable[[], bool] = lambda: False,
     outside: OutsideFolder | None = None,
+    without_roots: Collection[str] = (),
 ) -> CopyPlan:
     """Find the files in `folder` (or below it) that exist nowhere else, and a place for each of them in `target`.
 
     `copy_roots` are the only roots whose copies count, as for `check_coverage`. If `should_stop` returns True,
-    ScanCancelled is raised. `outside`: the folder isn't in the catalog, and this is what is in it. Then `root` is `outside.root`.
+    ScanCancelled is raised. Copies in `without_roots` don't count. `outside`: the folder isn't in the catalog, and this is what is in it. Then `root` is `outside.root`.
     """
     place = outside.place() if outside else Location(root.name, root.path, folder)
     refuse_what_cannot_be_looked_at(place, root)
@@ -97,7 +98,7 @@ def plan_copying(
     if outside:
         report = check_outside_folder(db, outside, copy_roots, should_stop)
     else:
-        report = check_coverage(db, root, folder, copy_roots, should_stop=should_stop)
+        report = check_coverage(db, root, folder, copy_roots, should_stop=should_stop, without_roots=without_roots)
 
     disk = DiskCheck(db, checked_folder=None)
     # Without a hash, it wasn't read, because the catalog has nothing of its size. Then nobody knows whether two of them are the same.
@@ -146,6 +147,8 @@ def plan_copying(
             f"changed, not readable or skipped by scans), and can't be in this list. Scan {root.name} again, then make a new one."
         )
     target_root = root_containing(list_roots(db), target, host=None)
+    if target_root is not None and target_root.name in without_roots:
+        raise HashtrailError(f"{target} is in {target_root.name}, and copies there don't count now. Please choose a folder on another disk.")
     if target_root is None:
         remarks.append(f"{target} isn't in the catalog yet. Add it after that: copies only count when a scan has seen them.")
     top_of_target, rules = (target_root.path, ExcludeRules.from_text(target_root.excludes)) if target_root else (target, ExcludeRules())

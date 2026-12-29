@@ -183,6 +183,18 @@ belong together, and so do all shares and SSH folders of one NAS: a copy on the 
   IP address, counts as two machines. The answer says so if that is possible.
 - The disks inside of a NAS count as one. Whether it survives if one of them breaks depends on how it was set up.
 
+### Retiring a disk
+
+An old disk shall go, or it is broken already? Select it there, and click "Retire this disk…" (or: `hashtrail retire usb-disk`).
+
+1. **Copy what is only there:** hashtrail checks every root on it, and copies in the other roots on the same disk don't count: they go, too. "Copy these first…"
+   makes [a script](#when-a-few-files-have-to-be-copied-first). Run it, and scan the folder with the copies.
+2. **When all roots are fine,** erase the disk, or put it away. hashtrail doesn't do that.
+3. **Remove its roots from the catalog.** Otherwise, hashtrail would go on counting its files as copies "according to the last scans". The history is kept in a
+   copy of the catalog.
+
+If the disk is broken, nothing can be copied from it anymore. But you see what was only there, and can look for it, e.g. with "Rebuild a folder…".
+
 ## Similar folders
 
 Before you delete one of two folders because `compare` says that they are the same, read the lines with "But:" below that. They say if both could be one

@@ -1,0 +1,134 @@
+"""Tests of retiring a disk: is everything on it also on others, and what has to be done before it can go?"""
+
+import json
+import random
+import subprocess
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from hashtrail import backups
+from hashtrail.analysis import disk_risks, retiring
+from hashtrail.analysis.copying import plan_copying
+from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.retiring import plan_retiring
+from hashtrail.catalog.roots import forget_root, require_root
+from hashtrail.cli import app
+from hashtrail.copy_script import save_script
+from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import DiskBehind
+
+from helpers import scan_tree, unplug, write_files
+
+
+@pytest.fixture
+def on_disk(monkeypatch) -> dict[str, str]:
+    """root name -> name of the disk that it is said to be on. The others are on a disk of their own."""
+    disks: dict[str, str] = {}
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(name := disks.get(root.name, f"disk of {root.name}"), name))
+    return disks
+
+
+def scan(db, tmp_path: Path, **roots: dict[str, str]) -> None:
+    for name, files in roots.items():
+        write_files(tmp_path / name, files)
+        scan_tree(db, tmp_path / name, name)
+
+
+def test_from_the_first_question_to_the_end(db, tmp_path, on_disk):
+    on_disk.update(photos="old", music="old")
+    scan(db, tmp_path, photos={"a": "a", "b": "bb", "c": "ccc"}, music={"a": "a", "b": "bb"}, nas={"a": "a"})
+    assert check_coverage(db, require_root(db, "music"), "").is_covered  # but its copies in "photos" go with it
+    plan = plan_retiring(db, "old")
+    assert {root.name: (root.missing, root.missing_bytes) for root in plan.roots} == {"photos": (2, 5), "music": (1, 2)}
+    assert plan.verdict == "old can't go yet: 3 files (7 B) can't be found on any other disk." and not plan.can_go
+    names = [root.name for root in plan.roots]
+    for name in names:
+        copies = plan_copying(db, require_root(db, name), "", tmp_path / "nas", without_roots=names)
+        if copies.files:
+            save_script(copies, tmp_path / "copy.sh")
+            subprocess.run(["sh", str(tmp_path / "copy.sh")], input="y\n", capture_output=True, text=True, timeout=60, check=True)
+            scan_tree(db, tmp_path / "nas", "nas")
+    plan = plan_retiring(db, "old")
+    assert plan.verdict == "old can go: everything on it is also on other disks." and plan.tone == "good"
+    assert {root.state for root in plan.roots} == {"all of it is on other disks"}
+    for name in names:
+        forget_root(db, require_root(db, name))
+    with pytest.raises(HashtrailError, match="no disk named 'old'"):
+        plan_retiring(db, "old")
+    with pytest.raises(HashtrailError, match="copies there don't count now"):
+        plan_copying(db, require_root(db, "nas"), "", _root_on_same_disk(db, tmp_path), without_roots=["same"])
+
+
+def _root_on_same_disk(db, tmp_path: Path) -> Path:
+    scan(db, tmp_path, same={"x": "x"})
+    return tmp_path / "same"
+
+
+def test_disk_that_is_broken_already(db, tmp_path, on_disk):
+    (tmp_path / "disks").mkdir()
+    write_files(tmp_path / "disks/usb", {"a": "a", "b": "b"})
+    scan_tree(db, tmp_path / "disks/usb", "usb")
+    scan(db, tmp_path, nas={"a": "a"})
+    unplug(tmp_path / "disks/usb")
+    assert plan_retiring(db, "disk of usb").roots[0].state == "1 file (1 B) only here"
+    scan(db, tmp_path, nas={"b": "b"})
+    plan = plan_retiring(db, "disk of usb")
+    assert plan.tone == "neutral" and plan.can_go and plan.verdict.startswith("According to the last scans, everything on disk of usb")
+
+
+def test_empty_root_and_files_that_are_not_in_the_catalog(db, tmp_path, on_disk):
+    on_disk.update(empty="old", usb="old")
+    (tmp_path / "empty").mkdir()
+    scan_tree(db, tmp_path / "empty", "empty")
+    scan(db, tmp_path, usb={"a": "a"}, nas={"a": "a"})
+    assert plan_retiring(db, "old").can_go and {root.state for root in plan_retiring(db, "old").roots} == {"empty", "all of it is on other disks"}
+    write_files(tmp_path / "usb", {"new": "new"})
+    plan = plan_retiring(db, "old")
+    assert not plan.can_go and "nothing can be said about some of its files" in plan.verdict
+
+
+def test_backups_of_the_catalog_on_the_disk(db, tmp_path, on_disk, monkeypatch):
+    scan(db, tmp_path, usb={"a": "a"}, nas={"a": "a"})
+    (tmp_path / "for backups").mkdir()
+    backups.choose_folder(db, tmp_path / "for backups")
+    assert plan_retiring(db, "disk of usb").can_go
+    monkeypatch.setattr(retiring, "disk_behind", lambda folder, is_there: DiskBehind("disk of usb", "usb"))
+    plan = plan_retiring(db, "disk of usb")
+    assert not plan.can_go and "the backups of hashtrail's catalog are on it" in plan.verdict
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_nothing_is_lost_if_a_disk_goes_after_a_good_answer(db, tmp_path, on_disk, seed):
+    rng = random.Random(seed)
+    names = "abcd"
+    on_disk.update({name: rng.choice(["x", "y"]) for name in names})
+    for name in names:
+        scan(db, tmp_path, **{name: {str(number): f"content {rng.randrange(rng.choice([3, 8]))}" for number in range(6)}})
+    for _ in range(rng.randrange(3)):  # after the last scan
+        rng.choice([path for name in names for path in (tmp_path / name).iterdir()]).write_text(f"new {rng.random()}")
+    for disk in sorted(set(on_disk.values())):
+        contents = {name: {path.read_text() for path in (tmp_path / name).iterdir()} for name in names}
+        here = set().union(*(contents[name] for name in names if on_disk[name] == disk))
+        elsewhere = set().union(*(contents[name] for name in names if on_disk[name] != disk), set())
+        assert not (plan_retiring(db, disk).can_go and here - elsewhere)
+
+
+def test_command(tmp_path, on_disk):
+    def run(*arguments, exit_code=0):
+        result = CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), *arguments], env={"COLUMNS": "250"})
+        assert result.exit_code == exit_code, result.output
+        return result.stdout
+
+    on_disk.update(a="old", b="old")
+    for name, files in {"a": {"1": "1"}, "b": {"1": "1"}, "nas": {"x": "x"}}.items():
+        write_files(tmp_path / name, files)
+        run("scan", str(tmp_path / name))
+    answer = run("retire", "old", exit_code=1)
+    assert "old can't go yet: 2 files" in answer and "hashtrail rescue a: OTHER_FOLDER --without a --without b -o copy.sh" in answer
+    assert "1 file (1 B)" in run("rescue", "a:", str(tmp_path / "nas"), "--without", "a", "--without", "b")
+    write_files(tmp_path / "nas", {"1": "1"})
+    run("scan", "nas")
+    assert "hashtrail forget a && hashtrail forget b" in run("retire", "old")
+    assert [row["state"] for row in json.loads(run("retire", "old", "-f", "json"))] == ["all of it is on other disks"] * 2

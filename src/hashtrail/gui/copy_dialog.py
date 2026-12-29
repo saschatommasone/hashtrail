@@ -1,5 +1,7 @@
 """The dialog about what has to be copied before a folder can go (see analysis/copying.py), and saving a script for that."""
 
+from collections.abc import Collection
+
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.analysis.copying import CopyPlan, FileToCopy, folder_for_copies, plan_copying
@@ -25,6 +27,7 @@ class CopyDialog(QDialog):
         self.session = session
         self._search = LatestSearch(session)
         self._folder = self._copy_root = ""
+        self._without_roots: Collection[str] = ()  # copies in these don't count
         self._target = ""  # a path, or ROOT:PATH
         self._plan: CopyPlan | None = None
         self.setWindowTitle("Copy what exists nowhere else")
@@ -68,12 +71,12 @@ class CopyDialog(QDialog):
         layout.addLayout(row_of(None, close_button, self.save_button))
         session.catalog_changed.connect(self._look_again)
 
-    def ask(self, folder: str, copy_root: str = "", target: str = "") -> None:
+    def ask(self, folder: str, copy_root: str = "", target: str = "", without_roots: Collection[str] = ()) -> None:
         """Show what has to be copied before `folder` (ROOT:PATH) can go. Only copies in `copy_root` count, if it is given.
 
         `target` is the folder for the copies, as a path or as ROOT:PATH. Without it, the user has to choose one.
         """
-        self._folder, self._copy_root, self._target = folder, copy_root, target
+        self._folder, self._copy_root, self._target, self._without_roots = folder, copy_root, target, without_roots
         self.open()
         self._look()
 
@@ -90,7 +93,7 @@ class CopyDialog(QDialog):
 
     def _look(self) -> None:
         folder_text, target, copy_roots = self._folder, self._target, [self._copy_root] if self._copy_root else []
-        known = self.session.outside_folder
+        known, without_roots = self.session.outside_folder, self._without_roots
         self.target_label.setText(target)
         if not target:
             self._search.drop()
@@ -103,7 +106,7 @@ class CopyDialog(QDialog):
                 outside = read_outside_folder(db, path, known, should_stop=should_stop)
                 return plan_copying(db, outside.root, "", folder_for_copies(db, target), copy_roots, should_stop, outside)
             root, folder = resolve_location(db, folder_text)
-            return plan_copying(db, root, folder, folder_for_copies(db, target), copy_roots, should_stop)
+            return plan_copying(db, root, folder, folder_for_copies(db, target), copy_roots, should_stop, without_roots=without_roots)
 
         self._show_message("Looking at the files…")
         self._search.start(work, self._show_plan, on_failure=lambda error: self._show_message(error_text(error), "bad"))

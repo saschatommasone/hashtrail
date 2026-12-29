@@ -2,6 +2,9 @@
 
 ## Not released yet
 
+- **Retire a disk:** "Retire this disk…" on the tab "If a disk dies" (or `hashtrail retire`) checks all roots on a disk, makes scripts that copy what is only
+  there, and then removes its roots from the catalog. See [Retiring a disk](docs/cleaning-up.md#retiring-a-disk). `hashtrail rescue --without ROOT` ignores copies
+  in a root.
 - **When was a disk last verified?** The page "Roots" (and `hashtrail roots`) shows it in the column "Verified", the "Backup check" says it about the copies, and
   "Damaged files" about all roots. The column "Only in cloud" only appears if there are such files.
 - **Wanted copies:** mark a root as a backup (right-click it, or `hashtrail wanted usb on`), and "Duplicates" and "Similar folders" only show what is really too

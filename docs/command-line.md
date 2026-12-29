@@ -27,6 +27,7 @@ hashtrail cleanup usb:old                       # which of its files could go, b
 hashtrail cleanup usb:old --keep pool -o cleanup.sh   # a script for that, which you run yourself
 hashtrail rescue usb:old /Volumes/nas/old -o copy.sh   # a script that copies what exists only there, so that it can go
 hashtrail disks                                 # what if a disk dies: how much exists only there?
+hashtrail retire usb-disk                       # can this disk go, with all roots on it? And what has to be copied before?
 hashtrail unique laptop                         # files without a copy in another root
 hashtrail lost                                  # contents that exist nowhere anymore
 hashtrail rebuild usb:Photos                    # the former states of a folder, also of one that is gone
@@ -75,6 +76,7 @@ Ctrl-C stops a scan in good order; everything read so far is kept. `-v` shows ev
 |---|---|---|---|
 | all | done | an error, explained on stderr | 2: wrong options |
 | `covered` | every file has a copy that is there right now | a file has no copy, or nothing can be said about it | 3: every file has a copy, but only according to the last scans |
+| `retire` | everything on the disk is also on others, and was seen there right now | something is only there, or nothing can be said about it | 3: it is on others, but only according to the last scans |
 | `compare` | the same files in the same places | there are differences | |
 | `scan --verify` | every file was read and is unchanged, or was saved normally | a file is damaged, could not be read (also because it is only in the cloud), or disappeared during the scan | |
 | `scan`, `import` | done, also if some files could not be read (they are listed) | | 130: stopped with Ctrl-C |

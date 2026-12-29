@@ -1,4 +1,4 @@
-"""Commands that check whether data is safe: covered, rescue, unique, lost, disks, rebuild and damaged."""
+"""Commands that check whether data is safe: covered, rescue, unique, lost, disks, retire, rebuild and damaged."""
 
 import shlex
 import sqlite3
@@ -16,6 +16,7 @@ from hashtrail.analysis.damage import find_damaged_files
 from hashtrail.analysis.disk_risks import describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
 from hashtrail.analysis.outside import OutsideFolder, read_outside_folder
 from hashtrail.analysis.rebuilding import folder_states, fullest, plan_rebuilding
+from hashtrail.analysis.retiring import plan_retiring
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.scans import resolve_scan_reference
 from hashtrail.catalog.unreadable import hints_for
@@ -117,6 +118,10 @@ def rescue(
         Optional[list[str]],
         typer.Option("--in", help="Only files with a copy in this root don't have to be copied. Can be given several times."),
     ] = None,
+    without: Annotated[
+        Optional[list[str]],
+        typer.Option("--without", help="Copies in this root don't count, e.g. because it is on the same disk. Can be given several times."),
+    ] = None,
     output: Annotated[Optional[Path], typer.Option("--output", "-o", help="Write a script that copies the files if you run it.")] = None,
     limit: LimitOption = 100,
     output_format: FormatOption = OutputFormat.table,
@@ -129,7 +134,9 @@ def rescue(
     with catalog_connection(ctx) as db:
         outside = _read_if_outside(db, folder_text)
         root, folder = (outside.root, "") if outside is not None else resolve_location(db, folder_text)
-        plan = plan_copying(db, root, folder, folder_for_copies(db, target), copies_in or [], outside=outside)
+        plan = plan_copying(
+            db, root, folder, folder_for_copies(db, target), copies_in or [], outside=outside, without_roots=known_names(db, without or [])
+        )
     if output is not None:
         save_script(plan, output)
     shown = plan.files[:limit] if limit else plan.files
@@ -292,6 +299,44 @@ def disks(
         if at_risk:
             say(f"To list these files: hashtrail disks {shlex.quote(at_risk.name)}", style="dim")
     say_doubts(doubts, output_format)
+
+
+@app.command(rich_help_panel=BACKUPS)
+def retire(
+    ctx: typer.Context,
+    disk_name: Annotated[str, typer.Argument(metavar="DISK", help="The disk, as `hashtrail disks` calls it.")],
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """Can this disk go, with all roots on it? Says what is still missing on other disks, and what to do next.
+
+    Exit code 0: everything is also on other disks, seen there right now. 3: the same, but only according to the last scans. 1: not yet.
+    """
+    with catalog_connection(ctx) as db:
+        plan = plan_retiring(db, disk_name)
+    rows = [{"root": root.name, "missing": root.missing, "missing_bytes": root.missing_bytes, "state": root.state} for root in plan.roots]
+    columns = [
+        Column("root", "Root"),
+        Column("missing", "Only here", format_count, align_right=True),
+        Column("missing_bytes", "Size", format_size, align_right=True),
+        Column("state", "State"),
+    ]
+    print_rows(rows, columns, output_format)
+    if output_format is OutputFormat.table:
+        say(plan.verdict, style=VERDICT_COLORS[plan.tone])
+        for remark in plan.remarks:
+            say(f"- {remark}")
+        others = " ".join(f"--without {shlex.quote(root.name)}" for root in plan.roots)
+        for root in plan.roots:
+            if root.missing:
+                name = shlex.quote(f"{root.name}:")
+                say(f"To copy what is missing from {root.name}: hashtrail rescue {name} OTHER_FOLDER {others} -o copy.sh", style="dim")
+        if plan.can_go:
+            commands = " && ".join(f"hashtrail forget {shlex.quote(root.name)}" for root in plan.roots)
+            say(f"When you have put it away, let the catalog forget it: {commands}", style="dim")
+    if not plan.can_go:
+        raise typer.Exit(1)
+    if plan.tone != "good":
+        raise typer.Exit(EXIT_CODE_NOT_SEEN_NOW)
 
 
 @app.command(rich_help_panel=BACKUPS)

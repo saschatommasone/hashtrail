@@ -54,7 +54,7 @@ class DiskRisk:
 @about_one_moment
 def what_if_disks_die(db: sqlite3.Connection) -> list[DiskRisk]:
     """All disks, the one with the greatest loss first."""
-    disks = _disks(db)
+    disks = disks_with_roots(db)
     rows = db.execute(
         f"""
         {_CONTENTS_BY_DISK}
@@ -88,11 +88,8 @@ def what_if_disks_die(db: sqlite3.Connection) -> list[DiskRisk]:
 @about_one_moment
 def files_only_on(db: sqlite3.Connection, disk_name: str, limit: int = 0) -> list[FileInfo]:
     """The files whose content exists only on this disk, the biggest first. Of several with the same content, all are listed."""
-    disks = _disks(db)
-    number = next((number for number, (disk, _) in enumerate(disks) if disk.name == disk_name), None)
-    if number is None:
-        names = ", ".join(sorted(disk.name for disk, _ in disks))
-        raise HashtrailError(f"There is no disk named {disk_name!r}. There is: {names}." if disks else "Nothing was scanned yet.")
+    disks = disks_with_roots(db)
+    number = number_of(disks, disk_name)
     roots = {root.id: root for root in disks[number][1]}
     rows = db.execute(
         f"""
@@ -109,6 +106,15 @@ def files_only_on(db: sqlite3.Connection, disk_name: str, limit: int = 0) -> lis
         {**_parameters(db, disks), "disk": number, "roots": json.dumps(list(roots)), "limit": limit or -1},
     )
     return [FileInfo(Location(roots[row["root_id"]].name, roots[row["root_id"]].path, join(row["folder"], row["name"])), row["size"]) for row in rows]
+
+
+def number_of(disks: Sequence[tuple[DiskBehind, Sequence[Root]]], disk_name: str) -> int:
+    """Which one of these disks has this name? An unknown name is an error."""
+    number = next((number for number, (disk, _) in enumerate(disks) if disk.name == disk_name), None)
+    if number is None:
+        names = ", ".join(sorted(disk.name for disk, _ in disks))
+        raise HashtrailError(f"There is no disk named {disk_name!r}. There is: {names}." if disks else "Nothing was scanned yet.")
+    return number
 
 
 def describe_risks(risks: Sequence[DiskRisk]) -> str:
@@ -159,7 +165,7 @@ def _parameters(db: sqlite3.Connection, disks: Sequence[tuple[DiskBehind, Sequen
     }
 
 
-def _disks(db: sqlite3.Connection) -> list[tuple[DiskBehind, list[Root]]]:
+def disks_with_roots(db: sqlite3.Connection) -> list[tuple[DiskBehind, list[Root]]]:
     """The disks that roots are on, each with its roots. No name is there twice."""
     roots = [root for root in list_roots(db) if not root.is_imported and not is_gone(root)]
     disk_of = {root.name: _disk_behind_root(root) for root in roots}

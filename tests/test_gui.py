@@ -32,7 +32,7 @@ from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noq
 from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.mounted_disks import DiskBehind  # noqa: E402
-from hashtrail.gui import app, dialogs, log_view, main_window, scan_runner, session  # noqa: E402
+from hashtrail.gui import app, dialogs, log_view, main_window, retire_dialog, scan_runner, session  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
 from hashtrail.gui.pages import compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
@@ -960,6 +960,39 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
     assert f"Everything in {card}" in tab.verdict.text() and tab.verdict.property("tone") == "good"
     with window.session.catalog() as db:
         assert [root.name for root in list_roots(db)] == ["data"]
+
+
+def test_disk_is_retired(window, tmp_path, monkeypatch):
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name[:3], f"disk {root.name[:3]}"))
+    for name, files in {"usb 1": {"1": "aaa"}, "usb 2": {"1": "aaa"}}.items():
+        write_files(tmp_path / name, files)
+        with window.session.catalog() as db:
+            scan_tree(db, tmp_path / name, name)
+    window.session.catalog_changed.emit()
+    tab, dialog, copying = window.backup_check_page.disks_tab, window.retire_dialog, window.copy_dialog
+    tab.check()
+    wait_for_quiet(window)
+    tab.disks.selectRow(column_texts(tab.disks).index("disk usb"))
+    tab.retire_button.click()
+    wait_for_quiet(window)
+    assert "disk usb can't go yet: 2 files" in dialog.verdict.text() and not dialog.remove_button.isEnabled() and dialog.copy_button.isEnabled()
+    (tmp_path / "data/copies").mkdir()
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *arguments: str(tmp_path / "data/copies"))
+    dialog.copy_button.click()
+    copying.target_button.click()
+    wait_for_quiet(window)
+    assert copying.table.rowCount() == 1  # although the other root on this disk has a copy
+    copying.close()
+    write_files(tmp_path / "data", {"copies/1": "aaa"})
+    scan_again(window)
+    wait_for_quiet(window)
+    assert "disk usb can go" in dialog.verdict.text() and dialog.remove_button.isEnabled()
+    monkeypatch.setattr(retire_dialog, "confirm", lambda *arguments: True)
+    dialog.remove_button.click()
+    wait_for_quiet(window)
+    with window.session.catalog() as db:
+        assert [root.name for root in list_roots(db)] == ["data"]
+    assert not dialog.isVisible() and (tmp_path / "usb 1/1").exists()
 
 
 def test_copies_in_a_backup_are_wanted(window, tmp_path):

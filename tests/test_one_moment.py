@@ -29,6 +29,7 @@ from hashtrail.analysis.file_history import describe_copies, sightings_of_conten
 from hashtrail.analysis.file_search import FileQuery, find_files
 from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.analysis.rebuilding import folder_states, plan_rebuilding
+from hashtrail.analysis.retiring import plan_retiring
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import find_wasteful_folders
 from hashtrail.background_scans import describe_automatic_scans
@@ -124,6 +125,7 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "rebuild": lambda db: plan_rebuilding(db, two, "", top / "target"),
         "compare": lambda db: compare_folders(db, one, "", two, ""),
         "what if a disk dies": lambda db: what_if_disks_die(db),
+        "retire a disk": lambda db: plan_retiring(db, disk),
         "what is only there": lambda db: files_only_on(db, disk),
         "unique": lambda db: files_without_copy_in_other_roots(db, one),
         "lost": lambda db: find_lost_contents(db),
