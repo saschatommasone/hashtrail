@@ -126,6 +126,14 @@ def test_files_that_cannot_be_read_are_mentioned(db, tmp_path):
     assert report.remarks[0].startswith("2 files or folders could not be read") and find_damaged_files(db, []).no_longer_readable == 1
 
 
+def test_names_that_scans_skip_were_never_verified(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "a", "b.raw": "b"})
+    scan_tree(db, tmp_path / "usb", "usb", verify=True, also_exclude=["*.raw"])
+    report = find_damaged_files(db)
+    assert (report.tone, report.verdict) == ("neutral", "No damaged files are known.")
+    assert report.remarks[0] == "Scans skip the names that you have chosen (usb: *.raw), so nobody has verified such files."
+
+
 def test_damaged_files_are_a_part_of_the_state_of_a_root(db, tmp_path):
     """ "Verified: today" alone sounds as if all was well."""
 

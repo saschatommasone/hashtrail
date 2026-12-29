@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from hashtrail.analysis.blind_spots import skipped_patterns
 from hashtrail.analysis.copying import name_with
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.file_history import IN_BIN, THERE, describe_copies, sightings_of_content
@@ -65,6 +66,7 @@ class DamageReport:
     # What the last scans couldn't read, with the reason. A disk that fails mostly begins with that. Without what is only in the cloud.
     not_readable: tuple[tuple[str, str], ...] = ()
     no_longer_readable: int = 0  # how many files that an earlier scan could read
+    skipped: tuple[str, ...] = ()  # "root: patterns" of names that scans skip because of the user, so no verify has read such files
 
     @property
     def repairable(self) -> tuple[DamagedFile, ...]:
@@ -76,7 +78,7 @@ class DamageReport:
         if self.files or self.no_longer_readable:
             return "bad"
         too_old = (datetime.now(timezone.utc) - VERIFIED_LONG_AGO).isoformat()
-        is_unknown = self.not_readable or any(moment is None or moment < too_old for _, moment in self.verified)
+        is_unknown = self.not_readable or self.skipped or any(moment is None or moment < too_old for _, moment in self.verified)
         return "neutral" if is_unknown or not self.verified else "good"
 
     @property
@@ -88,6 +90,8 @@ class DamageReport:
                 f"{plural(len(self.not_readable), 'file or folder', 'files or folders')} could not be read by the last scan, so what is in there is unknown, "
                 f"e.g. {place} ({reason})."
             )
+        if self.skipped:
+            remarks.append(f"Scans skip the names that you have chosen ({'; '.join(self.skipped)}), so nobody has verified such files.")
         return [*remarks, self.remark]
 
     @property
@@ -149,7 +153,8 @@ def find_damaged_files(
         if not is_only_in_cloud(problem.reason) and problem.reason != SAME_NAME_REASON
     ]
     no_longer_readable = sum(len(known_but_unreadable(db, root_id)) for root_id in roots)
-    return DamageReport(tuple(files), verified, tuple(not_readable), no_longer_readable)
+    skipped = tuple(f"{root.name}: {', '.join(patterns)}" for root in roots.values() if (patterns := skipped_patterns(db, root)))
+    return DamageReport(tuple(files), verified, tuple(not_readable), no_longer_readable, skipped)
 
 
 @about_one_moment
