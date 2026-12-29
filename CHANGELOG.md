@@ -54,6 +54,8 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **A file that can't be read anymore** is also remembered if its folder is moved or renamed. Before, the next scan recognised it by its number, didn't read it, and it counted as a good
+  copy again.
 - Before you delete an old home folder, "Can I delete a folder?" says if the catalog of another hashtrail is in it. Scans skip that, so before, nobody was told. The same goes for files in
   `lost+found`, where Linux puts what it has found after a crash.
 - **Copies that are really on the disk:** after "Copy these first…", hashtrail advises to eject the disk with the copies and connect it again before the next scan. Else, the system answers

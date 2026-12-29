@@ -457,6 +457,28 @@ def test_file_that_a_verify_could_not_read_is_not_forgotten_by_the_next_scan(db,
     assert scan_tree(db, tree.parent).stats.files_hashed == 0
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_file_that_cannot_be_read_is_not_forgotten_when_it_is_moved(db, tmp_path):
+    """A scan recognises a moved file by its number, and doesn't read it. In its new place, it was a good one again."""
+    write_files(tmp_path / "disk", {"old/a.txt": "a", "old/b.txt": "b", "new/c.txt": "c"})
+    give_own_times(tmp_path / "disk")
+    scan_tree(db, tmp_path / "disk", "disk")
+    (tmp_path / "disk/old/a.txt").chmod(0)
+    assert scan_tree(db, tmp_path / "disk", "disk", verify=True).no_longer_readable == 1
+    (tmp_path / "disk/old").rename(tmp_path / "disk/renamed")
+    result = scan_tree(db, tmp_path / "disk", "disk")
+    assert [problem.path for problem in result.unreadable] == ["renamed/a.txt"] and result.stats.files_hashed == 0  # the other one wasn't read
+    assert set(catalog_state(db, "disk")) == {"renamed/b.txt", "new/c.txt"}
+    # Also if only the part is scanned that it was moved to.
+    write_files(tmp_path / "disk", {"old/d.txt": "d"})
+    set_mtime(tmp_path / "disk/old/d.txt", FIXED_MTIME + 12345)
+    scan_tree(db, tmp_path / "disk", "disk")
+    (tmp_path / "disk/old/d.txt").chmod(0)
+    scan_tree(db, tmp_path / "disk", "disk", verify=True)
+    (tmp_path / "disk/old/d.txt").rename(tmp_path / "disk/new/d.txt")
+    assert [problem.path for problem in scan_tree(db, tmp_path / "disk/new", "disk").unreadable] == ["new/d.txt"]
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")
 def test_scan_of_an_unreadable_folder_fails(db, tree):
     # E.g. macOS doesn't let the app read the folder: "0 files" would be misleading.

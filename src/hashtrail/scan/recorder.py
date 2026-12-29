@@ -319,10 +319,10 @@ class SnapshotRecorder:
         self._known_files = KnownFiles(db, root.id)
         self._findings: dict[str, _DiskFindings] = defaultdict(_DiskFindings)  # by FolderListing.disk
         self._files_known_before = catalog_files.count_current_files(db, root.id, subtree)
-        # What the last scan couldn't read (paths as they are in the catalog so far).
+        # What the last scan couldn't read (paths as they are in the catalog so far). In all of the root: a file can be moved from another part of it.
         self._not_readable_before = {
             problem.path
-            for problem in list_unreadable(db, root.id, subtree)
+            for problem in list_unreadable(db, root.id)
             if problem.reason != SAME_NAME_REASON and not is_only_in_cloud(problem.reason)
         }
         self._visited_folders: set[str] = set()
@@ -454,8 +454,10 @@ class SnapshotRecorder:
         for index, known_file in known_files.items():
             place = places[index]
             self._explained_version_ids.update(name.version_id for name in known_file.other_names)
-            # Verifying means reading every file, also moved ones. And only reading a file downloads it.
-            has_to_be_read = self._verify or to_check[place].check.observed.is_in_cloud
+            # Verifying means reading every file, also moved ones. And only reading a file downloads it. If it couldn't be read before, it probably
+            # still can't, and nobody would notice that in its new place.
+            was_not_readable = any(name.path in self._not_readable_before for name in known_file.other_names)
+            has_to_be_read = self._verify or was_not_readable or to_check[place].check.observed.is_in_cloud
             what_for = "expected_sha256" if has_to_be_read else "known_sha256"
             to_check[place] = replace(
                 to_check[place], other_names=known_file.other_names, **{what_for: known_file.sha256}
