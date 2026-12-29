@@ -112,7 +112,7 @@ class RetirePlan:
         remarks = []
         if self.never_scanned:
             some = ", ".join(self.never_scanned[:5]) + (", …" if len(self.never_scanned) > 5 else "")
-            remarks.append(f"Never scanned: {some}. Nobody knows whether that is anywhere else. Scan it, or look at it yourself and delete it.")
+            remarks.append(f"Never scanned: {some}. Nobody knows whether that is anywhere else. Scan it, or delete it if you are sure that you don't need it.")
         elif not self.was_looked_at:
             remarks.append(f"Only the scanned folders on {self.disk_name} are known. If there are others, look at them yourself.")
         remarks += [f"{root.name}: {remark}" for root in self.roots if root.report for remark in root.report.remarks]
