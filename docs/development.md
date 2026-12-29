@@ -95,6 +95,9 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 - [`test_traps.py`](../tests/test_traps.py) lets something happen after the last scan, at random and full of traps: links are left behind, files change
   places, disks get other names, inode numbers are given to new files. Then it compares every green answer, and every file that could go, with what is
   really on the disks.
+- [`test_green_answers.py`](../tests/test_green_answers.py) asks every question, not only whether a folder can go: is there a backup of everything, is anything lost, what if a disk
+  dies, are two folders the same, are there damaged files? Before that, files can't be read anymore, are damaged silently, are in caches and clouds, scans are stopped, and disks unplugged.
+  If an answer is good, and no doubt is mentioned, it must be true. A new kind of good news belongs in there, too.
 - [`test_one_moment.py`](../tests/test_one_moment.py) lets another program change the catalog in the middle of an answer. The answer must be about the moment
   before that or after it, never a mixture. Whoever asks the catalog several questions for one answer needs `@about_one_moment` (in `catalog/database.py`).
 - [`test_cleanup.py`](../tests/test_cleanup.py) runs the scripts for cleaning up after random changes, in every shell it finds, and checks that every
