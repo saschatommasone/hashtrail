@@ -25,6 +25,8 @@ class ScanProgress:
     bytes_read: int = 0
     seconds_reading: float = 0.0
     current_file: str | None = None
+    # False: files that may be duplicates are read first. True: that is done, and only the others are left. None: there is no such order.
+    are_duplicates_read: bool | None = None
 
     @property
     def fraction(self) -> float | None:
@@ -48,7 +50,13 @@ class ScanProgress:
     @property
     def step(self) -> str:
         """What the scan is doing, in words."""
-        return "Reading new and changed files" if self.is_reading else "Looking for changes"
+        if not self.is_reading:
+            return "Looking for changes"
+        if self.are_duplicates_read is None:
+            return "Reading new and changed files"
+        if self.are_duplicates_read:
+            return "Reading the rest, files of a size that no other file has"
+        return "Reading files that may be duplicates first"
 
     @property
     def details(self) -> str:

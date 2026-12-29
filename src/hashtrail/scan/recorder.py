@@ -10,6 +10,8 @@ three steps:
 2. Read: the files on the to-do list are hashed in the background, and stored as new
    versions. This is committed every few seconds, so a scan that is stopped loses almost
    nothing: the next one only reads what is still missing.
+   Files that may be duplicates come first: those whose size occurs more than once. On a slow
+   network disk, the first scan of the others can take many hours more.
    Moved files are recognised by their inode and don't have to be read (see known_files.py), and
    a file with several names (hard links) is read only once. The inode also tells if a file was
    replaced by another one with the same size and modification time.
@@ -28,7 +30,7 @@ Files that are only in the cloud are left alone, because reading them would down
 import shutil
 import sqlite3
 import time
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import asdict, dataclass, field, replace
@@ -305,6 +307,8 @@ class SnapshotRecorder:
         self._visited_folders: set[str] = set()
         self._unreadable_paths: set[str] = set()  # files, and folders whose content is unknown
         self._to_do: deque[_FileToStore] = deque()
+        self._to_do_later: deque[_FileToStore] = deque()  # files of a size that nothing else has, so they can't be duplicates
+        self._are_duplicates_read: bool | None = None  # None: it doesn't matter, because all files are read in one go
         # Files with several names (hard links): the first name is on the to-do list, and the
         # other names wait here for its hash.
         self._other_names: dict[FileIdentity, list[_FileToStore]] = {}
@@ -395,6 +399,24 @@ class SnapshotRecorder:
                 self._recognise_moved_files(findings.to_check)
             for item in findings.to_check:
                 self._add_to_do(item)
+        if not self._verify:
+            self._put_likely_duplicates_first()
+
+    def _put_likely_duplicates_first(self) -> None:
+        """Split the to-do list, if there are both kinds of files on it. What doesn't have to be read stays in front."""
+        sizes = Counter(item.check.observed.size for item in self._to_do if item.known_sha256 is None)
+        rare = {size for size, count in sizes.items() if count == 1 and size}
+        rare -= self._sizes_in_catalog(rare)
+        later = deque(item for item in self._to_do if item.known_sha256 is None and item.check.observed.size in rare)
+        if not later or len(later) == self._files_to_read:
+            return
+        self._to_do = deque(item for item in self._to_do if item.known_sha256 is not None or item.check.observed.size not in rare)
+        self._to_do_later = later
+        self._are_duplicates_read = False
+
+    def _sizes_in_catalog(self, sizes: set[int]) -> set[int]:
+        """Which of these sizes files have that the catalog knows."""
+        return {row[0] for row in self._db.execute("SELECT DISTINCT size FROM content") if row[0] in sizes} if sizes else set()
 
     def _recognise_moved_files(self, to_check: list[_FileToStore]) -> None:
         """Find the files that the catalog knows under other names, because they were moved or hard-linked."""
@@ -527,6 +549,17 @@ class SnapshotRecorder:
             self._keep_going()
         self._findings.clear()  # it isn't needed anymore, and can be very big
         self._reading_since = time.monotonic()
+        self._work_off_list()
+        if self._to_do_later:
+            self._db.commit()  # so that others can see all duplicates now
+            log.info("scan.duplicates_read", files_read=self._files_read, files_left=len(self._to_do_later))
+            self._are_duplicates_read = True
+            self._to_do, self._to_do_later = self._to_do_later, deque()
+            if self._on_progress is not None:
+                self._on_progress(self._progress())
+            self._work_off_list()
+
+    def _work_off_list(self) -> None:
         while self._to_do or self._waiting:
             if self._to_do and len(self._waiting) < self._max_files_waiting:
                 self._start_next_file()
@@ -748,4 +781,5 @@ class SnapshotRecorder:
             bytes_read=self._hasher.bytes_read,
             seconds_reading=time.monotonic() - self._reading_since,
             current_file=self._waiting[0][0].path if self._waiting else None,
+            are_duplicates_read=self._are_duplicates_read,
         )

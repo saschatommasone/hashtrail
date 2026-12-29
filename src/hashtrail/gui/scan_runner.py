@@ -23,6 +23,7 @@ from hashtrail.keep_awake import keep_awake
 from hashtrail.paths import location
 from hashtrail.remote.connection import SshSettings
 from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.progress import ScanProgress
 from hashtrail.scan.results import (
     DifferentFolder,
     FolderIsGone,
@@ -136,15 +137,22 @@ class ScanRunner(QObject):
                 )
 
         self._current = request
+        self._duplicates_are_shown = False
         self._report.was_asked_for |= not request.is_automatic
         self.card.start(self._current_title())
         self._job = self.session.run_in_background(
             work,
             on_success=self._scan_finished,
             on_failure=self._scan_failed,
-            on_progress=self.card.show_progress,
+            on_progress=self._show_progress,
             collects=True,
         )
+
+    def _show_progress(self, progress: ScanProgress) -> None:
+        self.card.show_progress(progress)
+        if progress.are_duplicates_read and not self._duplicates_are_shown:
+            self._duplicates_are_shown = True
+            self.session.catalog_changed.emit()  # the page "Duplicates" doesn't have to wait for the rest of the scan
 
     def _current_title(self) -> str:
         waiting = f" ({len(self._waiting)} more to come)" if self._waiting else ""

@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Scans read files that may be duplicates first:** those whose size occurs more than once. During the first scan of a big, slow disk, the page "Duplicates" is
+  complete long before the scan ends.
 - **Retire a disk:** "Retire this disk…" on the tab "If a disk dies" (or `hashtrail retire`) checks all roots on a disk, makes scripts that copy what is only
   there, and then removes its roots from the catalog. See [Retiring a disk](docs/cleaning-up.md#retiring-a-disk). `hashtrail rescue --without ROOT` ignores copies
   in a root.

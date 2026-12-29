@@ -962,6 +962,14 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
         assert [root.name for root in list_roots(db)] == ["data"]
 
 
+def test_duplicates_are_shown_before_the_scan_ends(window, tmp_path, monkeypatch):
+    seen = []
+    window.session.catalog_changed.connect(lambda: seen.append(window.scans.is_running() if hasattr(window, "scans") else window.roots_page.scans.is_running()))
+    write_files(tmp_path / "data", {"1": "same size", "2": "same size", "3": "of another size"})
+    scan_again(window)
+    assert seen[0] is True and seen[-1] is False  # once while it is running, and at its end
+
+
 def test_disk_is_retired(window, tmp_path, monkeypatch):
     monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name[:3], f"disk {root.name[:3]}"))
     for name, files in {"usb 1": {"1": "aaa"}, "usb 2": {"1": "aaa"}}.items():

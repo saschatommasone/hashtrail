@@ -19,7 +19,9 @@ catalog. Its history is kept in a copy (see [Nothing is ever deleted](catalog-an
 
 ## Scans
 
-A scan first looks at all folders, then reads what is new or changed (that is why it knows how much is left), and finally records what is gone. A file
+A scan first looks at all folders, then reads what is new or changed (that is why it knows how much is left), and finally records what is gone. Of the files that
+it has to read, those that may be duplicates come first: their size occurs more than once, in this scan or in the catalog. So during a long first scan, the page
+"Duplicates" is complete long before the end. A file
 is new or changed if its size or modification time is different, or if another file has taken its place (then it has a new inode number, while most
 files on the disk still have theirs, or there are only a few files).
 
