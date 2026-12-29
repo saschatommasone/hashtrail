@@ -23,6 +23,7 @@ from hashtrail.analysis.disk_risks import (
 from hashtrail.analysis.outside import OutsideFolder, read_outside_folder
 from hashtrail.analysis.rebuilding import folder_states, fullest, plan_rebuilding
 from hashtrail.analysis.retiring import plan_retiring
+from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.scans import resolve_scan_reference
 from hashtrail.catalog.unreadable import hints_for
@@ -180,7 +181,7 @@ def unique(
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
     """List the files of a root that exist in no other root: they have no backup."""
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         root = require_root(db, root_name)
         files = files_without_copy_in_other_roots(db, root, others or [], parse_size(min_size))
         doubts = doubts_about_same_disk(db, root, others or []) + doubts_about_backups(db, root, others or [])
@@ -210,7 +211,7 @@ def lost(
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
     """List files that existed before, but whose content exists nowhere now."""
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         root_names = known_names(db, root or [])
         everything = find_lost_contents(db, root_names, include_changed=True, min_size=parse_size(min_size))
         doubts = doubts_about_losses(db, root_names)
@@ -256,7 +257,7 @@ def disks(
     All roots on one disk belong together, and so do all folders on another machine.
     """
     is_table = output_format is OutputFormat.table
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         risks = what_if_disks_die(db)
         if disk_name is not None:
             files, doubts = files_only_on(db, disk_name), doubts_about_risks(db, risks, disk_name)

@@ -19,6 +19,7 @@ from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B,
 from hashtrail.analysis.duplicates import DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
+from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import known_names, list_roots, names_without_backups
 from hashtrail.cleanup_script import save_script
 from hashtrail.cli.app import DUPLICATES, EXIT_CODE_NOT_SURE, app, catalog_connection
@@ -63,7 +64,7 @@ def dupes(
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
     """Find files with the same content, the ones that waste the most space first. Or the folders with the most of them."""
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         filters = {
             "root_names": known_names(db, root or []) or ([] if with_backups else _without_backups(db)),
             "min_size": parse_size(min_size),
@@ -189,7 +190,7 @@ def dirs(
     """
     if across_roots and within_roots:
         raise HashtrailError("Folders can't be in different roots and in the same one: use --across-roots or --within-roots.")
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         root_names = known_names(db, root or []) or ([] if with_backups else _without_backups(db))
         pairs = find_similar_folders(
             db,
@@ -273,7 +274,7 @@ def compare(
     Shows what the last scans have found. Exit code 0: both have the same files in the same places. 1: there are differences. 3: they
     seem to be the same, but there is a reason to doubt that, e.g. because both are probably one and the same folder.
     """
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         comparison = compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b))
     wanted = [it for it in comparison.differences if only is None or it.belongs_to(_KINDS[only])]
     is_table = output_format is OutputFormat.table

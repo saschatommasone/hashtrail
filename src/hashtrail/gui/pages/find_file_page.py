@@ -29,6 +29,7 @@ from hashtrail.analysis.file_history import (
     sightings_of_content,
     versions_of_file,
 )
+from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import require_root
 from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
 from hashtrail.gui.pages.file_search_tab import FileSearchTab
@@ -157,8 +158,10 @@ class FilePlacesTab(QWidget):
             return
 
         def work(db, report_progress, should_stop) -> tuple[list[Sighting], list[str]]:  # in the background: hashing takes a while
-            sightings = sightings_of_content(db, resolve_content_hash(db, what, should_stop), should_stop, read_again=True)
-            return sightings, doubts_about_sightings(db, sightings)
+            sha256 = resolve_content_hash(db, what, should_stop)
+            with one_moment(db):
+                sightings = sightings_of_content(db, sha256, should_stop, read_again=True)
+                return sightings, doubts_about_sightings(db, sightings)
 
         self._show_places([])
         self.best_before.stop()

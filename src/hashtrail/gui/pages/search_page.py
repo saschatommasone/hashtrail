@@ -8,6 +8,7 @@ from PyQt6.QtCore import QTimer
 from PyQt6.QtWidgets import QCheckBox, QWidget
 
 from hashtrail.analysis.blind_spots import doubts_about_places
+from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import list_roots, names_without_backups
 from hashtrail.gui.dialogs import error_text
 from hashtrail.gui.jobs import Work
@@ -102,8 +103,8 @@ class SearchPage(QWidget):
         search, find_doubts, roots_to_search = self.make_search(), self.find_doubts(), self.roots_to_search()
 
         def work(db, report_progress, should_stop) -> tuple[Any, list[str]]:  # runs in the background
-            results = search(db, report_progress, should_stop)
-            return results, find_doubts(db, roots_to_search(db))
+            with one_moment(db):
+                return search(db, report_progress, should_stop), find_doubts(db, roots_to_search(db))
 
         self._search.start(work, self._search_finished, self._search_failed)
 

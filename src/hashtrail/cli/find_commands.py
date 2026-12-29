@@ -7,6 +7,7 @@ import typer
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.analysis.file_history import describe_sightings, doubts_about_sightings, resolve_content_hash, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
+from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import known_names
 from hashtrail.cli.app import FIND, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, RootsOption, rows_to_show
@@ -42,7 +43,7 @@ def find(
 
     Shows what the last scans have found, those with all words in their own name first, then the newest ones.
     """
-    with catalog_connection(ctx) as db:
+    with catalog_connection(ctx) as db, one_moment(db):
         query = FileQuery(
             words=" ".join(words or []),
             root_names=tuple(known_names(db, root or [])),
@@ -100,8 +101,9 @@ def where(
     """
     with catalog_connection(ctx) as db:
         sha256 = resolve_content_hash(db, what)
-        sightings = sightings_of_content(db, sha256, read_again=True)
-        doubts = doubts_about_sightings(db, sightings)
+        with one_moment(db):
+            sightings = sightings_of_content(db, sha256, read_again=True)
+            doubts = doubts_about_sightings(db, sightings)
 
     rows = [
         {

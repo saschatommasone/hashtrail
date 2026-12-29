@@ -10,17 +10,20 @@ import os
 import random
 import shutil
 import sqlite3
+import sys
 from collections.abc import Callable
 from contextlib import closing, suppress
 from pathlib import Path
 
 import pytest
+from typer.testing import CliRunner
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import (
     doubts_about_backups,
     doubts_about_copies,
     doubts_about_losses,
+    doubts_about_old_scans,
     doubts_about_places,
     doubts_about_unknown_files,
     doubts_about_whole_folders,
@@ -30,7 +33,7 @@ from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
-from hashtrail.analysis.disk_risks import files_only_on, what_if_disks_die
+from hashtrail.analysis.disk_risks import doubts_about_same_disk, files_only_on, what_if_disks_die
 from hashtrail.analysis.duplicates import find_duplicates, summarize_duplicates
 from hashtrail.analysis.file_history import describe_copies, sightings_of_content
 from hashtrail.analysis.file_search import FileQuery, find_files
@@ -44,6 +47,7 @@ from hashtrail.catalog import database
 from hashtrail.catalog.database import about_one_moment, open_catalog
 from hashtrail.catalog.lookalikes import find_lookalike_pairs, find_lookalike_roots
 from hashtrail.catalog.roots import forget_root, list_roots, rename_root, require_root, root_summaries, set_root_schedule
+from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.scanner import roots_to_scan_again
@@ -152,6 +156,8 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "doubts about unknown files": lambda db: doubts_about_unknown_files(db),
         "doubts about whole folders": lambda db: doubts_about_whole_folders(db),
         "doubts about backups": lambda db: doubts_about_backups(db, one),
+        "doubts about backups on the same disk": lambda db: doubts_about_same_disk(db, one),
+        "doubts about old scans": lambda db: doubts_about_old_scans(db),
         "doubts about losses": lambda db: doubts_about_losses(db),
         "lookalikes": lambda db: find_lookalike_roots(db, one),
         "pairs of lookalikes": lambda db: find_lookalike_pairs(db),
@@ -247,4 +253,43 @@ def test_every_answer_is_about_one_moment(tmp_path, seed):
                 found = repr(error)
             if found not in (answer_before, answer_after):
                 mixtures.append(f"{name}, before question {moment + 1} of {count}: {found}")
+    assert not mixtures, "\n".join(mixtures)
+
+
+COMMANDS = (
+    ("unique", "one"), ("unique", "two", "--other", "one"), ("lost",), ("disks",), ("dupes",), ("dupes", "--by-folder"),
+    ("dirs", "--min-common", "1", "--min-overlap", "0.1"), ("find", ".txt"), ("where", "two:a/1.txt"), ("compare", "one:", "two:"), ("covered", "one:a"),
+)  # fmt: skip
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_answers_and_their_doubts_are_about_the_same_moment(tmp_path, monkeypatch, seed):
+    """A command asks for the answer, and then why it may be wrong. If a scan gets to its end in between, the answer is from before that, but the
+    doubt is gone: "everything has a backup", although neither the catalog before nor the one after that says so."""
+    rng, top = random.Random(seed), tmp_path / "disks"
+    before, after, live = (tmp_path / f"{name}.db" for name in ("before", "after", "live"))
+    with closing(open_catalog(before)) as db:
+        make_world(db, top, rng)
+    shutil.copyfile(before, after)
+    with closing(open_catalog(after)) as db:
+        change_something(db, top, rng)
+    open_catalog(live).close()
+
+    def ask_with(command: tuple[str, ...]) -> Callable[[sqlite3.Connection], str]:
+        def ask(db: sqlite3.Connection) -> str:
+            monkeypatch.setattr(sys.modules["hashtrail.cli.app"], "open_catalog", lambda path, must_exist: db)
+            result = CliRunner().invoke(app, ["--catalog", str(live), *command], env={"COLUMNS": "300"})
+            return f"{result.exit_code} {result.output} {result.exception!r}"
+
+        return ask
+
+    mixtures = []
+    for command in COMMANDS:
+        ask = ask_with(command)
+        (answer_before, count), (answer_after, _) = answer(ask, before), answer(ask, after)
+        for moment in sorted(rng.sample(range(count), min(count, 8))):
+            replace_content(live, before)
+            found, _ = answer(ask, live, lambda number: replace_content(live, after) if number == moment else None)
+            if found not in (answer_before, answer_after):
+                mixtures.append(f"{' '.join(command)}, before question {moment + 1} of {count}: {found}")
     assert not mixtures, "\n".join(mixtures)

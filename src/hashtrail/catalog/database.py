@@ -7,7 +7,8 @@ import re
 import sqlite3
 import time
 import uuid
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Concatenate, ParamSpec, TypeVar
@@ -82,15 +83,26 @@ def about_one_moment(ask: Callable[Concatenate[sqlite3.Connection, P], Answer]) 
 
     @functools.wraps(ask)
     def ask_in_transaction(db: sqlite3.Connection, *arguments: P.args, **options: P.kwargs) -> Answer:
-        if db.in_transaction or db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":  # or it is a part of a bigger question
+        with one_moment(db):
             return ask(db, *arguments, **options)
-        db.execute("BEGIN")
-        try:
-            return ask(db, *arguments, **options)
-        finally:
-            db.rollback()  # it has only read
 
     return ask_in_transaction
+
+
+@contextmanager
+def one_moment(db: sqlite3.Connection) -> Iterator[None]:
+    """The same for several answers that belong together, e.g. "everything has a backup", and why that may be wrong.
+
+    If a scan got to its end in between, the first one would be from before that, and the doubt that it isn't complete would be gone.
+    """
+    if db.in_transaction or db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":  # it is a part of a bigger question, or not possible
+        yield
+        return
+    db.execute("BEGIN")
+    try:
+        yield
+    finally:
+        db.rollback()  # it has only read
 
 
 def catalog_file(db: sqlite3.Connection) -> Path:

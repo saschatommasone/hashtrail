@@ -61,6 +61,8 @@
 - "Lost files" also mentions what is only left in a recycle bin or a cache if the original is still there, but can't be read anymore. And "Damaged files" says that nobody has verified files
   that scans skip because of your own patterns.
 - "Copy these first…" gives an answer again if there is a file in the target folder that can't be read. Before, there was only an error.
+- The lists of files without a backup, of lost files and so on are now about the same moment as the doubts that are mentioned with them. If a scan got to its end right in between, the list
+  was from before that, but the hint that this scan isn't complete was gone.
 - Before you delete an old home folder, "Can I delete a folder?" says if the catalog of another hashtrail is in it. Scans skip that, so before, nobody was told. The same goes for files in
   `lost+found`, where Linux puts what it has found after a crash.
 - **Copies that are really on the disk:** after "Copy these first…", hashtrail advises to eject the disk with the copies and connect it again before the next scan. Else, the system answers

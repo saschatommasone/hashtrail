@@ -25,6 +25,7 @@ from hashtrail.analysis.disk_risks import (
 )
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder, ReadingProgress, read_outside_folder
+from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog, show_place
@@ -264,10 +265,11 @@ class _WithoutBackupTab(_CheckTab):
             return
 
         def work(db, report_progress, should_stop) -> tuple[list[FileInfo], list[str]]:  # runs in the background
-            root = require_root(db, root_name)
             others = [backup_root] if backup_root else []
-            doubts = doubts_about_same_disk(db, root, others) + doubts_about_backups(db, root, others)
-            return files_without_copy_in_other_roots(db, root, others), doubts
+            with one_moment(db):
+                root = require_root(db, root_name)
+                doubts = doubts_about_same_disk(db, root, others) + doubts_about_backups(db, root, others)
+                return files_without_copy_in_other_roots(db, root, others), doubts
 
         def show(result: tuple[list[FileInfo], list[str]]) -> None:
             files, doubts = result
@@ -316,7 +318,8 @@ class _LostFilesTab(_CheckTab):
 
         def work(db, report_progress, should_stop) -> tuple[list[LostContent], list[str]]:  # runs in the background
             root_names = [root_name] if root_name else []
-            return find_lost_contents(db, root_names, include_changed=True), doubts_about_losses(db, root_names)
+            with one_moment(db):
+                return find_lost_contents(db, root_names, include_changed=True), doubts_about_losses(db, root_names)
 
         def show(result: tuple[list[LostContent], list[str]]) -> None:
             everything, doubts = result
@@ -435,8 +438,9 @@ class _DisksTab(_CheckTab):
 
     def check(self) -> None:
         def work(db, report_progress, should_stop) -> tuple[list[DiskRisk], list[str]]:  # runs in the background
-            risks = what_if_disks_die(db)
-            return risks, doubts_about_risks(db, risks)
+            with one_moment(db):
+                risks = what_if_disks_die(db)
+                return risks, doubts_about_risks(db, risks)
 
         self.start_check(work, lambda answer: self._show_risks(*answer))
 
