@@ -45,6 +45,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `catalog/` | the SQLite file: schema, upgrades and lock, and the basic queries (`roots`, `scans`, `files`, `unreadable`) |
 | `catalog/lookalikes.py`, `mounted_disks.py` | are two roots the same folder, reached in two ways? On what kind of disk is a folder? |
 | `scan/walker.py` | lists the folders on disk |
+| `scan/workers.py` | threads that list folders and read files, and never keep the program from ending |
 | `scan/compare.py` | decides per folder what is unchanged, new, changed or gone (no database) |
 | `scan/known_files.py` | is this a file that the catalog knows under another name, or does it have to be read? |
 | `scan/recorder.py` | stores a scan: look, read, finish; hashing threads, commits, removal safety |
@@ -166,6 +167,9 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   or extended roots. 1,600 times, a page was compared with a fresh calculation.
 - 4,000 simulated users who did what hashtrail told them: they deleted folders after a green answer, and ran the scripts for cleaning up and for copying. No
   content got lost. And 30,000 other small worlds as in `test_traps.py`, until every green answer was true.
+- 3,800 more of these users with the features that are new since version 1.1.0: they also emptied memory cards, retired whole disks, rebuilt folders and replaced
+  damaged files, while disks came and went. Again, nothing got lost. And 50,000 random actions in the window that prefer the new tabs and dialogs.
+- Catalogs made by versions 1.0.0 and 1.1.0, with every new command. A real disk image: what is in it counts to the disk that it is on.
 - 560 programs that were killed while they made backups, went back to one, scanned, or removed a root, and 87 scripts. Nothing got lost.
 - Lists of hashes for files with odd names, made by `shasum` and `sha256sum` of macOS and imported, or exported and checked by `shasum`.
 - The page "Logs": 27,000 random actions during scans, while the log file was deleted or damaged, compared with a simple reading of the file. A log with a
