@@ -72,7 +72,7 @@ Right-click a root, "Scan automatically": every day, every week, every month, or
 - **While the window is open**, hashtrail looks every minute what is due. What was missed is made up when you open it again.
 - **While it is closed**, macOS can do that: click "Also while it is closed…" below the roots (or `hashtrail background
   on`). It then starts hashtrail every hour, or when the Mac wakes up. The line below the roots says when it looked last,
-  and what didn't work, e.g. that a NAS could not be reached. On other systems, let cron or the like run
+  and what didn't work, e.g. that a NAS could not be reached. If macOS hasn't started it for more than 3 days, it says that, too. On other systems, let cron or the like run
   `hashtrail scan --due`.
 
 What you should know about them:

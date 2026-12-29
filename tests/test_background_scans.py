@@ -10,6 +10,7 @@ import sys
 import threading
 import time
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -36,6 +37,7 @@ from hashtrail.remote import connection
 from hashtrail.scan import scanner
 from hashtrail.scan.progress import ScanProgress
 from hashtrail.scan.results import MassRemovalRefused
+from hashtrail.timestamps import format_day, utc_now
 from hashtrail.watchdog import Watchdog
 
 from helpers import let_days_pass, scan_tree, write_files
@@ -245,7 +247,7 @@ def test_watchdog_only_barks_without_progress():
 
 def test_only_roots_that_are_still_scanned_automatically_are_mentioned(db, roots, monkeypatch):
     monkeypatch.setattr(launch_agent, "is_switched_on", lambda catalog: True)
-    status = {"looked_at": "2026-12-26T10:00:00+00:00", "not_readable": {"one": "x", "two": "y"}, "failed": {"gone": "z"}}
+    status = {"looked_at": utc_now(), "not_readable": {"one": "x", "two": "y"}, "failed": {"gone": "z"}}
     (roots / "hashtrail.background.json").write_text(json.dumps(status))
     rename_root(db, require_root(db, "one"), "renamed")
     assert describe_automatic_scans(db, roots / "catalog.db")[1] == ["two can't be read in the background: y."]
@@ -417,6 +419,39 @@ def test_background_command(db, roots, launchctl, monkeypatch):
     monkeypatch.setattr(launch_agent, "is_possible", lambda: False)
     refused = run("on")
     assert refused.exit_code != 0 and "Only a Mac can do that" in str(refused.exception)
+
+
+def test_job_that_macos_does_not_start_anymore(db, roots, launchctl):
+    """E.g. because hashtrail was moved. Nobody was told, and the scans that everybody relied on were never made."""
+    catalog = roots / "catalog.db"
+
+    def problems() -> list[str]:
+        return describe_automatic_scans(db, catalog)[1]
+
+    def days_ago(days: int) -> datetime:
+        return datetime.now(timezone.utc) - timedelta(days=days)
+
+    def set_dates(described: int, looked: int | None) -> None:
+        moment = days_ago(described).timestamp()
+        os.utime(launch_agent.AGENTS_FOLDER / "hashtrail.automatic-scans.plist", (moment, moment))
+        if looked is not None:
+            background_scans._write_status(catalog, replace(read_status(catalog), looked_at=days_ago(looked).isoformat()))
+
+    launch_agent.switch_on(catalog)
+    assert problems() == []
+    set_dates(described=4, looked=None)  # it has never looked
+    [problem] = problems()
+    assert problem.startswith(f"macOS hasn't looked since {format_day(days_ago(4).isoformat())}.") and "Switch it off here and on again" in problem
+    run_job(db)
+    assert problems() == []
+    set_dates(described=100, looked=2)
+    assert problems() == []  # the Mac can have been off
+    set_dates(described=100, looked=21)
+    assert format_day(days_ago(21).isoformat()) in problems()[0]
+    set_dates(described=0, looked=21)  # somebody has just switched it off and on again
+    assert problems() == []
+    launch_agent.switch_off()
+    assert problems() == []
 
 
 def test_command_does_not_take_the_job_from_another_catalog_unnoticed(db, roots, launchctl):

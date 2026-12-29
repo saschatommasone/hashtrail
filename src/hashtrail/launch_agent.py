@@ -12,6 +12,7 @@ import plistlib
 import subprocess
 import sys
 import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 import structlog
@@ -42,6 +43,14 @@ def is_switched_on(catalog: Path) -> bool:
     """True if macOS scans what is due in this catalog."""
     catalog_now = catalog_of_job()
     return catalog_now is not None and os.path.realpath(catalog_now) == os.path.realpath(catalog)
+
+
+def described_at() -> datetime | None:
+    """When the job was switched on, or described anew the last time. None if there is none."""
+    try:
+        return datetime.fromtimestamp(_agent_file().stat().st_mtime, timezone.utc)
+    except OSError:
+        return None
 
 
 def switch_on(catalog: Path) -> None:

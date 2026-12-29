@@ -12,7 +12,7 @@ import sqlite3
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import asdict, dataclass, field, replace
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 
@@ -31,13 +31,14 @@ from hashtrail.scan.results import NoLongerDue, ScanCancelled
 from hashtrail.scan.scanner import roots_to_scan_again, scan_address
 from hashtrail.scan.schedule import is_due
 from hashtrail.settings import background_status_file_for
-from hashtrail.timestamps import format_local, utc_now
+from hashtrail.timestamps import format_day, format_local, to_utc_text, utc_now
 from hashtrail.watchdog import Watchdog
 
 log = structlog.get_logger(__name__)
 
 REASONS_OF_MACOS = ("Operation not permitted", "Permission denied")
 ONLY_WHILE_OPEN = "Automatic scans only run while hashtrail is open."
+SILENT_FOR_TOO_LONG = timedelta(days=3)  # it looks every hour, but not while the Mac is off, e.g. over a weekend
 HANGS_AFTER_SECONDS = 3600  # without any progress; a huge folder on a slow network disk can take some minutes
 
 
@@ -161,7 +162,7 @@ def _look_into_folders(
 @about_one_moment
 def describe_automatic_scans(db: sqlite3.Connection, catalog: Path) -> tuple[str, list[str]]:
     """When automatic scans run, and what keeps them from working: a sentence or two for each problem."""
-    failed, not_readable = problems_of_automatic_scans(db), {}
+    failed, not_readable, problems = problems_of_automatic_scans(db), {}, []
     if not launch_agent.is_switched_on(catalog):
         when = ONLY_WHILE_OPEN
         other_catalog = launch_agent.catalog_of_job()
@@ -171,13 +172,20 @@ def describe_automatic_scans(db: sqlite3.Connection, catalog: Path) -> tuple[str
         status = read_status(catalog_file(db))
         last_look = f"Last look: {format_local(status.looked_at)}." if status else "It hasn't looked yet."
         when = f"Automatic scans also run while hashtrail is closed: macOS looks every hour what is due. {last_look}"
+        moments = [launch_agent.described_at(), status and datetime.fromisoformat(status.looked_at)]
+        last_sign = max(filter(None, moments), default=None)
+        if last_sign and datetime.now(timezone.utc) - last_sign > SILENT_FOR_TOO_LONG:
+            problems.append(
+                f"macOS hasn't looked since {format_day(to_utc_text(last_sign))}. If this Mac was on in the meantime, the background job doesn't work: maybe hashtrail was "
+                "moved, or the job is switched off in System Settings > General > Login Items. Switch it off here and on again."
+            )
         if status is not None:
             # Since then, roots can have been renamed or removed, or scanned by somebody else.
             scheduled = {root.name: root for root in list_roots(db) if root.schedule is not None}
             not_readable = {name: reason for name, reason in status.not_readable.items() if name in scheduled}
             still_due = {name for name, root in scheduled.items() if is_due(db, root)}
             failed |= {name: reason for name, reason in status.failed.items() if name in still_due}
-    problems = [f"{name} can't be read in the background: {reason}." for name, reason in not_readable.items()]
+    problems += [f"{name} can't be read in the background: {reason}." for name, reason in not_readable.items()]
     if any(reason in REASONS_OF_MACOS for reason in not_readable.values()):
         problems.append(
             "To allow it: System Settings > Privacy & Security > Files and Folders (or Full Disk Access), and "
