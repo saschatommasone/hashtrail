@@ -8,8 +8,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_same_folders
-from hashtrail.analysis.disk_check import CHANGED_WITH_OLD_DATE, TOO_BIG, Copy, DiskCheck, LastReads, TouchedFiles, details_of
+from hashtrail.analysis.disk_check import Copy, DiskCheck, details_of
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import is_connected, is_gone, list_roots
 from hashtrail.catalog.unreadable import unreadable_version_ids
@@ -39,7 +40,7 @@ class FileVersion:
 # Is a content still in a place where the catalog has seen it?
 THERE = "there"  # it was seen there just now
 IN_BIN = "there, but in a recycle bin or the like"  # or in a snapshot or a cache: it can be gone tomorrow
-MAYBE_CHANGED = "there, but maybe changed"  # it was touched since hashtrail has read it, and is too big to read it now, see TouchedFiles
+MAYBE_CHANGED = "there, but maybe changed"  # it was touched since hashtrail has read it, and is too big to read it now (see touched_files.py)
 SAME_FILE = "the same file"  # as in another one of these places, only reached in another way, e.g. through a link: no copy
 LAST_SEEN = "there at the last scan"  # its disk isn't connected, or it is on another machine
 IN_MANIFEST = "in a manifest"  # no scan has ever seen it there, only an imported list says so
@@ -116,7 +117,7 @@ def sightings_of_content(
         """,
         (sha256,),
     ).fetchall()
-    places, touched, last_reads = PlacesNow(db), TouchedFiles(should_stop), LastReads(db)
+    places, touched = PlacesNow(db), TouchedFiles(db, should_stop)
     sightings = []
     for row in rows:
         if should_stop():
@@ -128,7 +129,7 @@ def sightings_of_content(
         if state == THERE and read_again:
             place = places.place_of(location)
             details = details_of(place)
-            if details and touched.is_touched(details.st_ctime_ns, last_reads.of(root.id, row["folder"], row["added_in_scan_id"])):
+            if details and touched.is_touched(root.id, row["folder"], row["id"], row["added_in_scan_id"], details.st_size, details.st_ctime_ns):
                 problem = touched.problem_with(place, details.st_size, sha256, location)
                 state = {"": THERE, TOO_BIG: MAYBE_CHANGED, CHANGED_WITH_OLD_DATE: CHANGED}.get(problem, UNREADABLE)
         if state == THERE and can_be_gone_tomorrow(location.disk_path.parent.as_posix()):

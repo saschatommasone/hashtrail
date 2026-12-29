@@ -72,6 +72,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/copying.py`, `copy_script.py` | what has to be copied first so that a folder can go, and writing a script for that |
 | `shell_scripts.py` | what both scripts have in common: names in quotes, and never replacing another file |
 | `analysis/disk_check.py` | looks at the disks right now, for the backup check, for cleaning up, and for the places of a file: are the copies still there, and still the same? |
+| `analysis/touched_files.py` | files that were changed, but have their old size and date, as the containers of encrypted disks |
 | `analysis/backup_checks.py` | files without a backup, and lost files |
 | `analysis/blind_spots.py` | what the catalog can't know: reasons to doubt an answer |
 | `analysis/file_search.py` | finding files by name, size or date |

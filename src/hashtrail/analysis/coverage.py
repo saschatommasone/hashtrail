@@ -24,7 +24,7 @@ folders because of this answer, so it is careful:
   It must not lie in the folder itself, reached in another way: when a folder is moved to
   another disk, a symbolic link is often left in its old place.
 - Files that were touched after hashtrail has read them are read once more, in the folder and among the copies, because a few
-  programs change a file and keep its date. If there are too many of them, the answer isn't good.
+  programs change a file and keep its date (see touched_files.py).
 - One file that the catalog has under two names isn't its own copy. That happens if it was
   moved, and the scan that found its new name was stopped before it noted that the old one is gone.
 """
@@ -40,18 +40,10 @@ from functools import cached_property
 from pathlib import Path
 
 from hashtrail.analysis.blind_spots import skipped_patterns
-from hashtrail.analysis.disk_check import (
-    CHANGED_WITH_OLD_DATE,
-    TOO_BIG,
-    Copy,
-    DiskCheck,
-    InodeCheck,
-    LastReads,
-    TouchedFiles,
-    has_only_resource_fork,
-)
+from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
+from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment, catalog_file
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
 from hashtrail.catalog.lookalikes import (
@@ -299,7 +291,7 @@ def check_coverage(
         )
     if look_at_disks and is_gone(root):
         raise HashtrailError(f"{root.path} doesn't exist anymore. Scan {root.name} again to update the catalog.")
-    touched = TouchedFiles(should_stop)
+    touched = TouchedFiles(db, should_stop)
     if look_at_disks and is_connected(root):
         _compare_with_disk(db, root, folder, files_by_folder, report, touched, should_stop)
 
@@ -322,7 +314,7 @@ def check_outside_folder(
     )
     files_by_folder = outside.files_with_contents(db)
     contents = {file.content_id for files in files_by_folder.values() for file in files.values()}
-    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=TouchedFiles(should_stop), contents=contents)
+    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=TouchedFiles(db, should_stop), contents=contents)
     _find_copies(report, files_by_folder, outside.place, copy_finder, should_stop)
     return report
 
@@ -394,7 +386,6 @@ def _compare_with_disk(
     report.unreadable = []
 
     inodes = InodeCheck(db)
-    last_reads = LastReads(db)
     to_read: list[tuple[int, Path, CatalogFile, str]] = []  # files that were touched
     rules = ExcludeRules.from_text(root.excludes)
     without_own_patterns = ExcludeRules(use_defaults=rules.use_defaults)
@@ -424,7 +415,7 @@ def _compare_with_disk(
         doubtful = {check.observed.name for check in comparison.to_check + replaced}
         for file in listing.files:
             known = known_files.get(file.name) if file.size and file.name not in doubtful else None
-            if known is not None and touched.is_touched(file.touched_ns, last_reads.of(root.id, listing.path, known.added_in_scan_id)):
+            if known is not None and touched.is_touched(root.id, listing.path, known.version_id, known.added_in_scan_id, file.size, file.touched_ns):
                 to_read.append((file.size, Path(file.disk_path), known, join(listing.path, file.name)))
     for size, place, known, path in sorted(to_read, key=lambda it: it[0]):  # the small ones first, so that few are left
         problem = touched.problem_with(place, size, known.sha256, Location(root.name, root.path, path))
@@ -458,7 +449,7 @@ class _CopyFinder:
         without_roots: Collection[str] = (),
     ):
         """`contents`: what is in the folder, if it isn't in the catalog."""
-        self._db, self.touched, self._last_reads = db, touched, LastReads(db)
+        self._db, self.touched = db, touched
         self._root = root
         self._only_named_roots = bool(copy_roots)
         roots = [other for other in [require_root(db, name) for name in copy_roots] or list_roots(db) if other.name not in without_roots]
@@ -575,8 +566,8 @@ class _CopyFinder:
         problem, details = self._disk.look_at(copy)
         if problem or details is None or copy.mtime_ns is None:
             return problem
-        last_read = self._last_reads.of(copy.root.id, split(copy.location.path)[0], copy.scan_id)
-        if not self.touched.is_touched(details.st_ctime_ns, last_read):
+        folder, _ = split(copy.location.path)
+        if not self.touched.is_touched(copy.root.id, folder, copy.version_id, copy.scan_id, details.st_size, details.st_ctime_ns):
             return ""
         problem = self.touched.problem_with(self._disk.place_of(copy.location), details.st_size, file.sha256, copy.location)
         if problem in ("", TOO_BIG):  # the second one is noted already

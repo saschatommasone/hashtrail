@@ -25,7 +25,7 @@ class CatalogFile:
     mtime_ns: int | None
     inode: int | None
     links: int | None  # number of names (hard links) of the file on disk
-    added_in_scan_id: int = 0  # the scan that has read it, mostly
+    added_in_scan_id: int = 0  # the scan that has found it there first. It has read it, too, except if the file was only moved
 
 
 # --- folders -----------------------------------------------------------------------------

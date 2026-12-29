@@ -275,8 +275,8 @@ can't be read anymore. The number of damaged files is also on the page "Roots", 
   usually notices if a file was replaced by another one (as programs do that write a new file and give it the old name), because that has
   another inode number. Only `--verify` reads every file. A few programs change a file like that, above all VeraCrypt: the container of an encrypted disk keeps its
   date, unless you change that in the settings. So its copy on the NAS can be a year old, and nobody notices. "Can I delete a folder?" and "Where else is
-  this file?" do: disks remember when a file was touched, and if that was after hashtrail had read it, it is read once more. If that would be more than 1 GB, the
-  answer isn't green, and says what to verify.
+  this file?" do: disks remember when a file was touched, and if that was after hashtrail had read it, it is read once more, up to 1 GB in all. If a file that is too big
+  for that could be a container (its size can be divided by 512, as that of a disk image), the answer isn't green, and says what to verify.
 - **Damage since a file was read.** See above.
 - **Anything but the content of files.** Names, dates, permissions, Finder tags and comments, and the resource forks of very old Mac files
   are not compared. Two files with the same content are copies, even if only one of them has your tags. (Only if a file seems to be empty, because everything in it is in

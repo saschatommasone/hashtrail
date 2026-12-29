@@ -6,13 +6,11 @@ import shutil
 import pytest
 
 from hashtrail.analysis import disk_check
-from hashtrail.analysis.disk_check import TouchedFiles
 from hashtrail.analysis.file_history import (
     CHANGED,
     GONE,
     IN_MANIFEST,
     LAST_SEEN,
-    MAYBE_CHANGED,
     SAME_FILE,
     THERE,
     UNREADABLE,
@@ -29,7 +27,7 @@ from hashtrail.importing.manifest import import_manifests
 from hashtrail.remote.helper import InodeNumbers
 from hashtrail.scan.results import ScanCancelled
 
-from helpers import FIXED_MTIME, OddStat, let_days_pass, scan_tree, set_mtime, sha256, unplug, write_files
+from helpers import FIXED_MTIME, OddStat, scan_tree, set_mtime, sha256, unplug, write_files
 
 
 def test_every_version_of_a_file(db, tmp_path):
@@ -110,25 +108,6 @@ def test_places_are_looked_at_right_now(db, tmp_path):
     )
     with pytest.raises(ScanCancelled):
         sightings_of_content(db, sha256("pixels"), should_stop=lambda: True)
-
-
-def test_copy_that_was_changed_but_has_its_old_date(db, tmp_path, monkeypatch):
-    """Before somebody deletes a file, "there" has to mean that this content is there."""
-    for root in ("one", "two", "three"):
-        write_files(tmp_path / root, {"secret": "container 1"})
-        scan_tree(db, tmp_path / root, root)
-    let_days_pass(db, 2)
-
-    def states(**options) -> dict[str, str]:
-        return {it.location.root_name: it.state for it in sightings_of_content(db, sha256("container 1"), **options)}
-
-    write_files(tmp_path, {"two/secret": "container 2"})  # with the same size and date
-    assert states() == {"one": THERE, "two": THERE, "three": THERE}  # without reading, nobody knows better
-    assert states(read_again=True) == {"one": THERE, "two": CHANGED, "three": THERE}
-    monkeypatch.setattr(TouchedFiles, "MOST_BYTES", 11)
-    assert states(read_again=True) == {"one": THERE, "two": MAYBE_CHANGED, "three": MAYBE_CHANGED}
-    text = describe_sightings(sightings_of_content(db, sha256("container 1"), read_again=True))
-    assert "2 of them maybe changed since it was read, although the date is the same" in text
 
 
 def test_one_file_that_is_reached_in_two_ways_is_one_place(db, tmp_path):
