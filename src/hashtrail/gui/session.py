@@ -27,7 +27,7 @@ class Session(QObject):
     `collecting_changed` is emitted when a scan or an import starts or ends. Only one of
     them can run at a time, so pages switch their buttons off and on again.
 
-    If there is no catalog yet, it is created here, and in `open_other_catalog`. If it is missing later, that is an
+    If there is no catalog yet, it is created here, and in `open_other_catalog` if it `may_be_new`. If it is missing later, that is an
     error: somebody has moved it away. A new, empty one would look as if everything was lost.
     """
 
@@ -106,8 +106,11 @@ class Session(QObject):
         """
         return os.path.realpath(self.catalog_path) != self._first_catalog
 
-    def open_other_catalog(self, catalog_path: Path) -> None:
+    def open_other_catalog(self, catalog_path: Path, may_be_new: bool = False) -> None:
         """Switch to another catalog. If that isn't possible, it is an error, and nothing changes.
+
+        Unless it `may_be_new`, it has to be there. The disk of a backup can be gone by now, and an empty catalog in its place would
+        look as if there was nothing in the backup.
 
         It isn't possible during a scan. (An automatic one can begin while the user is choosing the file.) The scans
         that wait in line would go on in the other catalog.
@@ -115,7 +118,9 @@ class Session(QObject):
         if self.is_collecting():
             raise HashtrailError(PLEASE_WAIT)
         catalog_path = follow_link(catalog_path)
-        open_catalog(catalog_path).close()
+        if not may_be_new and not catalog_path.exists():
+            raise HashtrailError(f"{catalog_path} isn't there anymore. Is its disk connected?")
+        open_catalog(catalog_path, must_exist=not may_be_new).close()
         self.catalog_path = catalog_path
         self.catalog_changed.emit()
 

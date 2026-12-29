@@ -16,11 +16,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox  # noqa: E402  (needs the platform set first)
 
 from hashtrail import backups  # noqa: E402
-from hashtrail.backups import back_up, list_backups, read_status  # noqa: E402
+from hashtrail.backups import back_up, choose_folder, list_backups, read_status  # noqa: E402
 from hashtrail.catalog.database import open_catalog  # noqa: E402
 from hashtrail.catalog.roots import list_roots  # noqa: E402
-from hashtrail.gui import app, automatic_backups, backups_dialog  # noqa: E402
+from hashtrail.gui import app, automatic_backups, backups_dialog, main_window  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
+from hashtrail.gui.requests import WHERE, Request  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 
 from helpers import scan_tree, write_files  # noqa: E402
@@ -123,6 +124,39 @@ def test_dialog_lists_the_backups_and_makes_one(window, tmp_path, errors):
     assert "There are 2 backups" in dialog.summary.text() and "on the same disk" in dialog.summary.text()
     assert dialog.folder_label.text() == str(tmp_path / "hashtrail.backups") and dialog.problem.isHidden()
     assert window.backups_link.text() == f"Last backup: {date.today()}" and errors == []
+
+
+def test_backup_whose_disk_is_gone(window, tmp_path, monkeypatch, errors):
+    """The list was made before. Opening the backup must not make an empty catalog in its place: that would look like an empty backup."""
+    monkeypatch.setattr(main_window, "show_error", lambda parent, error: errors.append(error.message))
+    (tmp_path / "usb").mkdir()
+    with window.session.catalog() as db:
+        backup = choose_folder(db, tmp_path / "usb")
+    dialog = open_dialog(window)
+    (tmp_path / "usb").rename(tmp_path / "unplugged")
+    dialog._open(backup)
+    assert len(errors) == 1 and "isn't there anymore. Is its disk connected?" in errors[0]
+    assert not (tmp_path / "usb").exists() and not window.session.shows_other_catalog()
+    (tmp_path / "unplugged").rename(tmp_path / "usb")
+    dialog._open(backup)
+    assert len(errors) == 1 and window.session.catalog_path == backup.catalog
+
+
+def test_own_catalog_that_is_gone_is_not_made_again(window, tmp_path, monkeypatch, errors):
+    """Neither if somebody comes back to it from a backup, e.g. through the menu of the Finder."""
+    monkeypatch.setattr(main_window, "show_error", lambda parent, error: errors.append(error.message))
+    with window.session.catalog() as db:
+        window.open_catalog(back_up(db).catalog)
+    for file in tmp_path.glob("catalog.db*"):
+        file.rename(tmp_path / f"moved {file.name}")
+    window.carry_out(Request(WHERE, (str(tmp_path / "data/a.txt"),)))
+    assert len(errors) == 1 and not (tmp_path / "catalog.db").exists()
+
+
+def test_new_catalog_can_still_be_chosen(window, tmp_path, monkeypatch, errors):
+    monkeypatch.setattr(main_window.QFileDialog, "getSaveFileName", lambda *arguments, **options: (str(tmp_path / "new/other.db"), ""))
+    window.choose_catalog()
+    assert (tmp_path / "new/other.db").exists() and window.session.shows_other_catalog() and errors == []
 
 
 def test_going_back_to_a_backup(window, tmp_path, monkeypatch, errors):

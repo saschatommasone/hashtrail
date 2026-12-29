@@ -49,7 +49,8 @@ def open_catalog(path: Path, must_exist: bool = False) -> sqlite3.Connection:
     if must_exist and not path.exists():
         raise NoCatalogYet(path)
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
+        if not must_exist:
+            path.parent.mkdir(parents=True, exist_ok=True)
         db = sqlite3.connect(path, timeout=SECONDS_TO_WAIT_FOR_OTHERS)
     except (OSError, sqlite3.OperationalError) as error:
         reason = getattr(error, "strerror", None) or str(error)

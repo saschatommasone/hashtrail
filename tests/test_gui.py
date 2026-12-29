@@ -1221,7 +1221,7 @@ def test_similar_folders_say_which_one_to_clean_up(window, tmp_path):
 def test_catalog_that_is_a_link_is_opened_where_it_really_is(window, tmp_path):
     """Its log and its backups are there, too."""
     (tmp_path / "link.db").symlink_to(tmp_path / "other/real.db")
-    assert window.open_catalog(tmp_path / "link.db")
+    assert window.open_catalog(tmp_path / "link.db", may_be_new=True)
     wait_for_quiet(window)
     assert window.session.catalog_path == (tmp_path / "other/real.db").resolve() and window.session.shows_other_catalog()
 

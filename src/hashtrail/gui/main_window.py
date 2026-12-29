@@ -387,12 +387,12 @@ class MainWindow(QMainWindow):
             options=QFileDialog.Option.DontConfirmOverwrite,  # an existing file is opened, not replaced
         )
         if chosen:
-            self.open_catalog(Path(chosen))
+            self.open_catalog(Path(chosen), may_be_new=True)
 
-    def open_catalog(self, path: Path) -> bool:
+    def open_catalog(self, path: Path, may_be_new: bool = False) -> bool:
         """Show another catalog. If that isn't possible, say why, stay with this one, and return False."""
         try:
-            self.session.open_other_catalog(path)
+            self.session.open_other_catalog(path, may_be_new)
         except (HashtrailError, sqlite3.Error) as error:
             show_error(self, error)
             return False
