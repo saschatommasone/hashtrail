@@ -6,6 +6,7 @@ same cloud on another computer is no copy that anybody can rely on. If a disk br
 Only the names of the folders tell where a cloud is. Somebody can also have copied the whole folder to a NAS once. So all this is only a doubt.
 """
 
+import os
 import re
 import sqlite3
 from collections import defaultdict
@@ -43,6 +44,18 @@ def place_in_cloud(folder: str) -> tuple[str, str] | None:
         return None
     *clouds, path = match.groups()
     return next(name for name, matched in zip(_NAMES, clouds, strict=True) if matched is not None), path or ""
+
+
+# Files that a program only makes so that a double-click opens a document in the browser: of Google Docs and the like, and of Dropbox Paper.
+_LINKS = frozenset(".gdoc .gsheet .gslides .gdraw .gform .gmap .gsite .gjam .gscript .gtable .glink .paper".split())
+
+
+def is_link_to_document(file: Location) -> bool:
+    """True if a file in the folder of a cloud is only a link to a document that is online. If the file is deleted there, the document is gone, too.
+
+    So a copy of the link on another disk is no copy of the document. Without the cloud, it is only a dead link that nobody will miss.
+    """
+    return os.path.splitext(file.path)[1].lower() in _LINKS and place_in_cloud(file.disk_path.parent.as_posix()) is not None
 
 
 class SyncedFolders:

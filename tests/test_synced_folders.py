@@ -4,6 +4,7 @@ import pytest
 
 from hashtrail.analysis import synced_folders
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots
+from hashtrail.analysis.blind_spots import doubts_about_backups
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.analysis.file_history import IN_SAME_CLOUD, THERE, describe_copies, describe_sightings, sightings_of_content
@@ -93,6 +94,26 @@ def test_cleaning_up_leaves_them_alone(db, tmp_path, imac):
     assert [(file.file.label, file.stays.label) for file in plan.files] == [("laptop:Dropbox/Photos/1.jpg", "usb:1.jpg")]
     [left] = plan.left_alone
     assert left.location.label == "laptop:Dropbox/Photos/2.jpg" and "is in the same place of Dropbox, so it may be deleted there, too" in left.note
+
+
+def test_links_to_documents_are_no_documents(db, tmp_path):
+    """A .gdoc of Google Drive only says where the document is. Whoever deletes it there has a copy of the link on the NAS, and nothing else."""
+    files = {"Google Drive/Thesis.gdoc": "link", "Google Drive/Table.GSHEET": "", "Google Drive/photo.jpg": "photo", "Dropbox/Notes.paper": "notes"}
+    scan(db, tmp_path, laptop=files | {"a.gpx": "track"}, nas={"copy/Thesis.gdoc": "link", "copy/photo.jpg": "photo", "copy/notes": "notes", "copy/a.gpx": "track"})
+    laptop, nas = require_root(db, "laptop"), require_root(db, "nas")
+    report = check_coverage(db, laptop, "Google Drive")
+    assert report.tone == "bad" and "some of its files can't be read" in report.verdict and report.uncovered == []
+    assert [problem.path for problem in report.unreadable] == ["Google Drive/Table.GSHEET", "Google Drive/Thesis.gdoc"]
+    assert "it is only a link to a document that is online, and that is gone, too, if you delete the link" in report.remarks[1]
+    assert check_coverage(db, nas, "copy").tone == "good"  # there, it is a dead link anyway
+    [doubt] = doubts_about_backups(db, laptop)
+    assert doubt.startswith("3 files of laptop are only links to documents that are online, e.g. laptop:Dropbox/Notes.paper. A copy of such a file is no backup")
+    assert doubts_about_backups(db, nas) == []
+    plan = plan_cleanup(db, laptop, "")
+    assert {file.file.label for file in plan.files} == {"laptop:Google Drive/photo.jpg", "laptop:a.gpx"}
+    assert {(file.location.label, file.note) for file in plan.left_alone} == {
+        (f"laptop:{name}", "it is only a link to a document that is online, and that would be gone, too") for name in ("Google Drive/Thesis.gdoc", "Dropbox/Notes.paper")
+    }
 
 
 def test_where_else_is_this_file(db, tmp_path, imac):

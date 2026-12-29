@@ -29,6 +29,7 @@ NOT_FOUND = os.strerror(errno.ENOENT)
 ONLY_IN_CLOUD = "only in the cloud"
 _ONLY_IN_CLOUD_FORMERLY = "only in iCloud"  # in catalogs and logs of older versions
 ON_OTHER_MAC = "not on that Mac"  # how it ends for a file on another Mac, scanned over SSH (see remote/helper.py)
+ONLY_A_PLACEHOLDER = "there is only a placeholder"  # how it ends for a small file that stands for the real one (see `is_placeholder` there)
 
 
 @dataclass(frozen=True)
@@ -90,7 +91,7 @@ def hints_for(problems: Iterable[UnreadablePath]) -> list[str]:
             "Files that are only in the cloud are not read, because that would download them. To include them, "
             "download them first (right-click them in the Finder), then scan again."
         )
-        if any(not reason.endswith(ON_OTHER_MAC) for reason in in_cloud):  # it is only possible on this one
+        if any(not reason.endswith((ON_OTHER_MAC, ONLY_A_PLACEHOLDER)) for reason in in_cloud):  # for these, it isn't possible
             hint += (
                 " Or let a scan do that: hashtrail scan FOLDER --download, or in the window: More > “Download from the cloud and "
                 "scan…”."

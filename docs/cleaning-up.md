@@ -306,3 +306,8 @@ can't be read anymore. The number of damaged files is also on the page "Roots", 
   root, "Download from the cloud and scan…", tick the box when you add the folder, or `hashtrail scan FOLDER --download`. That can take long, and the
   files take space on the Mac after that. If there isn't enough, nothing is downloaded. (Stopping such a scan can take until the files it has begun
   are downloaded.) If a file was scanned before, and the Mac has removed it from its disk since, the catalog still has its hash.
+- **Placeholders and links of a cloud** aren't the real files. Before macOS 14, iCloud Drive left small hidden files such as `.photo.jpg.icloud`, and Nextcloud leaves `photo.jpg.nextcloud`
+  on Linux. They count as "only in the cloud", also if somebody has copied them to a NAS. A `.gdoc` of Google Drive or a `.paper` of Dropbox is only a link to a document that is
+  online. A copy of the link is no copy of the document, so a folder with such files isn't safe to delete in the folder of the cloud.
+- **Photos that are only in iCloud:** with "Optimize Mac Storage", the library of the app Photos only has small versions of most photos. hashtrail sees the files in the library, but not
+  what is missing there. So a copy of such a library isn't a copy of your photos. Choose "Download Originals to this Mac" in the settings of Photos before you make one.

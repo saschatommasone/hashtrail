@@ -55,6 +55,17 @@ KINDS_OF_DISKS_WITHOUT_NUMBERS = ("vfat", "msdos", "exfat")  # on Linux; a Mac m
 SF_DATALESS = 0x40000000  # on a Mac: the file is only in the cloud, e.g. iCloud; reading it would download it
 
 
+def is_placeholder(name, size):
+    """True if a file only stands for one in a cloud that isn't here: its content says nothing about the real one.
+
+    iCloud Drive did that before macOS 14: ".photo.jpg.icloud". Nextcloud and ownCloud do it on Linux: "photo.jpg.nextcloud". Somebody can
+    also have copied them to a NAS, together with the real files. Also used on hashtrail's own computer (scan/walker.py).
+    """
+    if name.startswith(".") and name.endswith(".icloud"):
+        return size < 10000
+    return name.endswith((".nextcloud", ".owncloud")) and size <= 1
+
+
 class Output:
     """Writes the answers to stdout. Several threads write, one message at a time."""
 
@@ -342,6 +353,9 @@ def list_folder(folder, is_excluded, inode_numbers):
                 continue
             if getattr(info, "st_flags", 0) & SF_DATALESS:
                 unreadable.append([entry.name, "only in the cloud, not on that Mac"])  # see catalog/unreadable.py
+                continue
+            if is_placeholder(entry.name, info.st_size):
+                unreadable.append([entry.name, "only in the cloud, there is only a placeholder"])
                 continue
             inode = inode_numbers.unique(info, folder)
             disk = inode_numbers.place_of_disk(info, folder)

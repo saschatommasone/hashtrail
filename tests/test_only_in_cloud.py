@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 from typer.testing import CliRunner
 
+from hashtrail.analysis.coverage import check_coverage
 from hashtrail.catalog.roots import describe_state, require_root, root_summaries
 from hashtrail.catalog.scans import finish_scan, list_scans, start_scan
 from hashtrail.catalog.unreadable import (
@@ -190,6 +191,26 @@ def test_catalogs_of_older_versions_are_understood(db, tmp_path):
     _, with_errors, without_errors = list_scans(db)
     assert with_errors["errors"] == 2 and with_errors.get("only_in_cloud") is None  # not 0: nobody knows
     assert without_errors["only_in_cloud"] == 0
+
+
+def test_placeholders_say_nothing_about_the_real_files(db, tmp_path):
+    """Before macOS 14, a file that was only in iCloud was a small, hidden one. Its copy on a NAS seemed to be a copy of the photo."""
+    placeholder = "bplist00 the name and size of the real file"
+    files = {"Mobile Documents/.1.jpg.icloud": placeholder, "Mobile Documents/2.jpg": "2", "Nextcloud/3.jpg.nextcloud": " "}
+    for name in ("laptop", "nas"):
+        write_files(tmp_path / name, files)
+        stats = scan_tree(db, tmp_path / name, name).stats
+        assert (stats.added, stats.only_in_cloud, stats.errors) == (1, 2, 0)
+    reason = "only in the cloud, there is only a placeholder"
+    report = check_coverage(db, require_root(db, "laptop"), "Mobile Documents")
+    assert report.tone == "bad" and report.unreadable == [UnreadablePath("Mobile Documents/.1.jpg.icloud", reason)]
+    [hint] = hints_for(report.unreadable)
+    assert "download them first" in hint and "--download" not in hint  # reading a placeholder downloads nothing
+    _, _, unreadable, _ = helper.list_folder(str(tmp_path / "nas/Mobile Documents"), lambda name: False, InodeNumbers(str(tmp_path)))
+    assert unreadable == [[".1.jpg.icloud", reason]]
+    # Real files can have such names, too.
+    for name, size, is_one in (("x.icloud", 5, False), (".x.icloud", 20_000, False), ("x.nextcloud", 300, False), ("x.owncloud", 1, True), ("nextcloud", 1, False)):
+        assert helper.is_placeholder(name, size) is is_one
 
 
 def test_what_the_user_is_told():

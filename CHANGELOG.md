@@ -54,6 +54,9 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **Placeholders aren't files:** before macOS 14, iCloud Drive left small hidden files such as `.photo.jpg.icloud` for what was only in the cloud. A copy of the placeholder on a NAS
+  seemed to be a copy of the photo. Now they count as "only in the cloud", and so do those of Nextcloud. And a `.gdoc` of Google Drive or a `.paper` of Dropbox is only a link to a
+  document: "Can I delete a folder?" says that the document would be gone, too, although there is a copy of the link.
 - **Dropbox, iCloud Drive and other clouds:** if the same folder of a cloud was scanned on two computers, each file seemed to have a copy on the other one. But as soon as it is deleted on
   one of them, the cloud deletes it on the other one, too. Now "Can I delete a folder?" isn't green then, "Clean up" leaves such files alone, and "Where else is this file?" says it.
 - **Two folders that only have each other:** "Can I delete a folder?" was green for the first one, and for the second one, too. Whoever deleted both had lost everything. Now each

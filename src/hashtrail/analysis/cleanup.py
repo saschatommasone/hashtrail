@@ -27,7 +27,7 @@ from pathlib import Path, PurePath
 
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.locations import FileInfo, Location
-from hashtrail.analysis.synced_folders import SyncedFolders
+from hashtrail.analysis.synced_folders import SyncedFolders, is_link_to_document
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import current_file_count_by_folder
 from hashtrail.catalog.lookalikes import find_lookalike_roots
@@ -241,6 +241,8 @@ def why_needed_there(place: Location) -> str:
         return "it is in a recycle bin, a snapshot or a cache"
     if is_in_time_machine(folder):
         return "it is in a backup of Time Machine"
+    if is_link_to_document(place):
+        return "it is only a link to a document that is online, and that would be gone, too"
     if any(name.startswith(".") for name in place.path.split("/")):
         return "it is hidden, so a program may need it there"
     if _USUAL_CLUTTER.matches_any_part(place.path):

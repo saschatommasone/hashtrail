@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.synced_folders import is_link_to_document
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
@@ -36,6 +37,7 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
         _gone_roots(db, [root, *others]),
         _files_never_read(db, root),
         _skipped_files(db, root),
+        _links_to_documents(db, root),
         _doubtful_copies_in_named_roots(db, root, other_roots),
         _not_scanned_for_long(db, [root]),
         _copies_not_seen_for_long(db, root, others, other_roots),
@@ -275,6 +277,24 @@ def _copies_not_seen_for_long(db: sqlite3.Connection, root: Root, other_roots: S
     return (
         f"{plural(count, 'file')} of {root.name} only {'has a copy' if count == 1 else 'have copies'} where no scan has looked for a long time: "
         f"{_names_and_days(old)}. Nobody knows whether {'it is' if count == 1 else 'they are'} still there."
+    )
+
+
+def _links_to_documents(db: sqlite3.Connection, root: Root) -> str:
+    """A copy of such a link is no backup of the document."""
+    rows = db.execute(
+        """
+        SELECT f.path, v.name FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id
+        WHERE f.root_id = ? AND v.removed_in_scan_id IS NULL AND (v.name LIKE '%.g__%' OR v.name LIKE '%.paper')
+        """,
+        (root.id,),
+    )
+    links = [place for folder, name in rows if is_link_to_document(place := Location(root.name, root.path, join(folder, name)))]
+    if not links:
+        return ""
+    return (
+        f"{plural(len(links), 'file')} of {root.name} {'is only a link to a document that is' if len(links) == 1 else 'are only links to documents that are'} online, e.g. "
+        f"{links[0].label}. A copy of such a file is no backup of the document. To have one, export it, e.g. as a PDF."
     )
 
 

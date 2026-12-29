@@ -45,7 +45,7 @@ from hashtrail.analysis.blind_spots import is_long_ago, skipped_patterns
 from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
-from hashtrail.analysis.synced_folders import SyncedFolders
+from hashtrail.analysis.synced_folders import SyncedFolders, is_link_to_document
 from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment, catalog_file
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
@@ -373,6 +373,9 @@ def _find_copies(
             report.file_count += 1
             report.total_bytes += file.size or 0
             where = place_of(join(folder_path, file.name))
+            if is_link_to_document(where):
+                report.unreadable.append(UnreadablePath(where.path, ONLY_A_LINK))
+                continue
             if file.size == 0:  # it holds nothing that could be lost
                 if copy_finder.is_not_really_empty(where):
                     report.unreadable.append(UnreadablePath(where.path, ONLY_RESOURCE_FORK))
@@ -465,6 +468,8 @@ def _compare_with_disk(
 
 
 ONLY_RESOURCE_FORK = "it seems to be empty, but its data is in the resource fork, as in old files of a Mac, and hashtrail doesn't read that"
+
+ONLY_A_LINK = "it is only a link to a document that is online, and that is gone, too, if you delete the link"
 
 # Why a copy is probably none.
 _LOOKALIKE = "probably the same file, not a copy"  # because its root looks like the same folder

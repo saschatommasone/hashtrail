@@ -11,10 +11,10 @@ from pathlib import Path
 
 import structlog
 
-from hashtrail.catalog.unreadable import ONLY_IN_CLOUD
+from hashtrail.catalog.unreadable import ONLY_A_PLACEHOLDER, ONLY_IN_CLOUD
 from hashtrail.mounted_disks import is_on_network_disk
 from hashtrail.paths import catalog_name, join
-from hashtrail.remote.helper import InodeNumbers  # so both count alike, here and on other machines
+from hashtrail.remote.helper import InodeNumbers, is_placeholder  # so both judge alike, here and on other machines
 from hashtrail.scan.bulk_listing import Entry, NotPossible, list_at_once
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.listing import FolderListing, file_on_disk
@@ -183,6 +183,9 @@ def _list_folder(
             continue
         if not entry.is_file:
             continue  # symbolic link, socket, named pipe, device, ...
+        if is_placeholder(entry.name, entry.st_size):
+            listing.unreadable[name] = f"{ONLY_IN_CLOUD}, {ONLY_A_PLACEHOLDER}"
+            continue
         is_in_cloud = bool(entry.st_flags & SF_DATALESS)
         if is_in_cloud and not include_cloud:
             listing.unreadable[name] = f"{ONLY_IN_CLOUD}, not on this Mac"
