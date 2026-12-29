@@ -182,12 +182,13 @@ def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: Ca
     if not any(scan.subtree == "" for scan in complete_scans(db, root.id)):
         return RootToRetire(root.name, None, "it was never scanned to the end")
     if is_connected(root):
-        rules = ExcludeRules.from_text(root.excludes)
+        # Also those that scans skip because of the user's own patterns.
+        rules = ExcludeRules(use_defaults=ExcludeRules.from_text(root.excludes).use_defaults)
         for listing in walk_folders(path_as_on_disk(root.path), "", rules, skip_files=own_files(db), before_deleting=True):
             if should_stop():
                 raise ScanCancelled("The check was cancelled.")
             if listing.error or listing.files or listing.unreadable:
-                return RootToRetire(root.name, None, "there are files in it that no scan has seen yet")
+                return RootToRetire(root.name, None, "there are files in it that no scan has seen, or that scans skip")
     return RootToRetire(root.name, None)
 
 

@@ -57,6 +57,7 @@
 - **A file that can't be read anymore** is also remembered if its folder is moved or renamed. Before, the next scan recognised it by its number, didn't read it, and it counted as a good
   copy again.
 - "Similar folders" and `hashtrail dirs` say if one of the two folders is only known from an imported list. Before, "all of A is also in B" sounded as if A could go.
+- "Retire this disk…" notices a root with nothing but files that scans skip because of your own patterns. Before, it counted as empty.
 - Before you delete an old home folder, "Can I delete a folder?" says if the catalog of another hashtrail is in it. Scans skip that, so before, nobody was told. The same goes for files in
   `lost+found`, where Linux puts what it has found after a crash.
 - **Copies that are really on the disk:** after "Copy these first…", hashtrail advises to eject the disk with the copies and connect it again before the next scan. Else, the system answers

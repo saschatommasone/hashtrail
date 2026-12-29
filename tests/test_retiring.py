@@ -156,7 +156,16 @@ def test_root_that_was_never_read(db, tmp_path, on_disk):
     assert plan_retiring(db, "disk of usb").can_go
     write_files(tmp_path / "usb", {"new": "new"})
     plan = plan_retiring(db, "disk of usb")
-    assert not plan.can_go and plan.roots[0].state == "there are files in it that no scan has seen yet"
+    assert not plan.can_go and plan.roots[0].state == "there are files in it that no scan has seen, or that scans skip"
+
+
+def test_root_with_nothing_but_files_that_scans_skip(db, tmp_path, on_disk):
+    """The catalog has no files in it, because the user has said that the raw versions don't matter for scans. So it counted as empty."""
+    scan(db, tmp_path, nas={"a": "a"})
+    write_files(tmp_path / "usb", {"1.raw": "only here"})
+    scan_tree(db, tmp_path / "usb", "usb", also_exclude=["*.raw"])
+    plan = plan_retiring(db, "disk of usb")
+    assert not plan.can_go and plan.roots[0].state == "there are files in it that no scan has seen, or that scans skip"
 
 
 def test_backups_of_the_catalog_on_the_disk(db, tmp_path, on_disk, monkeypatch):
