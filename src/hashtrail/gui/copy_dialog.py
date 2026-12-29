@@ -116,7 +116,7 @@ class CopyDialog(QDialog):
 
     def _show_plan(self, plan: CopyPlan) -> None:
         self.target_label.setText(str(plan.target))
-        self._show(plan.verdict, "neutral" if plan.files else "good", plan)
+        self._show(plan.verdict, plan.tone, plan)
 
     def _show(self, verdict: str, tone: str, plan: CopyPlan | None) -> None:
         self._plan = plan

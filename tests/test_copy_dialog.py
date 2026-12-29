@@ -96,6 +96,12 @@ def test_from_the_backup_check_to_a_folder_that_can_go(window, tmp_path, monkeyp
     window.session.catalog_changed.emit()
     wait_for_quiet(window)
     assert "Nothing has to be copied" in dialog.verdict.text() and rows(dialog) == {} and not dialog.save_button.isEnabled()
+    assert dialog.verdict.property("tone") == "good"
+    write_files(tmp_path / "usb/old", {"new.txt": "just saved"})
+    dialog._look()
+    wait_for_quiet(window)
+    assert "Don't delete usb:old yet" in dialog.verdict.text() and dialog.verdict.property("tone") == "bad"
+    (tmp_path / "usb/old/new.txt").unlink()
     dialog.close()
     window.check_folder("usb:old")
     wait_for_quiet(window)

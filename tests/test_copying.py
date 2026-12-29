@@ -23,6 +23,7 @@ from hashtrail.catalog.roots import create_root, require_root
 from hashtrail.cli import app
 from hashtrail.copy_script import save_script
 from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import DiskBehind
 from hashtrail.scan.targets import resolve_location
 
 from helpers import SHELLS, FIXED_MTIME, OddStat, interrupt_question, scan_tree, set_mtime, unplug, write_files
@@ -186,6 +187,58 @@ def test_what_the_catalog_does_not_know(db, tmp_path):
     remarks = "\n".join(made.remarks)
     assert "3 more files aren’t in the catalog as they are now" in remarks and "Copy 1 file yourself" in remarks
     assert "isn't in the catalog yet" in remarks and "Both folders are on the same disk" in remarks
+
+
+def test_nothing_to_copy_is_only_good_news_if_nothing_is_missing(db, tmp_path):
+    """The answer was green, and only a remark below said that there are files that nobody knows."""
+    scan(db, tmp_path, usb={"a": "a", "b": "b"}, nas={"a": "a"})
+
+    def answer() -> tuple[str, str]:
+        made = plan(db, "usb:", tmp_path / "nas")
+        assert not made.files
+        return made.tone, made.verdict
+
+    write_files(tmp_path / "nas", {"b": "b"})  # copied already, but not scanned
+    assert answer() == ("neutral", "Nothing more has to be copied from usb:/. But the copies only count when nas was scanned.")
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert answer() == ("good", "Nothing has to be copied from usb:/.")
+    write_files(tmp_path / "usb", {"new": "new"})
+    assert answer() == ("bad", "Don't delete usb:/ yet: 1 file or folder in it is unknown, so nobody can say whether it has to be copied.")
+    (tmp_path / "usb/new").rename(tmp_path / "usb/line\nbreak")
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert answer() == ("bad", "Don't delete usb:/ yet: 1 file has to be copied, but a script can't do that.")
+    write_files(tmp_path / "usb", {"c": "c"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    made = plan(db, "usb:", tmp_path / "nas")
+    assert made.tone == "bad" and made.verdict == "At least 1 file (1 B) of usb:/ has to be copied before you can delete it, but that isn't all."
+
+
+def test_nothing_to_copy_although_not_everything_is_certain(db, tmp_path):
+    scan(db, tmp_path, usb={f"{number}": str(number) for number in range(1, 10)}, nas={})
+    write_files(tmp_path / "disks/backup", {f"{number}": str(number) for number in range(1, 10)})
+    scan_tree(db, tmp_path / "disks/backup", "backup")
+    unplug(tmp_path / "disks/backup")
+    made = plan(db, "usb:", tmp_path / "nas")
+    assert (made.tone, made.verdict) == ("neutral", "Nothing has to be copied from usb:/, if the copies are still there.")
+    db.execute("UPDATE file_version SET mtime_ns = NULL WHERE folder_id IN (SELECT id FROM folder WHERE root_id = ?)", (require_root(db, "backup").id,))
+    made = plan(db, "usb:", tmp_path / "nas", copy_roots=["backup"])  # as if it was an imported list
+    assert made.tone == "neutral" and "only known from an imported list" in made.remarks[0]
+
+
+def test_folder_with_the_catalog_of_hashtrail(tmp_path):
+    with closing(open_catalog(tmp_path / "home/.hashtrail/catalog.db")) as db:
+        scan(db, tmp_path, home={"a": "a"}, nas={"a": "a"})
+        made = plan(db, "home:", tmp_path / "nas")
+        assert (made.tone, made.verdict) == ("bad", "Don't delete home:/: the catalog of hashtrail is in it.") and "its backups" in made.remarks[0]
+
+
+@pytest.mark.parametrize("is_machine", [False, True])
+def test_two_volumes_of_one_disk_and_two_shares_of_one_nas_break_together(db, tmp_path, monkeypatch, is_machine):
+    scan(db, tmp_path, usb={"a": "a"}, nas={})
+    monkeypatch.setattr(copying, "disk_behind", lambda folder, is_there: DiskBehind("one", "nas", is_machine=is_machine))
+    assert f"Both folders are on {'nas' if is_machine else 'the same disk'}. If it breaks, both are gone." in plan(db, "usb:", tmp_path / "nas").remarks
+    monkeypatch.setattr(copying, "disk_behind", lambda folder, is_there: DiskBehind(str(folder), "x"))
+    assert not any("If it breaks" in remark for remark in plan(db, "usb:", tmp_path / "nas").remarks)
 
 
 @pytest.mark.parametrize("problem", ["changed", pytest.param("not readable", marks=needs_locked_files)])

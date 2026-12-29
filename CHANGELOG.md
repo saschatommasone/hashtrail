@@ -54,6 +54,9 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- "Copy these first…" (and `hashtrail rescue`) said "Nothing has to be copied" in green, although there were new or unreadable files in the folder, or some with a
+  line break in the name: only a remark below mentioned them. Now the answer is "Don't delete … yet". It also notices if both folders are on two volumes of
+  one disk, or on two shares of one NAS.
 - **"With copies in ROOT" warns you, too,** if that root looks like the same folder, only reached in another way (e.g. a disk that has another name now), or only comes
   from an imported list. These copies count because you have named the root. But before, nothing said why they are probably none, and "Files without backup" was
   green. The same goes for `hashtrail covered --in` and `hashtrail unique --other`.

@@ -27,7 +27,7 @@ from hashtrail.catalog.files import current_files_by_folder
 from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
-from hashtrail.mounted_disks import are_different_disks
+from hashtrail.mounted_disks import are_different_disks, disk_behind
 from hashtrail.paths import comparable, join
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.results import ScanCancelled
@@ -59,20 +59,46 @@ class CopyPlan:
     target_root: str  # the root that it is in; "" if it isn't in the catalog
     files: tuple[FileToCopy, ...]  # sorted by their places
     remarks: tuple[str, ...]  # what else the user should know, in a sentence or two each
+    # What the script can't do, or what isn't certain. Without that, the folder could go when the script was run.
+    unknown_count: int = 0  # files about which nothing can be said: new, changed, not readable, or skipped by scans
+    by_hand_count: int = 0  # files whose names don't fit into a script
+    there_count: int = 0  # files that are in the target already, but no scan has seen that yet
+    has_catalog: bool = False  # the catalog of hashtrail is in the folder
+    is_certain: bool = True  # False: some copies can't be looked at right now, or are probably none
 
     @property
     def total_bytes(self) -> int:
         return sum(file.size or 0 for file in self.files)
 
     @property
+    def tone(self) -> str:
+        """As in CoverageReport. Only "good" if the folder can go as it is."""
+        if self.unknown_count or self.by_hand_count or self.has_catalog:
+            return "bad"
+        return "neutral" if self.files or self.there_count or not self.is_certain else "good"
+
+    @property
     def verdict(self) -> str:
         """The answer in one sentence."""
-        if not self.files:
-            return f"Nothing has to be copied from {self.folder.label}."
-        return (
-            f"{plural(len(self.files), 'file')} ({format_size(self.total_bytes)}) of {self.folder.label} "
-            f"{'has' if len(self.files) == 1 else 'have'} to be copied, so that nothing gets lost if you delete it."
-        )
+        folder = self.folder.label
+        if self.files:
+            what = f"{plural(len(self.files), 'file')} ({format_size(self.total_bytes)}) of {folder}"
+            if self.tone == "bad":
+                return f"At least {what} {'has' if len(self.files) == 1 else 'have'} to be copied before you can delete it, but that isn't all."
+            return f"{what} {'has' if len(self.files) == 1 else 'have'} to be copied, so that nothing gets lost if you delete it."
+        if self.unknown_count:
+            one = self.unknown_count == 1
+            return (
+                f"Don't delete {folder} yet: {plural(self.unknown_count, 'file or folder', 'files or folders')} in it "
+                f"{'is' if one else 'are'} unknown, so nobody can say whether {'it has' if one else 'they have'} to be copied."
+            )
+        if self.by_hand_count:
+            return f"Don't delete {folder} yet: {plural(self.by_hand_count, 'file has', 'files have')} to be copied, but a script can't do that."
+        if self.has_catalog:
+            return f"Don't delete {folder}: the catalog of hashtrail is in it."
+        if self.there_count:
+            return f"Nothing more has to be copied from {folder}. But the copies only count when {self.target_root or self.target} was scanned."
+        return f"Nothing has to be copied from {folder}{'' if self.is_certain else ', if the copies are still there'}."
 
 
 @about_one_moment
@@ -158,10 +184,25 @@ def plan_copying(
             f"{len(skipped):,} of these copies will never count, because scans of {target_root.name if target_root else target} skip their "
             f"names, e.g. {skipped[0]}. Change which names it skips before."
         )
-    if identity_of(target) and os.stat(target).st_dev == os.stat(top).st_dev:
-        remarks.append("Both folders are on the same disk. If it breaks, both are gone.")
+    disk_of_target = disk_behind(target, is_there=True)
+    if disk_of_target.key == disk_behind(top, is_there=True).key:
+        remarks.append(f"Both folders are on {disk_of_target.name if disk_of_target.is_machine else 'the same disk'}. If it breaks, both are gone.")
+    if report.own_catalog:
+        remarks.insert(0, f"The catalog of hashtrail, its log and its backups are in {place.label}, too. They aren't in this list.")
+    remarks = [*report.only_because_named, *remarks]
     files.sort(key=lambda file: file.file.path)
-    plan = CopyPlan(place, target, target_root.name if target_root else "", tuple(files), tuple(remarks))
+    plan = CopyPlan(
+        place,
+        target,
+        target_root.name if target_root else "",
+        tuple(files),
+        tuple(remarks),
+        unknown,
+        len(odd_names),
+        there_count,
+        bool(report.own_catalog),
+        report.was_checked_completely,
+    )
     free = shutil.disk_usage(target).free
     if free < plan.total_bytes:
         raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")

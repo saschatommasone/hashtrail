@@ -114,6 +114,8 @@ a folder of your choice:
   the script, and run it again.
 - The files keep their places in the folder, their dates, and on a Mac their tags.
 - Of several files with the same content, one is copied. That is enough so that nothing gets lost.
+- If there are files in the folder that hashtrail can't judge (new, changed, not readable, or skipped by scans), or that a script can't copy because of their names,
+  the answer says so first: then the folder can't go yet, even if the script was run.
 - `sh copy.sh --check` only says what it would do.
 
 ## Bringing back a folder that is gone

@@ -152,7 +152,7 @@ def rescue(
             print_rows(rows, columns, output_format)
         if output_format is not OutputFormat.table:
             return
-    say(plan.verdict, style="" if plan.files else "green")
+    say(plan.verdict, style=VERDICT_COLORS[plan.tone])
     for remark in plan.remarks:
         say(f"- {remark}")
     if output is not None:
