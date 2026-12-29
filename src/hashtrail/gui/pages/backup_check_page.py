@@ -356,7 +356,8 @@ class _DamagedFilesTab(_CheckTab):
 
     def _show_report(self, report: DamageReport) -> None:
         self._report = report
-        remarks = [f"{report.remark} (Right-click a root, “Verify every file…”.)"]
+        *others, about_verifying = report.remarks
+        remarks = [*others, f"{about_verifying} (Right-click a root, “Verify every file…”.)"]
         if report.files:
             remarks.insert(0, "Their content has changed, but not their date: they may be damaged, or a program kept the old date on purpose.")
         rows = [
@@ -368,7 +369,7 @@ class _DamagedFilesTab(_CheckTab):
             }
             for file in report.files
         ]
-        self._show(report.verdict, "bad" if report.files else "good", remarks, rows, [file.location for file in report.files])
+        self._show(report.verdict, report.tone, remarks, rows, [file.location for file in report.files])
         self.repair_button.setVisible(bool(report.repairable))
 
     def _save_script(self) -> None:

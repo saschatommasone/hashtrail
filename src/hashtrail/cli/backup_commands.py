@@ -447,8 +447,11 @@ def damaged(
         print_rows(rows, columns, output_format)
     if output_format is not OutputFormat.table:
         return
-    say(report.verdict, style="red" if report.files else "green")
-    say(f"{report.remark} (hashtrail scan ROOT --verify)", style="dim")
+    say(report.verdict, style=VERDICT_COLORS[report.tone])
+    *others, about_verifying = report.remarks
+    for remark in others:
+        say(f"- {remark}")
+    say(f"{about_verifying} (hashtrail scan ROOT --verify)", style="dim")
     if len(shown) < len(report.files):
         say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
     if output is not None:

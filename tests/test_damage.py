@@ -16,12 +16,12 @@ import pytest
 from typer.testing import CliRunner
 
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
-from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.roots import describe_state, require_root, root_summaries
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.repair_script import save_script
 
-from helpers import SHELLS, interrupt_question, listen_to_signals, scan_tree, sha256, unplug, write_files
+from helpers import SHELLS, interrupt_question, let_days_pass, listen_to_signals, scan_tree, sha256, unplug, write_files
 from test_cleanup import ODD_NAMES
 
 
@@ -56,7 +56,7 @@ def contents(*folders: Path) -> dict[str, str]:
 
 def test_damaged_file_is_found_until_it_is_repaired(db, tmp_path):
     scan(db, tmp_path, usb={"P/a.jpg": "good one", "b": "b"}, nas={"copy.jpg": "good one"})
-    assert find_damaged_files(db).verdict == "No damaged files are known."
+    assert find_damaged_files(db).verdict == "No damaged files are known, because nobody has looked yet."
     damage(tmp_path / "usb/P/a.jpg", "bad one!")
     scan_tree(db, tmp_path / "usb", "usb")
     assert not find_damaged_files(db).files  # a normal scan doesn't notice it
@@ -92,6 +92,56 @@ def test_repaired_file_is_not_damaged_once_more(db, tmp_path, verify):
     damage(tmp_path / "usb/a", "bad!")  # but if it is damaged again, that is noticed
     [change] = scan_tree(db, tmp_path / "usb", "usb", verify=True).silent_changes
     assert change.old_sha256 == sha256("good") and [file.intact_sha256 for file in find_damaged_files(db).files] == [sha256("good")]
+
+
+def test_answer_is_only_good_if_somebody_has_looked(db, tmp_path):
+    """It was green, even if nothing had ever been verified."""
+    assert find_damaged_files(db).tone == "neutral"  # nothing was scanned
+    scan(db, tmp_path, usb={"a": "a"}, nas={"a": "a"})
+    assert find_damaged_files(db).tone == "neutral"
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    report = find_damaged_files(db)
+    assert (report.tone, report.verdict) == ("neutral", "No damaged files are known.") and report.remark.endswith("Never verified: nas.")
+    assert find_damaged_files(db, ["usb"]).tone == "good"
+    scan_tree(db, tmp_path / "nas", "nas", verify=True)
+    assert find_damaged_files(db).tone == "good"
+    let_days_pass(db, 400)
+    assert find_damaged_files(db).tone == "neutral"  # that says little about today
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_files_that_cannot_be_read_are_mentioned(db, tmp_path):
+    """A disk that fails mostly begins with that. But here, there was only: "No damaged files are known"."""
+    scan(db, tmp_path, usb={"a": "a", "b": "b"})
+    write_files(tmp_path / "usb", {"never": "x"})
+    (tmp_path / "usb/never").chmod(0)
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    report = find_damaged_files(db)
+    assert (report.tone, report.verdict) == ("neutral", "No damaged files are known.")
+    assert report.remarks[0] == "1 file or folder could not be read by the last scan, so what is in there is unknown, e.g. usb:never (Permission denied)."
+    (tmp_path / "usb/a").chmod(0)
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    report = find_damaged_files(db)
+    assert (report.tone, report.verdict) == ("bad", "1 file can't be read anymore. Apart from that, no damaged files are known.")
+    assert report.remarks[0].startswith("2 files or folders could not be read") and find_damaged_files(db, []).no_longer_readable == 1
+
+
+def test_damaged_files_are_a_part_of_the_state_of_a_root(db, tmp_path):
+    """ "Verified: today" alone sounds as if all was well."""
+
+    def states() -> dict[str, str]:
+        return {summary["name"]: describe_state(summary) for summary in root_summaries(db)}
+
+    scan(db, tmp_path, usb={"a": "good", "b": "fine", "c": "c"}, nas={"a": "good"})
+    damage(tmp_path / "usb/a", "bad!")
+    damage(tmp_path / "usb/b", "bad!")
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    assert states() == {"usb": "2 damaged", "nas": ""}
+    db.execute("UPDATE scan SET stats = NULL WHERE kind = 'verify'")  # as if hashtrail had crashed right after that
+    assert states()["usb"] == "2 damaged"
+    write_files(tmp_path / "usb", {"a": "good"})
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    assert states()["usb"] == "1 damaged"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
@@ -274,7 +324,7 @@ def test_command(tmp_path):
     for name in ("usb", "nas"):
         write_files(tmp_path / name, {"a": "good"})
         call("scan", str(tmp_path / name))
-    assert "No damaged files are known." in call("damaged")
+    assert "No damaged files are known, because nobody has looked yet." in call("damaged")
     damage(tmp_path / "usb/a", "bad!")
     assert "hashtrail damaged --root usb -o repair.sh" in call("scan", "usb", "--verify", exit_code=1)
     answer = call("damaged", "-o", str(tmp_path / "repair.sh"))

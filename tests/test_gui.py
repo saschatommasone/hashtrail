@@ -1221,7 +1221,8 @@ def test_damaged_files_are_listed_with_a_script_that_replaces_them(window, tmp_p
     window.show_page(window.backup_check_page)
     tab.check()
     wait_for_quiet(window)
-    assert tab.verdict.text() == "No damaged files are known." and tab.repair_button.isHidden()
+    assert tab.verdict.text() == "No damaged files are known, because nobody has looked yet." and tab.repair_button.isHidden()
+    assert tab.verdict.property("tone") == "neutral"
     details = (tmp_path / "data/a").stat()
     (tmp_path / "data/a").write_text("bad!")
     os.utime(tmp_path / "data/a", ns=(details.st_atime_ns, details.st_mtime_ns))

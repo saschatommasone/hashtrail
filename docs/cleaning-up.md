@@ -254,6 +254,9 @@ The page "Backup check", "Damaged files" (`hashtrail damaged`) lists the files t
 intact copies. "Replace them by intact copies…" (`hashtrail damaged -o repair.sh`) makes a script for that, which you look through and run yourself. It is made
 like the one for [cleaning up](#many-files-at-once).
 
+"No damaged files are known" is only green if every root was verified within a year, and if everything in it could be read: a disk that fails mostly begins with files that
+can't be read anymore. The number of damaged files is also on the page "Roots", in the column "State".
+
 - **The damaged file isn't deleted.** It is called e.g. `a (damaged).jpg` after that. Look at the new one, and then delete the old one yourself. Maybe it wasn't
   damaged at all: a few programs keep the old date of a file on purpose, e.g. for the container of an encrypted disk.
 - **The script checks both files by their hashes** right before it replaces one. If the copy isn't intact anymore, or if you have changed the file since, it is left

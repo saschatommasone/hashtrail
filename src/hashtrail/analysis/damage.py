@@ -12,6 +12,7 @@ import os
 import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from hashtrail.analysis.copying import name_with
@@ -19,13 +20,17 @@ from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.file_history import IN_BIN, THERE, describe_copies, sightings_of_content
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
-from hashtrail.catalog.files import sha256_before_damage
+from hashtrail.catalog.files import damaged_versions
 from hashtrail.catalog.roots import is_connected, list_roots, root_summaries
-from hashtrail.paths import join
+from hashtrail.catalog.unreadable import SAME_NAME_REASON, is_only_in_cloud, known_but_unreadable, list_unreadable
+from hashtrail.paths import join, location
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.shell_scripts import fits_into_script
 from hashtrail.timestamps import format_day
 from hashtrail.units import format_size, plural
+
+
+VERIFIED_LONG_AGO = timedelta(days=365)  # an older answer says little about today
 
 
 @dataclass(frozen=True)
@@ -56,10 +61,33 @@ class DamagedFile:
 class DamageReport:
     files: tuple[DamagedFile, ...]  # sorted by their places
     verified: tuple[tuple[str, str | None], ...] = ()  # (root, when all of its files were last read again)
+    # What the last scans couldn't read, with the reason. A disk that fails mostly begins with that. Without what is only in the cloud.
+    not_readable: tuple[tuple[str, str], ...] = ()
+    no_longer_readable: int = 0  # how many files that an earlier scan could read
 
     @property
     def repairable(self) -> tuple[DamagedFile, ...]:
         return tuple(file for file in self.files if file.repair is not None)
+
+    @property
+    def tone(self) -> str:
+        """As in CoverageReport. If nobody has looked, that is no good news."""
+        if self.files or self.no_longer_readable:
+            return "bad"
+        too_old = (datetime.now(timezone.utc) - VERIFIED_LONG_AGO).isoformat()
+        is_unknown = self.not_readable or any(moment is None or moment < too_old for _, moment in self.verified)
+        return "neutral" if is_unknown or not self.verified else "good"
+
+    @property
+    def remarks(self) -> list[str]:
+        remarks = []
+        if self.not_readable:
+            place, reason = self.not_readable[0]
+            remarks.append(
+                f"{plural(len(self.not_readable), 'file or folder', 'files or folders')} could not be read by the last scan, so what is in there is unknown, "
+                f"e.g. {place} ({reason})."
+            )
+        return [*remarks, self.remark]
 
     @property
     def remark(self) -> str:
@@ -73,6 +101,10 @@ class DamageReport:
     @property
     def verdict(self) -> str:
         """The answer in one sentence."""
+        if not self.files and self.no_longer_readable:
+            return f"{plural(self.no_longer_readable, 'file')} can't be read anymore. Apart from that, no damaged files are known."
+        if not self.files and self.verified and all(moment is None for _, moment in self.verified):
+            return "No damaged files are known, because nobody has looked yet."
         if not self.files:
             return "No damaged files are known."
         count, possible = len(self.files), len(self.repairable)
@@ -88,36 +120,35 @@ def find_damaged_files(
     db: sqlite3.Connection, root_names: Sequence[str] = (), should_stop: Callable[[], bool] = lambda: False
 ) -> DamageReport:
     """The files that are damaged according to the last verify, in these roots (all if empty). The disks are looked at right now."""
-    rows = db.execute(
-        """
-        SELECT v.id, f.root_id, f.path AS folder, v.name, v.mtime_ns, v.inode, c.size, c.sha256, s.started_at
-        FROM file_version AS old  -- first the versions that were replaced: usually, these are few
-        CROSS JOIN file_version AS v ON v.folder_id = old.folder_id AND v.name = old.name AND v.removed_in_scan_id IS NULL
-                                    AND v.added_in_scan_id = old.removed_in_scan_id
-        JOIN scan    AS s ON s.id = v.added_in_scan_id
-        JOIN folder  AS f ON f.id = v.folder_id
-        JOIN root    AS r ON r.id = f.root_id
-        JOIN content AS c ON c.id = v.content_id
-        WHERE old.removed_in_scan_id IS NOT NULL AND old.mtime_ns = v.mtime_ns AND old.content_id != v.content_id
-          AND (s.kind = 'verify' OR old.inode IS v.inode)  -- else, it is another file, see sha256_before_damage
-        ORDER BY r.name, f.path, v.name
-        """
-    ).fetchall()
     roots = {root.id: root for root in list_roots(db) if not root_names or root.name in root_names}
     finder = _RepairFinder(db, {root.id for root in roots.values() if is_connected(root)}, should_stop)
     files = []
-    for row in rows:
-        intact = sha256_before_damage(db, row["id"]) if row["root_id"] in roots else row["sha256"]
-        if intact == row["sha256"]:
-            continue  # not asked for, or it has its old content again
-        root = roots[row["root_id"]]
+    for version_id, root_id, intact in damaged_versions(db):
+        if root_id not in roots:
+            continue
+        row = db.execute(
+            """
+            SELECT v.id, f.path AS folder, v.name, v.mtime_ns, v.inode, c.size, c.sha256, s.started_at
+            FROM file_version AS v JOIN scan AS s ON s.id = v.added_in_scan_id JOIN folder AS f ON f.id = v.folder_id JOIN content AS c ON c.id = v.content_id
+            WHERE v.id = ?
+            """,
+            (version_id,),
+        ).fetchone()
+        root = roots[root_id]
         place = Location(root.name, root.path, join(row["folder"], row["name"]))
         file = Copy(row["id"], root, place, row["size"], row["mtime_ns"], row["inode"], row["started_at"])
         repair, problem = finder.find(file, intact)
         copies = describe_copies(db, intact)
         files.append(DamagedFile(place, row["size"], row["started_at"], row["sha256"], intact, copies, repair, problem))
     verified = tuple((summary["name"], summary["last_verify"]) for summary in root_summaries(db) if summary["id"] in roots and summary["host"])
-    return DamageReport(tuple(files), verified)
+    not_readable = [
+        (location(root.name, problem.path), problem.reason)
+        for root in roots.values()
+        for problem in list_unreadable(db, root.id)
+        if not is_only_in_cloud(problem.reason) and problem.reason != SAME_NAME_REASON
+    ]
+    no_longer_readable = sum(len(known_but_unreadable(db, root_id)) for root_id in roots)
+    return DamageReport(tuple(files), verified, tuple(not_readable), no_longer_readable)
 
 
 class _RepairFinder:

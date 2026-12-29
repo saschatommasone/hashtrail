@@ -14,6 +14,7 @@ import itertools
 import os
 import socket
 import sqlite3
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePath
@@ -22,7 +23,7 @@ from urllib.parse import urlsplit
 import structlog
 
 from hashtrail.catalog.database import about_one_moment, save_copy
-from hashtrail.catalog.files import count_current_files
+from hashtrail.catalog.files import count_current_files, damaged_versions
 from hashtrail.catalog.lock import is_locked
 from hashtrail.catalog.scans import unfinished_parts
 from hashtrail.catalog.unreadable import count_unreadable
@@ -163,10 +164,11 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
 
     `last_scan` is when all of it was last scanned to the end. If that has never happened (lists that are
     imported can be about a part each), it is the last scan of a part. `is_finished` is False if a later scan
-    didn't get to its end, and was not repeated. `last_verify` is when all of its files were last read again. For `only_in_cloud` and `unreadable` see `count_unreadable`.
+    didn't get to its end, and was not repeated. `last_verify` is when all of its files were last read again, and `damaged` is how many files a verify has
+    found damaged that are still there. For `only_in_cloud` and `unreadable` see `count_unreadable`.
     `is_being_scanned` is True if a scan is running right now, maybe in another program.
     """
-    not_read = count_unreadable(db)
+    not_read, damaged = count_unreadable(db), Counter(version.root_id for version in damaged_versions(db))
     rows = db.execute(
         """
         SELECT r.id, r.name, r.path, r.host, r.schedule, r.note, r.is_backup,
@@ -191,6 +193,7 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
         {
             **dict(row),
             **not_read[row["id"]],
+            "damaged": damaged[row["id"]],
             "address": _address(row["host"], Path(row["path"])),
             "is_finished": not unfinished_parts(db, row["id"]),
             "is_being_scanned": bool(row["seems_to_be_scanned"]) and is_somebody_scanning,
@@ -218,6 +221,8 @@ def describe_state(summary: dict) -> str:
         remarks.append("being scanned right now")
     elif not summary["is_finished"]:
         remarks.append("last scan not finished")
+    if summary["damaged"]:
+        remarks.append(f"{summary['damaged']:,} damaged")
     if summary["unreadable"]:
         remarks.append(f"{summary['unreadable']:,} unreadable")
     return ", ".join(filter(None, remarks))

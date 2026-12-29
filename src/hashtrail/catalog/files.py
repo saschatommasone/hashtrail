@@ -202,6 +202,39 @@ def sha256_before_damage(db: sqlite3.Connection, version_id: int) -> bytes:
     return version["sha256"]
 
 
+class DamagedVersion(NamedTuple):
+    """A current file whose content changed, although nobody has saved it."""
+
+    version_id: int
+    root_id: int
+    intact_sha256: bytes  # what it should contain, see sha256_before_damage
+
+
+def damaged_versions(db: sqlite3.Connection) -> list[DamagedVersion]:
+    """All files that are damaged, as far as somebody has looked, sorted by their places."""
+    # Mostly, there are none, and that is clear at once. A scan that was interrupted by a crash has no counters.
+    may_be_damaged = "SELECT EXISTS (SELECT 1 FROM scan WHERE COALESCE(json_extract(stats, '$.silent_changes'), 1) > 0)"
+    if not db.execute(may_be_damaged).fetchone()[0]:
+        return []
+    rows = db.execute(
+        """
+        SELECT v.id, f.root_id, c.sha256
+        FROM file_version AS old  -- first the versions that were replaced: usually, these are few
+        CROSS JOIN file_version AS v ON v.folder_id = old.folder_id AND v.name = old.name AND v.removed_in_scan_id IS NULL
+                                    AND v.added_in_scan_id = old.removed_in_scan_id
+        JOIN scan    AS s ON s.id = v.added_in_scan_id
+        JOIN folder  AS f ON f.id = v.folder_id
+        JOIN root    AS r ON r.id = f.root_id
+        JOIN content AS c ON c.id = v.content_id
+        WHERE old.removed_in_scan_id IS NOT NULL AND old.mtime_ns = v.mtime_ns AND old.content_id != v.content_id
+          AND (s.kind = 'verify' OR old.inode IS v.inode)  -- else, it is another file, see sha256_before_damage
+        ORDER BY r.name, f.path, v.name
+        """
+    ).fetchall()
+    intact = {row["id"]: sha256_before_damage(db, row["id"]) for row in rows}
+    return [DamagedVersion(row["id"], row["root_id"], intact[row["id"]]) for row in rows if intact[row["id"]] != row["sha256"]]
+
+
 def update_version_metadata(
     db: sqlite3.Connection, version_id: int, mtime_ns: int | None, inode: int | None, links: int | None
 ) -> None:

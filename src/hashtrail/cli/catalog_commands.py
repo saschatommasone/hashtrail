@@ -82,6 +82,7 @@ def roots(
         Column("last_verify", "Verified", lambda moment: format_day(moment) or "never"),
         Column("schedule", "Schedule", describe_schedule),
         Column("unreadable"),
+        Column("damaged"),
         Column("state", "State"),
         Column("note", "Note" if any(row["note"] for row in rows) else "", lambda note: note or ""),
     ]
