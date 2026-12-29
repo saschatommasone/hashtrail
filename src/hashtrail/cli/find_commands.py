@@ -9,7 +9,7 @@ from hashtrail.analysis.file_history import describe_sightings, doubts_about_sig
 from hashtrail.analysis.file_search import FileQuery, find_files
 from hashtrail.catalog.roots import known_names
 from hashtrail.cli.app import FIND, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption, RootsOption
+from hashtrail.cli.options import FormatOption, LimitOption, RootsOption, rows_to_show
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_doubts
 from hashtrail.timestamps import format_local, parse_period
 from hashtrail.units import format_size, parse_size, with_note
@@ -52,7 +52,7 @@ def find(
             changed_until=changed_until and parse_period(changed_until)[1],
             also_gone=gone,
         )
-        result = find_files(db, query, limit or None)
+        result = find_files(db, query, rows_to_show(ctx, limit, output_format))
         doubts = doubts_about_places(db, query.root_names)
 
     rows = [

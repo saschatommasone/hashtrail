@@ -66,7 +66,8 @@ hashtrail finder on                             # entries in the menu that the F
 
 A *root* is a folder that you have scanned, with everything in it, under a short name. Files and folders in the catalog are
 written as `ROOT:PATH`, e.g. `pool:Photos/2019`, but normal paths work, too. Reports can be printed as a table, or as CSV or
-JSON for other programs (`-f csv`, `-f json`).
+JSON for other programs (`-f csv`, `-f json`). Then they have all rows, unless you give `--limit`, and the answer in words goes to stderr: an empty list alone
+doesn't tell whether that is good news.
 
 Ctrl-C stops a scan in good order; everything read so far is kept. `-v` shows everything that is logged (see
 [the logs](catalog-and-logs.md#the-logs)). Like `--catalog`, it comes before the command: `hashtrail -v scan pool`.

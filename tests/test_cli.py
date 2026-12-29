@@ -1,9 +1,11 @@
 """Tests of the command line, run in-process."""
 
+import inspect
 import json
 import os
 import shutil
 import signal
+from pathlib import Path
 
 import pytest
 from typer.testing import CliRunner
@@ -204,6 +206,78 @@ def test_named_root_that_looks_like_the_same_folder_is_never_exit_code_0(tmp_pat
     assert run_cli(catalog, "covered", "usb:").exit_code == 1
     result = run_cli(catalog, "covered", "usb:", "--in", "old-usb", "--catalog-only")
     assert result.exit_code == 3 and "probably no real copies" in result.stdout and "both are gone" in result.stdout
+
+
+@pytest.fixture
+def lists_of_230(tmp_path) -> Path:
+    """A catalog about which each command has 230 things to say: more than any of them shows in a table."""
+    catalog = tmp_path / "catalog.db"
+    only_here, twice, lost = ({f"{name}/{number}/{name}.txt": f"{name} {number}" for number in range(230)} for name in ("only", "twice", "lost"))
+    write_files(tmp_path / "usb", only_here | twice | lost | {"twice/0/z": "z", "a/z": "z"})
+    write_files(tmp_path / "nas", twice)
+    run_cli(catalog, "scan", tmp_path / "usb")
+    run_cli(catalog, "scan", tmp_path / "nas")
+    shutil.rmtree(tmp_path / "usb/lost")
+    run_cli(catalog, "scan", tmp_path / "usb", "--allow-mass-removal")
+    for file in (tmp_path / "nas").rglob("*.txt"):
+        details = file.stat()
+        file.write_text(file.read_text().replace("twice", "Twice"))
+        os.utime(file, ns=(details.st_atime_ns, details.st_mtime_ns))
+    return catalog
+
+
+def test_programs_get_everything(lists_of_230, tmp_path):
+    """A table says how much it doesn't show. JSON can't, so whoever reads it would think that 100 files have no backup, and not 230."""
+    catalog = lists_of_230
+    disk = json.loads(run_cli(catalog, "disks", "-f", "json").stdout)[0]["disk"]
+    commands = {
+        "covered": ["covered", "usb:only"],
+        "rescue": ["rescue", "usb:only", tmp_path / "nas"],
+        "unique": ["unique", "usb"],
+        "lost": ["lost"],
+        "disks": ["disks", disk],
+        "rebuild": ["rebuild", "usb:lost", tmp_path / "nas"],
+        "dupes": ["dupes"],
+        "dirs": ["dirs", "--all", "--min-common", "1"],
+        "cleanup": ["cleanup", "nas:twice"],
+        "compare": ["compare", "usb:only", "nas:"],
+        "find": ["find", "txt"],
+        "diff": ["diff", "usb"],
+        "damaged": ["damaged"],
+    }
+
+    def rows(command: str, *options) -> int:
+        return len(json.loads(run_cli(catalog, *commands[command], "-f", "json", *options).stdout))
+
+    for command in list(commands)[:-1]:
+        assert rows(command) >= 230 and rows(command, "--limit", "3") in (3, 6), command  # `dupes` has two rows for each content
+        assert rows(command, "--limit", "0") == rows(command)
+    assert rows("dupes", "--by-folder") == 2 and rows("dupes", "--by-folder", "--limit", "1") == 1
+    run_cli(catalog, "scan", tmp_path / "nas", "--verify")
+    assert rows("damaged") == 230 and rows("damaged", "--limit", "3") == 3
+    # Whoever adds a command with a list that can be cut off has to add it here, too.
+    with_limit = {command.name or command.callback.__name__ for command in app.registered_commands if "limit" in inspect.signature(command.callback).parameters}
+    assert with_limit == commands.keys()
+
+
+def test_programs_hear_the_answer_too(lists_of_230, tmp_path):
+    """An empty list doesn't tell whether that is good news: maybe nothing is known about the folder."""
+    catalog = lists_of_230
+    write_files(tmp_path, {"nas/new.txt": "new", "usb/a/new.txt": "new, too"})
+
+    def aside(*command) -> str:
+        result = run_cli(catalog, *command, "-f", "json")
+        assert isinstance(json.loads(result.stdout), list)
+        return result.stderr
+
+    assert aside("covered", "usb:a").startswith("Don't delete usb:a yet") and "- 1 file new or changed since the last scan" in aside("covered", "usb:a")
+    assert json.loads(run_cli(catalog, "rescue", "usb:a", tmp_path / "nas", "-f", "json").stdout) == []
+    assert "1 file or folder in it is unknown, so nobody can say whether it has to be copied" in aside("rescue", "usb:a", tmp_path / "nas")
+    [disk] = json.loads(run_cli(catalog, "disks", "-f", "json").stdout)
+    assert "can't go yet" in aside("retire", disk["disk"]) and "- usb: 1 file new or changed" in aside("retire", disk["disk"])
+    assert "because nobody has looked yet" in aside("damaged") and "Never verified: nas, usb. (hashtrail scan ROOT --verify)" in aside("damaged")
+    assert "230 of the 230 files in nas:twice could go" in aside("cleanup", "nas:twice", "--keep", "usb:twice")
+    assert "- 230 files exist nowhere anymore." in aside("rebuild", "usb:lost", tmp_path / "nas")
 
 
 def test_answers_that_may_be_too_good_say_so_also_in_json(tmp_path):

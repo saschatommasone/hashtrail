@@ -7,7 +7,7 @@ Results go to stdout; errors, progress and log events go to stderr. So `hashtrai
 import csv
 import json
 import sys
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 from typing import Any
@@ -83,6 +83,14 @@ def say_doubts(doubts: Sequence[str], output_format: OutputFormat) -> None:
     say_doubt = say if output_format is OutputFormat.table else say_aside
     for doubt in doubts:
         say_doubt(f"But: {doubt}", style="yellow")
+
+
+def say_answer(verdict: str, remarks: Iterable[str], output_format: OutputFormat, style: str = "") -> None:
+    """The answer in words, and what the user has to know about it. An empty list in CSV or JSON doesn't tell whether that is good news."""
+    say_it = say if output_format is OutputFormat.table else say_aside
+    say_it(verdict, style=style)
+    for remark in remarks:
+        say_it(f"- {remark}")
 
 
 def say_aside(text: str, style: str = "") -> None:

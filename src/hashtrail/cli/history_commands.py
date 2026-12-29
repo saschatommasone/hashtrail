@@ -10,7 +10,7 @@ from hashtrail.analysis.file_history import versions_of_file
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.scans import latest_scan_id, previous_scan_id, resolve_scan_reference
 from hashtrail.cli.app import PAST, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption
+from hashtrail.cli.options import FormatOption, LimitOption, rows_to_show
 from hashtrail.errors import HashtrailError
 from hashtrail.output import Column, OutputFormat, print_rows, say
 from hashtrail.paths import location
@@ -50,7 +50,7 @@ def diff(
         changes = changes_between(db, root.id, from_id, to_id)
 
     is_table = output_format is OutputFormat.table
-    shown = changes[:limit] if limit and is_table else changes  # programs get everything
+    shown = changes[: rows_to_show(ctx, limit, output_format)]
     rows = [
         {"change": change.kind, "path": change.path, "was_at": change.old_path, "size": change.size}
         for change in shown

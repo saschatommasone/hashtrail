@@ -22,9 +22,9 @@ from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
 from hashtrail.catalog.roots import known_names, list_roots, names_without_backups
 from hashtrail.cleanup_script import save_script
 from hashtrail.cli.app import DUPLICATES, EXIT_CODE_NOT_SURE, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, WithBackupsOption
+from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, WithBackupsOption, rows_to_show
 from hashtrail.errors import HashtrailError
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
+from hashtrail.output import Column, OutputFormat, print_rows, say, say_answer, say_aside, say_doubts
 from hashtrail.scan.targets import resolve_location
 from hashtrail.units import format_count, format_share, format_size, parse_size, plural
 
@@ -71,11 +71,12 @@ def dupes(
         }
         summary = summarize_duplicates(db, **filters)
         doubts = (doubts_about_whole_folders if by_folder else doubts_about_copies)(db, filters["root_names"])
+        row_count = rows_to_show(ctx, limit, output_format)
         if by_folder:
-            _print_folders(find_wasteful_folders(db, **filters, limit=limit or None), summary, output_format)
+            _print_folders(find_wasteful_folders(db, **filters, limit=row_count), summary, output_format)
             say_doubts(doubts, output_format)
             return
-        groups = find_duplicates(db, **filters, limit=limit or None)
+        groups = find_duplicates(db, **filters, limit=row_count)
 
     # One row per file; the group's values are repeated so CSV and JSON rows stand alone.
     rows = [
@@ -203,7 +204,7 @@ def dirs(
             include_nested=show_all,
         )
         doubts = (doubts_about_places if within_roots else doubts_about_copies)(db, root_names) + doubts_about_unknown_files(db, root_names)
-    shown = pairs[:limit] if limit else pairs
+    shown = pairs[: rows_to_show(ctx, limit, output_format)]
     rows = [
         {
             "a_in_b": pair.a_in_b,
@@ -276,7 +277,8 @@ def compare(
         comparison = compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b))
     wanted = [it for it in comparison.differences if only is None or it.belongs_to(_KINDS[only])]
     is_table = output_format is OutputFormat.table
-    shown = some_of_each_kind(wanted, limit) if limit and is_table else wanted  # programs get everything
+    row_count = rows_to_show(ctx, limit, output_format)
+    shown = wanted if row_count is None else some_of_each_kind(wanted, row_count)
     rows = [
         {"kind": it.kind, "path_a": it.path_a, "path_b": it.path_b, "size_a": it.size_a, "size_b": it.size_b} for it in shown
     ]
@@ -336,7 +338,7 @@ def cleanup(
         plan = plan_cleanup(db, root, folder, places_to_keep, also_inside=inside, min_size=parse_size(min_size))
     if output is not None:
         save_script(plan, output)
-    shown = plan.files[:limit] if limit else plan.files
+    shown = plan.files[: rows_to_show(ctx, limit, output_format)]
     if output is None or output_format is not OutputFormat.table:
         rows = [{"location": file.file.label, "size": file.size, "stays": file.stays.label} for file in shown]
         columns = [
@@ -346,11 +348,9 @@ def cleanup(
         ]
         if rows or output_format is not OutputFormat.table:
             print_rows(rows, columns, output_format)
-        if output_format is not OutputFormat.table:
-            return
-    say(plan.verdict, style="green" if plan.files else "")
-    for remark in plan.remarks:
-        say(f"- {remark}")
+    say_answer(plan.verdict, plan.remarks, output_format, style="green" if plan.files else "")
+    if output_format is not OutputFormat.table:
+        return
     if output is not None:
         say(f"The script is saved as {output}. Look through it, and if you agree, run it yourself: sh {shlex.quote(str(output))}")
     elif plan.files:

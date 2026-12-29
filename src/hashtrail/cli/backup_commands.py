@@ -27,9 +27,9 @@ from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.scans import resolve_scan_reference
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, EXIT_CODE_NOT_SURE, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
+from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, rows_to_show
 from hashtrail.copy_script import save_script, what_next
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
+from hashtrail.output import Column, OutputFormat, print_rows, say, say_answer, say_aside, say_doubts
 from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, parse_size, plural
@@ -75,13 +75,15 @@ def covered(
             root, folder = resolve_location(db, folder_text)
             report = check_coverage(db, root, folder, copies_in or [], look_at_disks=not catalog_only)
 
-    shown = report.uncovered[:limit] if limit else report.uncovered
+    shown = report.uncovered[: rows_to_show(ctx, limit, output_format)]
     rows = [{"location": file.location.label, "size": file.size, "note": file.note} for file in shown]
     columns = [Column("location", "Without a copy"), Column("size", "Size", format_size, align_right=True), Column("note")]
+    remarks = [*report.remarks, *hints_for(report.unreadable)]
     if output_format is OutputFormat.table:
-        _print_coverage(report, rows, columns)
+        _print_coverage(report, rows, columns, remarks)
     else:
         print_rows(rows, columns, output_format)
+        say_answer(report.verdict, remarks, output_format, style=VERDICT_COLORS[report.tone])
     if not report.is_covered:
         raise typer.Exit(1)
     if report.only_because_named or not (report.was_checked_completely or catalog_only):
@@ -97,7 +99,7 @@ def _read_if_outside(db: sqlite3.Connection, text: str) -> OutsideFolder | None:
     return read_outside_folder(db, folder)
 
 
-def _print_coverage(report: CoverageReport, rows: list[dict], columns: list[Column]) -> None:
+def _print_coverage(report: CoverageReport, rows: list[dict], columns: list[Column], remarks: list[str]) -> None:
     say(report.verdict, style=VERDICT_COLORS[report.tone])
     if rows:
         if any(row["note"] for row in rows):
@@ -105,7 +107,7 @@ def _print_coverage(report: CoverageReport, rows: list[dict], columns: list[Colu
         print_rows(rows, columns, OutputFormat.table)
         if len(rows) < len(report.uncovered):
             say(f"The first {len(rows):,} of {len(report.uncovered):,} are shown (--limit 0 shows all).")
-    for remark in [*report.remarks, *hints_for(report.unreadable)]:
+    for remark in remarks:
         say(f"- {remark}")
     if report.uncovered:
         say(f"To copy them first: hashtrail rescue {shlex.quote(report.folder.label)} OTHER_FOLDER", style="dim")
@@ -143,7 +145,7 @@ def rescue(
         )
     if output is not None:
         save_script(plan, output)
-    shown = plan.files[:limit] if limit else plan.files
+    shown = plan.files[: rows_to_show(ctx, limit, output_format)]
     if output is None or output_format is not OutputFormat.table:
         rows = [{"location": file.file.label, "size": file.size, "copy": str(file.copy_on_disk)} for file in shown]
         columns = [
@@ -153,11 +155,9 @@ def rescue(
         ]
         if rows or output_format is not OutputFormat.table:
             print_rows(rows, columns, output_format)
-        if output_format is not OutputFormat.table:
-            return
-    say(plan.verdict, style=VERDICT_COLORS[plan.tone])
-    for remark in plan.remarks:
-        say(f"- {remark}")
+    say_answer(plan.verdict, plan.remarks, output_format, style=VERDICT_COLORS[plan.tone])
+    if output_format is not OutputFormat.table:
+        return
     if output is not None:
         say(f"The script is saved as {output}. Look through it, and if you agree, run it yourself: sh {shlex.quote(str(output))}")
         say(what_next(plan))
@@ -185,7 +185,7 @@ def unique(
         files = files_without_copy_in_other_roots(db, root, others or [], parse_size(min_size))
         doubts = doubts_about_same_disk(db, root, others or []) + doubts_about_backups(db, root, others or [])
 
-    shown = files[:limit] if limit else files
+    shown = files[: rows_to_show(ctx, limit, output_format)]
     rows = [{"location": file.location.label, "size": file.size} for file in shown]
     columns = [Column("location", "Without backup"), Column("size", "Size", format_size, align_right=True)]
     which = "All files" if parse_size(min_size) <= 1 else f"All files with at least {format_size(parse_size(min_size))}"
@@ -215,7 +215,7 @@ def lost(
         everything = find_lost_contents(db, root_names, include_changed=True, min_size=parse_size(min_size))
         doubts = doubts_about_losses(db, root_names)
     contents, verdict, remarks = describe_losses(everything, include_changed)
-    shown = contents[:limit] if limit else contents
+    shown = contents[: rows_to_show(ctx, limit, output_format)]
     rows = [
         {
             "last_location": content.last_location.label,
@@ -260,7 +260,7 @@ def disks(
         risks = what_if_disks_die(db)
         if disk_name is not None:
             files, doubts = files_only_on(db, disk_name), doubts_about_risks(db, risks, disk_name)
-            shown = files[:limit] if limit and is_table else files
+            shown = files[: rows_to_show(ctx, limit, output_format)]
             rows = [{"location": file.location.label, "size": file.size} for file in shown]
             columns = [Column("location", f"Only on {disk_name}"), Column("size", "Size", format_size, align_right=True)]
             print_rows(rows, columns, output_format, if_empty=f"Everything that was scanned on {disk_name} also exists on another disk.")
@@ -322,10 +322,8 @@ def retire(
         Column("state", "State"),
     ]
     print_rows(rows, columns, output_format)
+    say_answer(plan.verdict, plan.remarks, output_format, style=VERDICT_COLORS[plan.tone])
     if output_format is OutputFormat.table:
-        say(plan.verdict, style=VERDICT_COLORS[plan.tone])
-        for remark in plan.remarks:
-            say(f"- {remark}")
         others = " ".join(f"--without {shlex.quote(root.name)}" for root in plan.roots)
         for root in plan.roots:
             if root.missing:
@@ -374,7 +372,7 @@ def rebuild(
                 Column("files", "Files", format_count, align_right=True),
                 Column("size", "Size", format_size, align_right=True),
             ]
-            print_rows(rows[:limit] if limit and is_table else rows, columns, output_format)
+            print_rows(rows[: rows_to_show(ctx, limit, output_format)], columns, output_format)
             if is_table:
                 best = fullest(states)
                 say(f"To see what can be brought back, e.g. from scan {best.scan_id}: hashtrail rebuild {shlex.quote(folder_text)} OTHER_FOLDER --at {best.scan_id}")
@@ -387,7 +385,7 @@ def rebuild(
         *({"path": file.path, "size": file.size, "copy": None, "problem": file.why} for file in plan.missing),
         *({"path": file.path, "size": file.size, "copy": file.copy.label, "problem": ""} for file in plan.files),
     ]
-    shown = rows[:limit] if limit and is_table else rows
+    shown = rows[: rows_to_show(ctx, limit, output_format)]
     columns = [
         Column("path", "File"),
         Column("size", "Size", format_size, align_right=True),
@@ -396,11 +394,9 @@ def rebuild(
     ]
     if shown or not is_table:
         print_rows(shown, columns, output_format)
+    say_answer(plan.verdict, plan.remarks, output_format, style="yellow" if plan.missing else "green")
     if not is_table:
         return
-    say(plan.verdict, style="yellow" if plan.missing else "green")
-    for remark in plan.remarks:
-        say(f"- {remark}")
     if len(shown) < len(rows):
         say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
     if output is not None:
@@ -429,7 +425,7 @@ def damaged(
         report = find_damaged_files(db, known_names(db, root or []))
     if output is not None:
         repair_script.save_script(report, output)
-    shown = report.files[:limit] if limit else report.files
+    shown = report.files[: rows_to_show(ctx, limit, output_format)]
     rows = [
         {
             "location": file.location.label,
@@ -451,13 +447,12 @@ def damaged(
     ]
     if rows or output_format is not OutputFormat.table:
         print_rows(rows, columns, output_format)
+    *others, about_verifying = report.remarks
+    say_answer(report.verdict, others, output_format, style=VERDICT_COLORS[report.tone])
+    say_too = say if output_format is OutputFormat.table else say_aside
+    say_too(f"{about_verifying} (hashtrail scan ROOT --verify)", style="dim")
     if output_format is not OutputFormat.table:
         return
-    say(report.verdict, style=VERDICT_COLORS[report.tone])
-    *others, about_verifying = report.remarks
-    for remark in others:
-        say(f"- {remark}")
-    say(f"{about_verifying} (hashtrail scan ROOT --verify)", style="dim")
     if len(shown) < len(report.files):
         say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
     if output is not None:

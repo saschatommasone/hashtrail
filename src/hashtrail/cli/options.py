@@ -15,7 +15,7 @@ RootsOption = Annotated[
 
 MinSizeOption = Annotated[str, typer.Option(help="Ignore smaller files, e.g. 1MB. 0 includes empty files.")]
 
-LimitOption = Annotated[int, typer.Option(min=0, help="List at most this many. 0 = all.")]
+LimitOption = Annotated[int, typer.Option(min=0, help="List at most this many. 0 = all. The default is only for tables: CSV and JSON have all.")]
 
 ExcludeOption = Annotated[
     Optional[list[str]],
@@ -46,3 +46,13 @@ AllowMassRemovalOption = Annotated[
 WithBackupsOption = Annotated[
     bool, typer.Option("--with-backups", help="Also look at roots that are marked as backups (see: hashtrail wanted).")
 ]
+
+
+def rows_to_show(ctx: typer.Context, limit: int, output_format: OutputFormat) -> int | None:
+    """How many rows a command with a LimitOption prints. None = all.
+
+    Programs get everything, unless somebody has asked for less. Below a table, a sentence says that there are more rows. But who only reads
+    CSV or JSON doesn't notice that, and thinks e.g. that 100 files have no backup.
+    """
+    is_default = ctx.get_parameter_source("limit").name == "DEFAULT"  # Click's ParameterSource, but newer versions of Typer have a Click of their own
+    return None if limit == 0 or (is_default and output_format is not OutputFormat.table) else limit

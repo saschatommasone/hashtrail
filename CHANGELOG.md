@@ -54,6 +54,9 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **CSV and JSON have all rows now.** Before, most commands wrote only the first 50 or 100, and nothing said so: a script that counted the files without a backup never got more than
+  100. With `--limit`, you still get fewer. `covered`, `rescue`, `retire`, `rebuild`, `damaged` and `cleanup` also say their answer in words then, on stderr: an empty
+  list can also mean that nothing is known about a folder.
 - `hashtrail compare` ends with exit code 3 if two folders seem to be the same, but there is a reason to doubt that, e.g. because both are probably one and the same folder, reached in
   two ways. Before, it was 0, as if one of them could go.
 - **Files without backup:** it was good news even if the only copy was on the same disk, or in a root that nobody has scanned for years. Now it says how many files that is about. "Lost files",
