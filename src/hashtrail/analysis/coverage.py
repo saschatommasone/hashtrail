@@ -202,7 +202,7 @@ class CoverageReport:
     def remarks(self) -> list[str]:
         """What the answer is based on, and what is still unknown: one sentence each."""
         remarks = [*self.only_because_named, *self.facts, *self.doubts]
-        if self.is_covered and self.copy_places and not self.only_because_named:
+        if self.is_covered and self.copy_places and not self.only_because_named and not self.maybe_synced:
             # Two folders with the same files are copies of each other, so the answer is the same for both.
             remarks.append("These copies have to stay. So delete only one folder, and check the next one after that.")
         return remarks

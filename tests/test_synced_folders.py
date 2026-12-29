@@ -54,6 +54,7 @@ def test_same_folder_in_dropbox_is_no_copy_that_lasts(db, tmp_path, imac):
     [doubt] = report.doubts
     assert doubt.startswith("2 files in imac are in the same place of Dropbox.") and "these are no copies" in doubt and doubt in report.remarks
     assert "3 files in imac" in check_coverage(db, laptop, "").doubts[0]
+    assert not any("have to stay" in remark for remark in report.remarks)
     # With another copy, all is well.
     scan(db, tmp_path, usb={"1": "1"})
     assert check_coverage(db, laptop, "Dropbox/Photos").doubts[0].startswith("1 file in imac is in the same place of Dropbox.")
