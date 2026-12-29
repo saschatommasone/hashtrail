@@ -181,6 +181,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 
 **Not tested yet:**
 
+- How much faster a network disk is listed now (`bulk_listing.py`, and several folders at a time). Folders on the Mac's own disk stood in for it. See
+  [`measure_listing.py`](measure_listing.py).
 - A real NAS, over SSH, as a network disk, or as the place for backups. One that doesn't answer was only simulated.
 - Real notifications of macOS. The tests use a stand-in for them.
 - The entries in the menu of the Finder itself, and what happens after a click there in the app. Apple's program `automator` was used to run them, with a

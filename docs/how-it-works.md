@@ -25,6 +25,10 @@ it has to read, those that may be duplicates come first: their size occurs more 
 is new or changed if its size or modification time is different, or if another file has taken its place (then it has a new inode number, while most
 files on the disk still have theirs, or there are only a few files).
 
+On a network disk, a scan looks at several folders at the same time, and a Mac is asked for the details of all files in a folder at once, instead of one after the
+other. hashtrail first compares both ways with each other, and goes back to the usual one if the answers differ. (To measure what that brings on your NAS:
+[`docs/measure_listing.py`](measure_listing.py).)
+
 Until it has looked at all folders, a scan reads no file: it only compares names, sizes, dates and inode numbers with the catalog. Unchanged files are never
 opened. The others are read then, four at the same time. The hash is stored together with the size and the date that the file had while it was read. If it was
 changed or deleted in the meantime, the next scan sees that.
