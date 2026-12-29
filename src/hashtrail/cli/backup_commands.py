@@ -8,7 +8,7 @@ from typing import Annotated, Optional
 import typer
 
 from hashtrail import rebuild_script, repair_script
-from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
+from hashtrail.analysis.backup_checks import DELETED, describe_losses, files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses, doubts_about_places
 from hashtrail.analysis.copying import folder_for_copies, plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
@@ -208,19 +208,17 @@ def lost(
     """List files that existed before, but whose content exists nowhere now."""
     with catalog_connection(ctx) as db:
         root_names = known_names(db, root or [])
-        all_contents = find_lost_contents(db, root_names, include_changed, parse_size(min_size))
+        everything = find_lost_contents(db, root_names, include_changed=True, min_size=parse_size(min_size))
         doubts = doubts_about_losses(db, root_names)
-
-    # Files that scans skip now may still be there: nothing is known about them.
-    contents = [content for content in all_contents if not content.may_be_skipped]
-    skipped_count = len(all_contents) - len(contents)
+    contents, verdict, remarks = describe_losses(everything, include_changed)
     shown = contents[:limit] if limit else contents
     rows = [
         {
             "last_location": content.last_location.label,
             "size": content.size,
             "gone_since": content.gone_since,
-            "changed": content.changed,
+            "changed": content.how != DELETED,
+            "how": content.how,
             "sha256": content.sha256.hex(),
         }
         for content in shown
@@ -229,20 +227,15 @@ def lost(
         Column("last_location", "Last seen at"),
         Column("size", "Size", format_size, align_right=True),
         Column("gone_since", "Gone since", format_local),
-        Column("changed", "How" if include_changed else "", lambda changed: "changed" if changed else "deleted"),
+        Column("changed"),
+        Column("how", "How" if any(content.how != DELETED for content in shown) else ""),
         Column("sha256"),
     ]
-    print_rows(rows, columns, output_format, if_empty="Nothing is lost: everything the catalog ever saw still exists.")
-    if output_format is OutputFormat.table:
-        if contents:
-            more = f" The {len(shown):,} most recent are shown." if len(shown) < len(contents) else ""
-            say(f"{plural(len(contents), 'content exists', 'contents exist')} nowhere anymore.{more}")
-    if skipped_count:
-        doubts.append(
-            f"{plural(skipped_count, 'content')} of files that scans skip now (because of the names a root skips) "
-            f"{'is' if skipped_count == 1 else 'are'} not listed. Whether they still exist is unknown."
-        )
-    say_doubts(doubts, output_format)
+    print_rows(rows, columns, output_format, if_empty=verdict)
+    if output_format is OutputFormat.table and contents:
+        more = f" The {len(shown):,} most recent are shown." if len(shown) < len(contents) else ""
+        say(f"{verdict}{more}")
+    say_doubts([*doubts, *remarks], output_format)
 
 
 @app.command(rich_help_panel=BACKUPS)

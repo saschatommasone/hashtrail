@@ -18,12 +18,20 @@ from pathlib import Path
 
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.files import sha256_before_damage
 from hashtrail.catalog.lookalikes import find_lookalike_roots, is_on_another_disk
 from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
 from hashtrail.catalog.sql import named_list
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.paths import join
 from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow
+from hashtrail.units import plural
+
+
+# What happened to the last file that had a content.
+DELETED = "deleted"
+CHANGED = "changed"  # somebody has saved something else. That happens all the time, and mostly, nobody misses the old content
+DAMAGED = "damaged"  # it has another content now, but nobody has saved it, see damage.py
 
 
 @dataclass(frozen=True)
@@ -34,7 +42,7 @@ class LostContent:
     size: int | None
     last_location: Location  # where it was seen last
     gone_since: str  # start of the scan that found it gone
-    changed: bool  # True if the file was changed (its old content is gone), not deleted
+    how: str  # DELETED, CHANGED or DAMAGED
     may_be_skipped: bool = False  # scans skip a file that had it now, so it may still exist there
 
 
@@ -114,7 +122,7 @@ def find_lost_contents(
 
     root_names       only contents last seen in these roots (all roots if empty)
     include_changed  also contents that disappeared because their file was changed;
-                     normally only contents of deleted files are lost
+                     normally only contents of deleted and of damaged files are lost
     min_size         ignore smaller files; the default of 1 ignores empty files
 
     Contents of files that scans skip now are in the list, too, but marked (`may_be_skipped`).
@@ -122,14 +130,21 @@ def find_lost_contents(
     rules_by_root = {root.name: ExcludeRules.from_text(root.excludes) for root in list_roots(db)}
     rows = db.execute(
         f"""
-        SELECT v.content_id, c.sha256, c.size, r.name AS root_name, r.path AS root_folder,
+        SELECT v.id, v.content_id, c.sha256, c.size, r.name AS root_name, r.path AS root_folder,
                f.path AS folder, v.name, gone.started_at AS gone_since,
                -- changed, not deleted: a new version took its place in the same scan
                EXISTS (
                    SELECT 1 FROM file_version AS newer
                    WHERE newer.folder_id = v.folder_id AND newer.name = v.name
                      AND newer.added_in_scan_id = v.removed_in_scan_id
-               ) AS changed
+               ) AS changed,
+               -- ... although nobody has saved it (see sha256_before_damage)
+               EXISTS (
+                   SELECT 1 FROM file_version AS newer JOIN content AS its ON its.id = newer.content_id
+                   WHERE newer.folder_id = v.folder_id AND newer.name = v.name
+                     AND newer.added_in_scan_id = v.removed_in_scan_id
+                     AND newer.mtime_ns = v.mtime_ns AND its.size = c.size AND (gone.kind = 'verify' OR newer.inode IS v.inode)
+               ) AS seems_damaged
         FROM file_version AS v
         JOIN folder  AS f    ON f.id = v.folder_id
         JOIN root    AS r    ON r.id = f.root_id
@@ -153,17 +168,46 @@ def find_lost_contents(
         path = join(row["folder"], row["name"])
         if rules_by_root[row["root_name"]].matches_any_part(path):
             maybe_skipped_ids.add(row["content_id"])
-        # Rows come most recent first: keep where the content was seen last.
-        if row["content_id"] not in lost_by_content and (not root_names or row["root_name"] in root_names):
+        # What a damaged file contained since then is no loss, but what it contained before.
+        is_damaged = bool(row["seems_damaged"]) and sha256_before_damage(db, row["id"]) == row["sha256"]
+        # Rows come most recent first: keep where the content was seen last. But if it is still missing in a damaged file, that matters more
+        # than that somebody has changed another file, which had it, too.
+        known = lost_by_content.get(row["content_id"])
+        is_news = known is None or (is_damaged and known.how == CHANGED)
+        if is_news and (not root_names or row["root_name"] in root_names):
             lost_by_content[row["content_id"]] = LostContent(
                 sha256=row["sha256"],
                 size=row["size"],
                 last_location=Location(row["root_name"], Path(row["root_folder"]), path),
                 gone_since=row["gone_since"],
-                changed=bool(row["changed"]),
+                how=DAMAGED if is_damaged else CHANGED if row["changed"] else DELETED,
             )
     return [
         replace(lost, may_be_skipped=content_id in maybe_skipped_ids)
         for content_id, lost in lost_by_content.items()
-        if include_changed or not lost.changed
+        if include_changed or lost.how != CHANGED
     ]
+
+
+def describe_losses(everything: Sequence[LostContent], include_changed: bool) -> tuple[list[LostContent], str, list[str]]:
+    """What to show of everything that `find_lost_contents` has found with `include_changed`: the list, the answer in one sentence, and what isn't
+    in the list, although it is gone, or may be."""
+    lost = [content for content in everything if not content.may_be_skipped and (include_changed or content.how != CHANGED)]
+    old_contents = sum(content.how == CHANGED for content in everything if not content.may_be_skipped)
+    skipped = sum(content.may_be_skipped for content in everything)
+    remarks = []
+    if lost:
+        damaged = sum(content.how == DAMAGED for content in lost)
+        verdict = f"{plural(len(lost), 'content exists', 'contents exist')} nowhere anymore"
+        verdict += f", {damaged:,} of them because of a damaged file." if damaged else "."
+    elif old_contents:
+        verdict = "Nothing is lost, apart from what somebody has changed."
+    else:
+        verdict = "Nothing is lost: everything that the catalog knows still exists."
+    if old_contents and not include_changed:
+        remarks.append(f"Not listed: {plural(old_contents, 'old content')} of files that were changed since.")
+    if skipped:
+        remarks.append(
+            f"Not listed: {plural(skipped, 'content')} of files that scans skip now, because of the names a root skips. Whether they still exist is unknown."
+        )
+    return lost, verdict, remarks

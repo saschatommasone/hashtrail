@@ -9,7 +9,14 @@ from pathlib import Path
 import pytest
 
 from hashtrail.analysis import coverage
-from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
+from hashtrail.analysis.backup_checks import (
+    CHANGED,
+    DAMAGED,
+    DELETED,
+    describe_losses,
+    files_without_copy_in_other_roots,
+    find_lost_contents,
+)
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.coverage import check_coverage
@@ -266,14 +273,69 @@ def test_lost_contents_are_deleted_files_without_copy_anywhere(db, tmp_path):
     second = scan_tree(db, folder.resolve(), "pool")
 
     [lost] = find_lost_contents(db)
-    assert (lost.last_location.label, lost.sha256, lost.changed) == ("pool:only-here.txt", sha256("x"), False)
+    assert (lost.last_location.label, lost.sha256, lost.how) == ("pool:only-here.txt", sha256("x"), DELETED)
     second_scan = next(scan for scan in list_scans(db) if scan["id"] == second.scan_id)
     assert lost.gone_since == second_scan["started_at"]
 
     # The old content of the edited file is gone too, but it was changed on purpose.
-    with_changed = {lost.last_location.label: lost.changed for lost in find_lost_contents(db, include_changed=True)}
-    assert with_changed == {"pool:only-here.txt": False, "pool:edited.txt": True}
+    everything = find_lost_contents(db, include_changed=True)
+    assert {lost.last_location.label: lost.how for lost in everything} == {"pool:only-here.txt": DELETED, "pool:edited.txt": CHANGED}
+    assert describe_losses(everything, include_changed=True)[1:] == ("2 contents exist nowhere anymore.", [])
+    shown, verdict, remarks = describe_losses(everything, include_changed=False)
+    assert (len(shown), verdict) == (1, "1 content exists nowhere anymore.") and remarks == ["Not listed: 1 old content of files that were changed since."]
     assert find_lost_contents(db, root_names=["other"]) == []
+
+
+def damage(file: Path, content: str) -> None:
+    """As a failing disk does: the size and the date stay the same."""
+    details = file.stat()
+    with open(file, "r+b") as stream:
+        stream.write(content.encode())
+    os.utime(file, ns=(details.st_atime_ns, details.st_mtime_ns))
+
+
+def test_what_a_damaged_file_contained_is_lost(db, tmp_path):
+    """It was only "changed", and those aren't listed. So the answer was: "Nothing is lost: everything the catalog ever saw still exists"."""
+    scan(db, tmp_path, "usb", {"a.jpg": "good", "b.jpg": "fine", "c.txt": "text"})
+    scan(db, tmp_path, "nas", {"b.jpg": "fine"})
+    usb = tmp_path / "usb"
+    for content in ("bad1", "bad2"):  # what it contained in between is no loss
+        damage(usb / "a.jpg", content)
+        damage(usb / "b.jpg", content)
+        scan_tree(db, usb, "usb", verify=True)
+    [lost] = find_lost_contents(db)
+    assert (lost.last_location.label, lost.sha256, lost.how) == ("usb:a.jpg", sha256("good"), DAMAGED)
+    assert describe_losses([lost], include_changed=False)[1] == "1 content exists nowhere anymore, 1 of them because of a damaged file."
+
+    write_files(tmp_path / "nas", {"b.jpg": "edited"})  # the last one with the content that belongs into the damaged file
+    set_mtime(tmp_path / "nas/b.jpg", FIXED_MTIME + 5)
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert {lost.last_location.label: lost.how for lost in find_lost_contents(db)} == {"usb:a.jpg": DAMAGED, "usb:b.jpg": DAMAGED}
+    write_files(usb, {"a.jpg": "good", "b.jpg": "fine"})  # both were found again
+    scan_tree(db, usb, "usb", verify=True)
+    assert find_lost_contents(db) == []
+
+
+def test_what_is_only_left_in_a_recycle_bin_is_nearly_lost(db, tmp_path):
+    scan(db, tmp_path, "home", {"a.jpg": "a", "b.jpg": "b", ".cache/x": "only ever there"})
+    assert doubts_about_losses(db) == []
+    (tmp_path / "home/.local/share/Trash/files").mkdir(parents=True)
+    for name in ("a.jpg", "b.jpg"):
+        (tmp_path / "home" / name).rename(tmp_path / "home/.local/share/Trash/files" / name)
+    scan_tree(db, tmp_path / "home", "home", allow_mass_removal=True)
+    assert find_lost_contents(db) == []
+    [doubt] = doubts_about_losses(db)
+    assert doubt.startswith("2 contents are only left in a recycle bin") and doubt.endswith("e.g. home:a.jpg.")
+    scan(db, tmp_path, "nas", {"a.jpg": "a", "b.jpg": "b"})
+    assert doubts_about_losses(db) == [] == doubts_about_losses(db, ["nas"])
+
+
+def test_nothing_is_lost_apart_from_what_was_changed(db, tmp_path):
+    scan(db, tmp_path, "pool", {"a.txt": "a", "b.txt": "b"})
+    assert describe_losses(find_lost_contents(db, include_changed=True), False) == ([], "Nothing is lost: everything that the catalog knows still exists.", [])
+    scan(db, tmp_path, "pool", {"a.txt": "edited"})
+    shown, verdict, remarks = describe_losses(find_lost_contents(db, include_changed=True), False)
+    assert (shown, verdict) == ([], "Nothing is lost, apart from what somebody has changed.") and len(remarks) == 1
 
 
 def test_symbolic_link_into_the_folder_is_no_copy(db, tmp_path):

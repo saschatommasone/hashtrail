@@ -9,7 +9,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 
-from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots
+from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
@@ -40,7 +40,7 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
 def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why the answer of `find_lost_contents` (with the same arguments) may be too good."""
     # A file that is gone can still be listed in any root. Then its content doesn't seem to be lost.
-    return doubts_about_places(db) + _existing(_contents_not_readable_anymore(db, root_names))
+    return doubts_about_places(db) + _existing(_contents_not_readable_anymore(db, root_names), _contents_only_in_bins(db, root_names))
 
 
 @about_one_moment
@@ -214,4 +214,42 @@ def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[
     return (
         f"{plural(len(files), 'file')} can't be read anymore, and no other file with the same content is known. "
         f"Whether it still exists is unknown, e.g. {files[0].label}."
+    )
+
+
+def _contents_only_in_bins(db: sqlite3.Connection, root_names: Sequence[str]) -> str:
+    """Contents that were somewhere else before, and are only left in a recycle bin, a snapshot or the like."""
+    in_bins = json.dumps(folders_in_bins(db, list_roots(db)))
+    rows = db.execute(
+        """
+        WITH bin AS MATERIALIZED (SELECT value AS folder_id FROM json_each(:in_bins)),
+        in_bin AS MATERIALIZED (
+            SELECT DISTINCT v.content_id FROM file_version AS v JOIN content AS c ON c.id = v.content_id
+            WHERE v.folder_id IN bin AND v.removed_in_scan_id IS NULL AND c.size > 0
+        )
+        SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name, MAX(v.removed_in_scan_id)
+        FROM in_bin
+        JOIN file_version AS v ON v.content_id = in_bin.content_id AND v.removed_in_scan_id IS NOT NULL AND v.folder_id NOT IN bin
+        JOIN folder       AS f ON f.id = v.folder_id
+        JOIN root         AS r ON r.id = f.root_id
+        WHERE NOT EXISTS (
+            SELECT 1 FROM file_version AS other
+            WHERE other.content_id = in_bin.content_id AND other.removed_in_scan_id IS NULL AND other.mtime_ns IS NOT NULL
+              AND other.folder_id NOT IN bin
+        )
+        GROUP BY in_bin.content_id
+        ORDER BY r.name, f.path, v.name
+        """,
+        {"in_bins": in_bins},
+    )
+    files = [
+        Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"]))
+        for row in rows
+        if not root_names or row["root_name"] in root_names
+    ]
+    if not files:
+        return ""
+    return (
+        f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only left in a recycle bin, a snapshot or a cache, and can be gone tomorrow, "
+        f"e.g. {files[0].label}."
     )

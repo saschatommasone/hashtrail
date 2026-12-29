@@ -11,7 +11,7 @@ from typing import Any
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
-from hashtrail.analysis.backup_checks import LostContent, files_without_copy_in_other_roots, find_lost_contents
+from hashtrail.analysis.backup_checks import LostContent, describe_losses, files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses, doubts_about_places
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
@@ -301,31 +301,23 @@ class _LostFilesTab(_CheckTab):
 
         def work(db, report_progress, should_stop) -> tuple[list[LostContent], list[str]]:  # runs in the background
             root_names = [root_name] if root_name else []
-            return find_lost_contents(db, root_names, include_changed), doubts_about_losses(db, root_names)
+            return find_lost_contents(db, root_names, include_changed=True), doubts_about_losses(db, root_names)
 
         def show(result: tuple[list[LostContent], list[str]]) -> None:
-            all_contents, doubts = result
-            contents = [content for content in all_contents if not content.may_be_skipped]
-            if len(contents) < len(all_contents):
-                doubts.append(
-                    f"Not listed: {plural(len(all_contents) - len(contents), 'content')} of files that scans skip now, "
-                    "because of the names a root skips. Whether they still exist is unknown."
-                )
-            if contents:
-                verdict = f"{plural(len(contents), 'content exists', 'contents exist')} nowhere anymore, the last one lost first."
-            else:
-                verdict = "Nothing is lost: everything the catalog ever saw still exists."
+            everything, doubts = result
+            contents, verdict, remarks = describe_losses(everything, include_changed)
             rows: list[dict[str, Any]] = [
                 {
                     "location": content.last_location.label,
                     "size": content.size,
                     "gone_since": content.gone_since,
-                    "how": "changed" if content.changed else "deleted",
+                    "how": content.how,
                 }
                 for content in contents
             ]
             places = [content.last_location for content in contents]
-            self._show(verdict, "bad" if contents else "neutral" if doubts else "good", doubts, rows, places)
+            is_uncertain = doubts or any(content.may_be_skipped for content in everything)
+            self._show(verdict, "bad" if contents else "neutral" if is_uncertain else "good", doubts + remarks, rows, places)
 
         self.start_check(work, show)
 

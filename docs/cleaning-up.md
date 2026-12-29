@@ -11,7 +11,8 @@ hashtrail never deletes anything. It tells you what you could delete, and this p
    not both.
 4. Scan again, also if you deleted the whole folder of a root. Then hashtrail asks whether to record its files as removed. Without
    that, they would still be listed as if they existed.
-5. "Lost files" (`hashtrail lost`) confirms that nothing disappeared from everywhere.
+5. "Lost files" (`hashtrail lost`) confirms that nothing disappeared from everywhere. It also lists what a [damaged file](#replacing-damaged-files) contained, if no
+   intact copy is left, and mentions what is only left in a recycle bin.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="images/backup-check-dark.png">
