@@ -10,6 +10,8 @@
 - **You can see that a page is still working.** With a slow network disk or many files, "Similar folders", "Compare folders", the "Backup check" and others only said "Searching…" or "Checking…",
   sometimes for minutes, as if the window was frozen. Now something moves, and you see for how long it has been running and what it is doing, e.g. "Looking for copies: 12,400 of 38,212 files", or
   which disk doesn't answer yet. "Stop" ends it at once. And with very many files, the window doesn't stand still anymore for a moment when the answer arrives.
+- **"Can I delete a folder?" is several times faster on network disks,** and so are "Copy these first…" and "Retire this disk…". Every file and every copy is still looked at, but now 8 at the same time, and
+  not one after the other.
 - **Network disks are listed faster:** several folders at the same time, and on a Mac, the details of all files in a folder at once. That shortens the first step of
   every scan ("Looking for changes"). How much depends on the NAS.
 - **Scan with options…** in the menu of a root: only a folder in it, more or fewer files at the same time, and stop after some hours. The next scan goes on from

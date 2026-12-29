@@ -36,13 +36,15 @@ import os
 import shlex
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import closing
 from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
+from hashtrail.analysis.asked_ahead import Question
 from hashtrail.analysis.blind_spots import is_long_ago, skipped_patterns
-from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
+from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.analysis.synced_folders import SyncedFolders, is_link_to_document
@@ -61,7 +63,7 @@ from hashtrail.catalog.scans import complete_scans, last_scan_of, unfinished_par
 from hashtrail.catalog.sql import named_list, within_folder
 from hashtrail.catalog.unreadable import SAME_NAME_REASON, UnreadablePath, list_unreadable, unreadable_version_ids
 from hashtrail.errors import HashtrailError
-from hashtrail.mounted_disks import is_on_system_disk
+from hashtrail.mounted_disks import is_on_network_disk, is_on_system_disk
 from hashtrail.paths import common_folder, is_within, join, location, split
 from hashtrail.scan.compare import compare_folder
 from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_time_machine, own_files
@@ -345,7 +347,7 @@ def check_coverage(
     if look_at_disks and is_connected(root):
         _compare_with_disk(db, root, folder, files_by_folder, report, touched, should_stop)
 
-    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots, could_go=could_go)
+    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots, could_go=could_go, should_stop=should_stop)
     _find_copies(report, files_by_folder, lambda path: Location(root.name, root.path, path), copy_finder, should_stop)
     return report
 
@@ -369,7 +371,7 @@ def check_outside_folder(
     files_by_folder = outside.files_with_contents(db)
     contents = {file.content_id for files in files_by_folder.values() for file in files.values()}
     touched = TouchedFiles(db, should_stop)
-    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=touched, contents=contents, could_go=could_go)
+    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=touched, contents=contents, could_go=could_go, should_stop=should_stop)
     _find_copies(report, files_by_folder, outside.place, copy_finder, should_stop)
     return report
 
@@ -385,14 +387,14 @@ def _find_copies(
     copies_by_place: dict[str, list[Copy]] = defaultdict(list)
     discarded, marks = discarded_hashes(copy_finder.db), {mark.id: mark.label for mark in list_discards(copy_finder.db)}
     total = sum(map(len, files_by_folder.values()))
-    for folder_path, files in files_by_folder.items():
-        for file in files.values():
+    everything = ((file, place_of(join(folder_path, file.name))) for folder_path, files in files_by_folder.items() for file in files.values())
+    with closing(copy_finder.with_answers(everything)) as files_to_check:
+        for file, where in files_to_check:
             if should_stop():
                 raise ScanCancelled("The check was cancelled.")
             tell("Looking for copies", report.file_count, total)
             report.file_count += 1
             report.total_bytes += file.size or 0
-            where = place_of(join(folder_path, file.name))
             if is_link_to_document(where):
                 report.unreadable.append(UnreadablePath(where.path, ONLY_A_LINK))
                 continue
@@ -522,6 +524,7 @@ class _CopyFinder:
         contents: Collection[int] | None = None,
         without_roots: Collection[str] = (),
         could_go: Sequence[Location] = (),
+        should_stop: StopCheck = lambda: False,
     ):
         """`contents`: what is in the folder, if it isn't in the catalog."""
         self._synced_folders = SyncedFolders(db)
@@ -543,16 +546,18 @@ class _CopyFinder:
         self._looks_at_disks = look_at_disks
         self._can_see_folder = look_at_disks and is_connected(root)
         self._disk = DiskCheck(
-            db, path_as_on_disk(Location(root.name, root.path, folder).disk_path) if self._can_see_folder else None
+            db, path_as_on_disk(Location(root.name, root.path, folder).disk_path) if self._can_see_folder else None, should_stop
         )
+        # Only there, it is worth it: a disk in the computer answers faster than another thread can be told to ask.
+        self._on_network = {other.name for other in roots if other.name in self._connected and is_on_network_disk(other.path)}
+        self._folder_is_on_network = self._can_see_folder and is_on_network_disk(root.path)
         self._copies = self._copies_outside(folder, contents)
 
     def find_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
         """A copy of the file (which is at `where`) that can be relied on. If there is none: None, and why (if known)."""
         why_not, doubtful, synced = "", None, None
-        # Prefer copies that stay, and those that can be looked at right now.
         copies = self._copies.get(file.content_id, [])
-        for copy in sorted(copies, key=lambda copy: (self._folder_that_could_go(copy) != "", copy.root.name not in self._connected)):
+        for copy in self._best_first(copies):
             why_not, doubt = self._why_not_counted(file, where, copy)
             if why_not:
                 continue
@@ -577,6 +582,30 @@ class _CopyFinder:
         copy, doubt = doubtful
         self._doubtful[copy.root.name, doubt] += 1
         return copy, ""
+
+    def _best_first(self, copies: Sequence[Copy]) -> list[Copy]:
+        """Prefer copies that stay, and those that can be looked at right now."""
+        return sorted(copies, key=lambda copy: (self._folder_that_could_go(copy) != "", copy.root.name not in self._connected))
+
+    def with_answers(self, files: Iterable[tuple[CatalogFile, Location]]) -> Iterator[tuple[CatalogFile, Location]]:
+        """The same files. On a network disk, what `find_copy` will ask about the next ones is asked ahead, several questions at the same time."""
+        if not self._on_network and not self._folder_is_on_network:
+            yield from files
+            return
+        try:
+            yield from self._disk.ahead.one_by_one(files, self._ask_about)
+        finally:
+            self._disk.ahead.close()
+
+    def _ask_about(self, file_and_place: tuple[CatalogFile, Location]) -> list[Question]:
+        """Only about the copy that is looked at first: mostly, it is good. If not, `find_copy` asks about the next one itself."""
+        file, where = file_and_place
+        if file.size == 0:
+            return self._disk.ask_whether_empty(where) if self._can_see_folder else []
+        copy = next(iter(self._best_first(self._copies.get(file.content_id, []))), None)
+        if copy is None or copy.root.name not in self._connected:
+            return []
+        return self._disk.ask_about(where, copy)
 
     def _folder_that_could_go(self, copy: Copy) -> str:
         """If the copy is in a folder that could be deleted as well: which one."""
@@ -613,7 +642,7 @@ class _CopyFinder:
 
     def is_not_really_empty(self, where: Location) -> bool:
         """True if a file of the folder seems to be empty, but isn't. That can only be seen on the disk."""
-        return self._can_see_folder and has_only_resource_fork(self._disk.place_of(where))
+        return self._can_see_folder and self._disk.is_not_really_empty(where)
 
     def describe_place(self, copies: Sequence[Copy]) -> CopyPlace:
         """The root that holds these copies."""
@@ -660,25 +689,25 @@ class _CopyFinder:
         problem = self._problem_in_catalog(file, copy)
         doubt = doubt or self._doubt_in_catalog(file, where, copy)
         if not problem and (self._only_named_roots or not doubt) and copy.root.name in self._connected:
-            problem = self._look_at_copy(file, copy)
-            if not problem and not doubt and self._disk.is_same_file_elsewhere(where, copy.location):
+            problem, details = self._look_at_copy(file, copy)
+            if not problem and not doubt and self._disk.is_same_file_elsewhere(where, copy.location, details):
                 doubt = _SAME_FILE
         if not self._only_named_roots:
             problem, doubt = problem or doubt, ""
         return f"{problem}: {copy.location.label}" if problem else "", doubt
 
-    def _look_at_copy(self, file: CatalogFile, copy: Copy) -> str:
-        """What is wrong with a copy on the disk right now."""
+    def _look_at_copy(self, file: CatalogFile, copy: Copy) -> tuple[str, os.stat_result | None]:
+        """What is wrong with a copy on the disk right now, and what the disk says about it."""
         problem, details = self._disk.look_at(copy)
         if problem or details is None or copy.mtime_ns is None:
-            return problem
+            return problem, details
         folder, _ = split(copy.location.path)
         if not self.touched.is_touched(copy.root.id, folder, copy.version_id, copy.scan_id, details.st_size, details.st_ctime_ns):
-            return ""
+            return "", details
         problem = self.touched.problem_with(self._disk.place_of(copy.location), details.st_size, file.sha256, copy.location)
         if problem in ("", TOO_BIG):  # the second one is noted already
-            return ""
-        return DiskCheck.GONE_OR_CHANGED if problem == CHANGED_WITH_OLD_DATE else f"the copy can't be read ({problem})"
+            return "", details
+        return DiskCheck.GONE_OR_CHANGED if problem == CHANGED_WITH_OLD_DATE else f"the copy can't be read ({problem})", details
 
     def _problem_in_catalog(self, file: CatalogFile, copy: Copy) -> str:
         if copy.root.name in self._gone:

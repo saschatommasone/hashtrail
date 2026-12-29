@@ -10,10 +10,11 @@ import sqlite3
 import stat
 import sys
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
+from hashtrail.analysis.asked_ahead import AskedAhead, Question
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.roots import Root
 from hashtrail.catalog.sql import to_sqlite_integer
@@ -111,11 +112,12 @@ class DiskCheck:
     GONE_OR_CHANGED = "the copy is gone or has changed since the last scan"
     ONLY_IN_CLOUD = "the copy is only in the cloud, not on this Mac"
 
-    def __init__(self, db: sqlite3.Connection, checked_folder: Path | None):
+    def __init__(self, db: sqlite3.Connection, checked_folder: Path | None, should_stop: Callable[[], bool] = lambda: False):
         """`checked_folder` is where the folder is that the backup check is about: a file in there is no copy.
 
         None if there is no such folder, or if it can't be looked at.
         """
+        self.ahead = AskedAhead(should_stop)  # whoever looks at many files can ask for them ahead: see `ask_about`
         self._inodes = InodeCheck(db)
         self._checked_folder = identity_of(checked_folder) if checked_folder is not None else None
         # What was found out about folders, to look at each only once:
@@ -129,13 +131,47 @@ class DiskCheck:
 
     def look_at(self, copy: Copy) -> tuple[str, os.stat_result | None]:
         """The same, and what the disk says about the copy. (On a network disk, asking twice would take twice as long.)"""
-        details = details_of(self.place_of(copy.location))
-        return self._problem_with(copy, details), details
+        place, details = self.ahead.answer(self._see_copy, copy)
+        return self._problem_with(copy, place, details), details
 
-    def _problem_with(self, copy: Copy, details: os.stat_result | None) -> str:
-        place = self.place_of(copy.location)
-        root_folder = self._real_folder(copy.root.path)
-        folder = root_folder / place.parent.relative_to(copy.root.path)
+    def ask_about(self, file: Location, copy: Copy) -> list[Question]:
+        """Somebody will look at this copy of the file in a moment. For slow disks: many of these questions are asked at the same time."""
+        questions = [self.ahead.ask(self._see_copy, copy)]
+        if self._checked_folder is not None:  # else, the file isn't on this computer
+            questions.append(self.ahead.ask(self._see, file))
+        return questions
+
+    def is_not_really_empty(self, location: Location) -> bool:
+        """True if a file seems to be empty, but isn't: see `has_only_resource_fork`."""
+        return self.ahead.answer(self._has_only_resource_fork, location)
+
+    def ask_whether_empty(self, location: Location) -> list[Question]:
+        """Somebody will want to know that in a moment."""
+        return [self.ahead.ask(self._has_only_resource_fork, location)]
+
+    def _has_only_resource_fork(self, location: Location) -> bool:
+        return has_only_resource_fork(self.place_of(location))
+
+    def _see(self, location: Location) -> tuple[Path, os.stat_result | None]:
+        """Where a file is on the disk, and what the disk says about it."""
+        place = self.place_of(location)
+        return place, details_of(place)
+
+    def _see_copy(self, copy: Copy) -> tuple[Path, os.stat_result | None]:
+        """The same for a copy. Also finds out about its folder what `_problem_with` wants to know."""
+        place, details = self._see(copy.location)
+        if details is not None:
+            folder = self._folder_of(copy, place)
+            if self._real_folder(folder) == folder:
+                self._is_in_checked_folder(folder)
+        return place, details
+
+    def _folder_of(self, copy: Copy, place: Path) -> Path:
+        """Where the folder of a copy should be, if none of the folders between it and its root is a symbolic link."""
+        return self._real_folder(copy.root.path) / place.parent.relative_to(copy.root.path)
+
+    def _problem_with(self, copy: Copy, place: Path, details: os.stat_result | None) -> str:
+        folder = self._folder_of(copy, place)
         if self._real_folder(folder) != folder:
             return self.GONE_OR_CHANGED  # a folder above it was replaced with a symbolic link
         if details is None or not stat.S_ISREG(details.st_mode):  # a symbolic link may lead right into the checked folder
@@ -168,14 +204,14 @@ class DiskCheck:
         """True if these are certainly two files, because they are on different disks."""
         return are_different_disks(self.place_of(checked_file), self.place_of(copy))
 
-    def is_same_file_elsewhere(self, checked_file: Location, copy: Location) -> bool:
-        """True if these are probably the same file, because the same share is mounted in two places.
+    def is_same_file_elsewhere(self, checked_file: Location, copy: Location, other: os.stat_result | None) -> bool:
+        """True if these are probably the same file, because the same share is mounted in two places. `other` is what the disk says about the copy.
 
         Then the system gives the two places different numbers (st_dev), but the file has the same one.
         """
         if self._checked_folder is None:  # e.g. on another machine: a file with this path here is another one
             return False
-        one, other = details_of(self.place_of(checked_file)), details_of(self.place_of(copy))
+        _, one = self.ahead.answer(self._see, checked_file)
         if one is None or other is None or one.st_dev == other.st_dev or one.st_ino != other.st_ino:
             return False
         return not self.are_on_different_disks(checked_file, copy)

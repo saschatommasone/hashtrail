@@ -67,6 +67,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/outside.py` | reading a folder that isn't in the catalog, e.g. a memory card, so that `coverage.py` can check it |
 | `analysis/rebuilding.py`, `rebuild_script.py` | bringing back a folder as it was after an earlier scan, and the script for that |
 | `analysis/damage.py`, `repair_script.py` | damaged files, and the script that replaces them by intact copies |
+| `analysis/asked_ahead.py` | on network disks: asks about the next files and copies while the check still works on earlier ones. The check itself stays one file after the other |
 | `catalog/discards.py`, `analysis/discarding.py` | what was discarded on purpose: the marks in the catalog, and what a new one would stand for |
 | `analysis/heaps.py` | the hint which of two similar folders to clean up: the one that isn't sorted |
 | `analysis/coverage.py` | can this folder be deleted? |
@@ -100,6 +101,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 - [`test_green_answers.py`](../tests/test_green_answers.py) asks every question, not only whether a folder can go: is there a backup of everything, is anything lost, what if a disk
   dies, are two folders the same, are there damaged files? Before that, files can't be read anymore, are damaged silently, are in caches and clouds, scans are stopped, and disks unplugged.
   If an answer is good, and no doubt is mentioned, it must be true. A new kind of good news belongs in there, too.
+- [`test_asked_ahead.py`](../tests/test_asked_ahead.py) checks folders in random worlds twice: with one question after the other, and with several at the same time. Both answers must be the same.
 - [`test_discards.py`](../tests/test_discards.py) marks and takes back at random what was discarded on purpose. Every content that is gone is either listed as lost, or somebody has marked it.
 - [`test_one_moment.py`](../tests/test_one_moment.py) lets another program change the catalog in the middle of an answer. The answer must be about the moment
   before that or after it, never a mixture. Whoever asks the catalog several questions for one answer needs `@about_one_moment` (in `catalog/database.py`).
@@ -197,9 +199,12 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 
 - The pages while they wait, without a screen. With an invented slow disk (a library that delays every question to it by 5 to 100 milliseconds), the window never stood still for more
   than 0.03 seconds, and with a million files for 0.13 seconds.
+- Checking a folder on the same slow disk: 6 to 11 times faster with several questions at the same time. All tests of that check, and 1,100 more random worlds as in `test_green_answers.py`, as if every disk
+  was a network disk.
 
 **Not tested yet:**
 
+- How much faster a folder on a real network disk is checked now (`asked_ahead.py`).
 - How much faster a network disk is listed now (`bulk_listing.py`, and several folders at a time). Folders on the Mac's own disk stood in for it. See
   [`measure_listing.py`](measure_listing.py).
 - A real NAS, over SSH, as a network disk, or as the place for backups. One that doesn't answer was only simulated.
