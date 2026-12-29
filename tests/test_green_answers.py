@@ -68,6 +68,7 @@ class World:
         self.damaged: dict[Path, str] = {}  # files that are not as they were saved -> what should be in them
         self.unreadable: dict[Path, str] = {}  # files that the disk can't read anymore -> what is in them
         self.unnoticed: dict[Path, str] = {}  # those of both kinds that no verify has seen yet. An ordinary scan doesn't read unchanged files
+        self.unknowable: set[Path] = set()  # those that can't be read, and were moved before anybody has tried: a scan recognises them by their number
         self.good: Counter[str] = Counter()  # how often the answers to each question were good, so that they were compared with the truth
         self.saved: set[str] = set()  # the contents that somebody has saved. The others are only damage, and nobody misses them
         self.history: list[str] = []
@@ -112,7 +113,7 @@ class World:
         return {
             text
             for path, text in self.real(root).items()
-            if self.place_of(root) / path not in self.unreadable
+            if (self.place_of(root) / path not in self.unreadable or self.place_of(root) / path in self.unknowable)
             and not can_be_gone_tomorrow(path)
             and (without is None or (without and not path.startswith(f"{without}/")))
         }
@@ -146,12 +147,14 @@ class World:
     def _forget(self, file: Path) -> None:
         for files in (self.damaged, self.unreadable, self.unnoticed):
             files.pop(file, None)
+        self.unknowable.discard(file)
 
     def _rename(self, old: Path, new: Path) -> None:
         old.rename(new)
         for files in (self.damaged, self.unreadable, self.unnoticed):
             for file in [file for file in files if file.is_relative_to(old)]:
                 files[new / file.relative_to(old)] = files.pop(file)
+        self.unknowable = {file for file in self.unknowable if not file.is_relative_to(old)} | {file for file in self.unnoticed if file.is_relative_to(new)}
 
     def copy_all_to(self, target: str) -> None:
         source = self.rng.choice([name for name in self.connected() if name != target])
@@ -197,8 +200,7 @@ class World:
     def event_damage(self) -> None:
         """The disk changes a file, without a new date. Or a program does, as with the containers of encrypted disks."""
         root, file = self.some_file()
-        if root in self.not_seen:  # if no scan has ever seen the good file, nobody can know that it is damaged
-            self.scan(root, "complete")
+        self.scan(root, "complete")  # if no scan has ever seen the good file, nobody can know that it is damaged
         if file not in self.unreadable:
             details = file.stat()
             self.damaged[file] = self.unnoticed[file] = self.damaged.get(file) or file.read_text()
@@ -257,6 +259,7 @@ class World:
             if how == "verify":
                 for file in [file for file in self.unnoticed if file.is_relative_to(folder or self.place_of(root))]:
                     del self.unnoticed[file]
+                    self.unknowable.discard(file)
         except (ScanCancelled, HashtrailError):
             self.history.append("(it was not finished)")
         if not folder:
