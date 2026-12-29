@@ -301,7 +301,8 @@ can't be read anymore. The number of damaged files is also on the page "Roots", 
 - **Symbolic links, empty folders, sockets and the like.** They are not recorded, and symbolic links are not followed. If you delete a
   folder, they are gone, without a warning.
 - **Names that scans skip.** The usual clutter isn't reported by the backup check. Neither are files in
-  a recycle bin such as `@Recycle`, or in snapshots such as `@Recently-Snapshot`.
+  a recycle bin such as `@Recycle`, or in snapshots such as `@Recently-Snapshot`. But two of these folders are: `.hashtrail`, if it has the catalog of another computer, and
+  `lost+found`, if Linux has put files there after a crash.
 - **Files that are only in the cloud**, and not on the Mac: in iCloud, or in another cloud that shows its files in the Finder, such as Dropbox or
   OneDrive. They are not read, because that would download them. Every scan counts them. Which ones they are: right-click the root, "Files that could
   not be read…" (or `hashtrail roots --unreadable`). To include them, download them first, then scan again. Or let a scan do that: right-click the

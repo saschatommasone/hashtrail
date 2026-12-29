@@ -10,10 +10,11 @@ Every root remembers its rules in the catalog, so all scans of it skip the same 
 
 import fnmatch
 import json
+import os
 import re
 import sqlite3
 import unicodedata
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 
 from hashtrail.catalog.database import catalog_file
 from hashtrail.catalog.lock import lock_file_for
@@ -74,6 +75,27 @@ FOLDERS_THAT_DO_NOT_LAST = (
     # caches
     "Library/Caches", ".cache", ".dropbox.cache",
 )  # fmt: skip
+
+
+# Scans skip these, too. But there can be something in them that nobody wants to lose, so whoever is about to delete a folder has to know.
+_NOT_ONLY_CLUTTER = {
+    ".hashtrail": "it belongs to another hashtrail, e.g. of a former computer, and has its whole history. Scans skip it, so look at it yourself",
+    "lost+found": "Linux has put files there that it has found after a crash. Scans skip them, so look at them yourself",
+}
+
+
+def why_not_only_clutter(folder: str, own_files: Collection[str]) -> str:
+    """Why nobody should delete this folder (its path) without having a look, although scans skip it. "" if there is no reason.
+
+    Not if it has files of this hashtrail (see `own_files`): whoever asks has to know about those anyway.
+    """
+    reason = _NOT_ONLY_CLUTTER.get(os.path.basename(folder).lower(), "")
+    if not reason or any(file.startswith(f"{folder}/") for file in own_files):
+        return ""
+    try:
+        return reason if os.listdir(folder) else ""
+    except OSError:  # on every disk of Linux, there is a folder "lost+found", which only root can read. Mostly, it is empty
+        return ""
 
 
 def _somewhere_in_path(*patterns: str) -> re.Pattern[str]:

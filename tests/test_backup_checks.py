@@ -231,6 +231,26 @@ def test_two_folders_that_only_have_each_other(db, tmp_path):
     assert (report.tone, report.either_or) == ("neutral", []) and "can't be looked at right now" in report.doubts[0]
 
 
+def test_skipped_folders_that_are_not_only_clutter(db, tmp_path):
+    """Scans skip them, and nobody was told: the history of a former computer was gone, although "everything" existed somewhere else."""
+    files = {"a.jpg": "a", "home/b.jpg": "b"}
+    scan(db, tmp_path, "nas", files)
+    clutter = {".DS_Store": "x", "@eaDir/a.jpg": "thumbnail", ".Trashes/501/c.jpg": "deleted"}
+    scan(db, tmp_path, "usb", files | clutter)
+    (tmp_path / "usb/lost+found").mkdir()  # there is one on every disk of Linux
+    usb = require_root(db, "usb")
+    assert check_coverage(db, usb, "").tone == "good"
+    write_files(tmp_path / "usb", {"home/.hashtrail/catalog.db": "of another computer"})
+    report = check_coverage(db, usb, "")
+    assert report.tone == "bad" and [problem.path for problem in report.unreadable] == ["home/.hashtrail"]
+    assert any("home/.hashtrail (it belongs to another hashtrail, e.g. of a former computer, and has its whole history." in remark for remark in report.remarks)
+    write_files(tmp_path / "usb", {"lost+found/#1234": "found after a crash"})
+    assert [problem.path for problem in check_coverage(db, usb, "").unreadable] == ["lost+found", "home/.hashtrail"]
+    outside = read_outside_folder(db, (tmp_path / "usb/home").resolve())
+    assert [problem.path for problem in outside.unreadable] == [".hashtrail"]
+    assert scan_tree(db, tmp_path / "usb", "usb").unreadable == ()  # for a scan, they are clutter as before
+
+
 def test_copies_are_looked_up_on_the_disk(db, tmp_path):
     scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/b.txt": "b", "old/c.txt": "c", "new/a.txt": "a", "new/b.txt": "b", "new/c.txt": "c"})
     (tmp_path / "pool/new/b.txt").unlink()

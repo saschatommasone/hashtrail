@@ -16,7 +16,7 @@ from hashtrail.mounted_disks import is_on_network_disk
 from hashtrail.paths import catalog_name, join
 from hashtrail.remote.helper import InodeNumbers, is_placeholder  # so both judge alike, here and on other machines
 from hashtrail.scan.bulk_listing import Entry, NotPossible, list_at_once
-from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.excludes import ExcludeRules, why_not_only_clutter
 from hashtrail.scan.listing import FolderListing, file_on_disk
 from hashtrail.scan.workers import Workers
 
@@ -36,7 +36,7 @@ def walk_folders(
     excludes: ExcludeRules,
     skip_files: Collection[str] = (),
     include_cloud: bool = False,
-    with_touched: bool = False,
+    before_deleting: bool = False,
 ) -> Iterator[FolderListing]:
     """Yield a listing for `top` and for every folder below it.
 
@@ -46,7 +46,8 @@ def walk_folders(
     A folder that can't be read is yielded with an `error`: its content is unknown, not gone.
     Files that are only in the cloud count as unreadable, because reading them would download them. With
     `include_cloud`, they are listed as files, and marked.
-    `with_touched`: also note when each file was touched (see ObservedFile). A scan doesn't need that, and can hold very many files.
+    `before_deleting`: somebody wants to know whether the folder can be deleted. So also note when each file was touched (see
+    ObservedFile), and which folders are skipped although they aren't only clutter: as unreadable ones, because nobody knows what is in them.
     """
     depth = len(top_path.split("/")) if top_path else 0
     inode_numbers = InodeNumbers(root_folder=str(top.parents[depth - 1] if depth else top))
@@ -57,7 +58,7 @@ def walk_folders(
         listing = FolderListing(folder_path)
         try:
             entries = ask(folder_on_disk)
-            return listing, _list_folder(folder_on_disk, listing, entries, excludes, skip_files, inode_numbers, include_cloud, with_touched)
+            return listing, _list_folder(folder_on_disk, listing, entries, excludes, skip_files, inode_numbers, include_cloud, before_deleting)
         except OSError as error:
             return FolderListing(folder_path, error=error.strerror or str(error)), []
 
@@ -166,13 +167,15 @@ def _list_folder(
     skip_files: Collection[str],
     inode_numbers: InodeNumbers,
     include_cloud: bool,
-    with_touched: bool,
+    before_deleting: bool,
 ) -> list[tuple[Path, str]]:
     """Put the files of one folder into `listing`. Returns its subfolders, to visit later."""
     subfolders = []
     for entry in sorted(entries, key=lambda entry: entry.name):
         path = os.path.join(folder_on_disk, entry.name)
         if excludes.matches(entry.name) or path in skip_files:
+            if before_deleting and entry.is_folder and (reason := why_not_only_clutter(path, skip_files)):
+                listing.unreadable[catalog_name(entry.name)] = reason
             continue
         name = catalog_name(entry.name)
         if entry.error:
@@ -192,7 +195,7 @@ def _list_folder(
             continue
         inode = inode_numbers.unique(entry, str(folder_on_disk))
         listing.disk = inode_numbers.place_of_disk(entry, str(folder_on_disk))
-        touched_ns = entry.st_ctime_ns if with_touched else 0
+        touched_ns = entry.st_ctime_ns if before_deleting else 0
         listing.files.append(
             file_on_disk(entry.name, folder_on_disk, entry.st_size, entry.st_mtime_ns, inode, entry.st_nlink, is_in_cloud, touched_ns)
         )

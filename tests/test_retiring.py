@@ -2,6 +2,7 @@
 
 import json
 import random
+import shutil
 import subprocess
 from contextlib import closing
 from pathlib import Path
@@ -120,6 +121,10 @@ def test_folders_that_were_never_scanned(db, tmp_path, on_disk, monkeypatch):
     (tmp_path / "disks/usb/empty folder").mkdir()
     plan = plan_retiring(db, "old")
     assert plan.never_scanned == () and plan.can_go and plan.verdict == "old can go: everything on it is also on other disks."
+    write_files(tmp_path / "disks/usb", {".hashtrail/catalog.db": "of another computer", "empty folder/lost+found/x": "x"})
+    assert [Path(place).name for place in plan_retiring(db, "old").never_scanned] == [".hashtrail", "empty folder"]
+    shutil.rmtree(tmp_path / "disks/usb/.hashtrail")
+    shutil.rmtree(tmp_path / "disks/usb/empty folder/lost+found")
     write_files(tmp_path / "disks/usb", {"my thesis/final.doc": "thesis", "loose.txt": "loose"})
     volumes.append(tmp_path / "disks/third")  # another volume on the same disk, without any root
     write_files(tmp_path / "disks/third", {"deep/er/file": "file"})

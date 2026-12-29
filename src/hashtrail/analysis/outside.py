@@ -79,7 +79,7 @@ def read_outside_folder(
     before = known.files if known is not None and known.root.path == folder else {}
     to_read: deque[tuple[str, ObservedFile]] = deque()
     bytes_to_read = 0
-    for listing in walk_folders(folder, "", ExcludeRules(), skip_files=own_files(db)):
+    for listing in walk_folders(folder, "", ExcludeRules(), skip_files=own_files(db), before_deleting=True):
         if should_stop():
             raise ScanCancelled("The check was cancelled.")
         if listing.error is not None:

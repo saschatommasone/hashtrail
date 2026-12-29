@@ -25,7 +25,7 @@ from hashtrail.catalog.roots import Root, is_connected
 from hashtrail.catalog.scans import complete_scans
 from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.mounted_disks import disk_behind, volumes_not_mounted_on, volumes_on
-from hashtrail.scan.excludes import ExcludeRules, own_files
+from hashtrail.scan.excludes import ExcludeRules, own_files, why_not_only_clutter
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
@@ -182,7 +182,8 @@ def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: Ca
     if not any(scan.subtree == "" for scan in complete_scans(db, root.id)):
         return RootToRetire(root.name, None, "it was never scanned to the end")
     if is_connected(root):
-        for listing in walk_folders(path_as_on_disk(root.path), "", ExcludeRules.from_text(root.excludes), skip_files=own_files(db)):
+        rules = ExcludeRules.from_text(root.excludes)
+        for listing in walk_folders(path_as_on_disk(root.path), "", rules, skip_files=own_files(db), before_deleting=True):
             if should_stop():
                 raise ScanCancelled("The check was cancelled.")
             if listing.error or listing.files or listing.unreadable:
@@ -211,6 +212,9 @@ def _find_never_scanned(volumes: Iterable[Path], roots: Iterable[Path], skipped:
                 yield str(folder)  # nobody can tell what is in it
                 continue
             for entry in entries:
+                if entry.is_dir(follow_symlinks=False) and why_not_only_clutter(entry.path, skipped):
+                    yield entry.path
+                    continue
                 if clutter.matches(entry.name) or entry.name in _MADE_BY_SYSTEMS or entry.path in skipped or entry.is_symlink():
                     continue
                 if entry.is_dir(follow_symlinks=False):
@@ -222,4 +226,5 @@ def _find_never_scanned(volumes: Iterable[Path], roots: Iterable[Path], skipped:
 
 def _has_files(folder: Path, clutter: ExcludeRules) -> bool:
     """False if there are only empty files, empty folders and clutter in it. True if it can't be read."""
-    return any(listing.error or listing.unreadable or any(file.size for file in listing.files) for listing in walk_folders(folder, "", clutter))
+    listings = walk_folders(folder, "", clutter, before_deleting=True)
+    return any(listing.error or listing.unreadable or any(file.size for file in listing.files) for listing in listings)

@@ -431,7 +431,7 @@ def _compare_with_disk(
     to_read: list[tuple[int, Path, CatalogFile, str]] = []  # files that were touched
     rules = ExcludeRules.from_text(root.excludes)
     without_own_patterns = ExcludeRules(use_defaults=rules.use_defaults)
-    for listing in walk_folders(top, folder, without_own_patterns, skip_files=own_files(db), with_touched=True):
+    for listing in walk_folders(top, folder, without_own_patterns, skip_files=own_files(db), before_deleting=True):
         if should_stop():
             raise ScanCancelled("The check was cancelled.")
         if listing.error is not None:

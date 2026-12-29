@@ -5,7 +5,7 @@ import unicodedata
 import pytest
 
 from hashtrail.errors import HashtrailError
-from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.excludes import ExcludeRules, why_not_only_clutter
 from hashtrail.units import format_count, format_share, format_size, parse_size, plural
 
 
@@ -70,3 +70,13 @@ def test_patterns_match_however_umlauts_are_written():
     composed, decomposed = (unicodedata.normalize(form, "Müll") for form in ("NFC", "NFD"))
     for pattern in (composed, decomposed):
         assert ExcludeRules([pattern]).matches(composed) and ExcludeRules([pattern]).matches(decomposed)
+
+
+def test_folders_that_are_not_only_clutter(tmp_path):
+    for name in (".hashtrail", "Lost+Found", ".DS_Store"):
+        (tmp_path / name).mkdir()
+        assert why_not_only_clutter(str(tmp_path / name), ()) == ""  # there is nothing in it
+        (tmp_path / name / "x").touch()
+    assert "another hashtrail" in why_not_only_clutter(str(tmp_path / ".hashtrail"), {str(tmp_path / ".hashtrail2/x")})
+    assert why_not_only_clutter(str(tmp_path / ".hashtrail"), {str(tmp_path / ".hashtrail/x")}) == ""  # it is the one of this hashtrail
+    assert "after a crash" in why_not_only_clutter(str(tmp_path / "Lost+Found"), ()) and why_not_only_clutter(str(tmp_path / ".DS_Store"), ()) == ""
