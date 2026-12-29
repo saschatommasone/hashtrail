@@ -147,6 +147,12 @@ def test_history_and_where(tmp_path):
     assert "This content is in only 1 place now, and was in 1 other place before." in run_cli(catalog, "where", folder / "a.txt").stdout
 
 
+def test_scan_of_a_folder_names_the_folder(tmp_path):
+    write_files(tmp_path / "data", {"a.txt": "a", "sub/b.txt": "b"})
+    assert "data: 2 new files" in run_cli(tmp_path / "catalog.db", "scan", tmp_path / "data").stdout
+    assert "data:sub: 1 unchanged file" in run_cli(tmp_path / "catalog.db", "scan", tmp_path / "data/sub").stdout
+
+
 def test_covered_unique_and_lost(tmp_path):
     folder = tmp_path / "data"
     write_files(folder, {"old/a.txt": "alpha", "new/a.txt": "alpha", "old/only.txt": "only"})

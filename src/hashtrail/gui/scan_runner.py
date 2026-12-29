@@ -274,7 +274,7 @@ def _title(report: _Report) -> str:
         return "Stopped"
     why = "" if report.was_asked_for else ", as scheduled"
     if len(report.results) == 1:
-        return f"{report.results[0].root_name} is scanned{why}"
+        return f"{report.results[0].label} is scanned{why}"
     if report.results:
         return f"{len(report.results)} roots are scanned{why}"
     if report.time_is_up:
@@ -294,7 +294,7 @@ def _lines(report: _Report) -> list[str]:
     """The report in words, one line for each root or remark."""
     lines = []
     for result in report.results:
-        name = f"{result.root_name}: " if len(report.results) > 1 else ""
+        name = f"{result.label}: " if len(report.results) > 1 else ""
         lines.append(f"{name}{result.stats.describe()}")
         if result.unreadable:
             lines.append(f"{name}{describe_unreadable(result.unreadable)}")

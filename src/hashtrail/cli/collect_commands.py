@@ -214,7 +214,7 @@ def _scan_and_report(ctx: typer.Context, db: sqlite3.Connection, address: str, o
 
 
 def _print_result(result: ScanResult) -> None:
-    say(f"{result.root_name}: {result.stats.describe()}.")
+    say(f"{result.label}: {result.stats.describe()}.")
     for note in result.notes:
         say(f"Note: {note}", style="yellow")
     if result.unreadable:

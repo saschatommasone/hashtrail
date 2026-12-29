@@ -9,6 +9,7 @@ from pathlib import PurePath
 
 from hashtrail.catalog.unreadable import UnreadablePath
 from hashtrail.errors import HashtrailError
+from hashtrail.paths import location
 from hashtrail.units import format_duration, format_size, plural
 
 
@@ -76,6 +77,12 @@ class ScanResult:
     silent_changes: tuple[SilentChange, ...] = ()
     notes: tuple[str, ...] = ()  # anything else the user should know, in plain words
     no_longer_readable: int = 0  # how many of `unreadable` an earlier scan could read: maybe the disk is failing
+    subtree: str = ""  # the folder in the root that was scanned ("": all of it)
+
+    @property
+    def label(self) -> str:
+        """What was scanned. If it was only a folder in the root, nobody must think that it was all of it."""
+        return location(self.root_name, self.subtree) if self.subtree else self.root_name
 
 
 class MassRemovalRefused(HashtrailError):

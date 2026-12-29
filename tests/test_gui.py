@@ -1059,6 +1059,13 @@ def test_scan_with_options(window, tmp_path, monkeypatch):
     assert "The time is up" in page.scans.card._title.text() and "as you wanted" in page.scans.card._details.text()
 
 
+def test_scan_of_a_folder_does_not_claim_that_all_of_the_root_was_scanned(window, tmp_path):
+    page = window.roots_page
+    page.scans.run([ScanRequest(str(tmp_path / "data/b"), "data")])
+    wait_for_quiet(window)
+    assert "data:b is scanned\n1 unchanged file" in page.scans.card.text()
+
+
 def test_duplicates_are_shown_before_the_scan_ends(window, tmp_path, monkeypatch):
     seen = []
     window.session.catalog_changed.connect(lambda: seen.append(window.scans.is_running() if hasattr(window, "scans") else window.roots_page.scans.is_running()))

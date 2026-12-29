@@ -198,6 +198,7 @@ def record_snapshot(
         tuple(recorder.unreadable),
         tuple(recorder.silent_changes),
         notes=tuple(filter(None, (_vanished_note(recorder.stats.vanished), recorder.describe_downloads()))),
+        subtree=subtree,
     )
 
 
