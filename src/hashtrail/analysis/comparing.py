@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from hashtrail.analysis.blind_spots import doubts_about_places, skipped_patterns
+from hashtrail.analysis.blind_spots import doubt_about_age, doubts_about_places, skipped_patterns
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import (
@@ -306,6 +306,8 @@ def _doubts(db: sqlite3.Connection, *folders: tuple[Root, str, Location]) -> lis
     """Why something can be different by now."""
     doubts = doubts_about_places(db, list(dict.fromkeys(root.name for root, _, _ in folders)))
     for root, path, place in folders:
+        if age := doubt_about_age(db, root, path):
+            doubts.append(age)
         unreadable = list_unreadable(db, root.id, path)
         if unreadable:
             doubts.append(

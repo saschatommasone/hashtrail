@@ -176,19 +176,22 @@ The window shows it in color, the command line also by its [exit code](command-l
 | "Don't delete …" (red) | Some files have no copy, are new or changed since the last scan, can't be read, or are skipped because of your own patterns. (The usual clutter such as thumbnails and `.DS_Store` is not reported.) Or the folder can't be looked at right now, and no scan has ever seen all of it. |
 
 "Files without backup" (`hashtrail unique`) uses the same rules, but doesn't look at every copy on the disk. Hard links are no backup there:
-if the disk fails, both names are gone. But a copy in any other root counts, even if that root is on the same disk or NAS. To leave such
-copies out, name a root on another device: `--other ROOT` (in the window: "without a copy in ROOT").
+if the disk fails, both names are gone. But a copy in any other root counts, even if that root is on the same disk or NAS: then the answer isn't green, and
+says how many files that is about. To leave such copies out, name a root on another device: `--other ROOT` (in the window: "without a copy in ROOT").
 
 "Files without backup", "Lost files", "If a disk dies", "Duplicates", "Similar folders" and "Compare folders" are as good as the last scans. If there is a reason to doubt the
-answer, a sentence with "But: …" says so (with `-f json` and `-f csv`, it goes to stderr): the last scan of a root was stopped or refused,
-a root's folder is gone, files can't be read, scans skip names because of your own patterns, files were moved to another root on the same disk since
-their own root was scanned, or two roots look like one and the same folder that is reached in two ways. In the last two cases, these files aren't
-duplicates, although they look like it.
+answer, a sentence with "But: …" says so (with `-f json` and `-f csv`, it goes to stderr):
+
+- The last scan of a root was stopped or refused, or no scan has looked there for more than 90 days.
+- The folder of a root is gone, or files can't be read.
+- Scans skip names because of your own patterns.
+- Files were moved to another root on the same disk since their own root was scanned, or two roots look like one and the same folder that is reached in two
+  ways. In both cases, these files aren't duplicates, although they look like it.
 
 ## What if a disk dies?
 
 The page "Backup check", "If a disk dies" (`hashtrail disks`) counts for each disk what exists only there, and lists these files. Here, all roots on one disk
-belong together, and so do all shares and SSH folders of one NAS: a copy on the same disk is gone with it, too. ("Files without backup" doesn't look at that.)
+belong together, and so do all shares and SSH folders of one NAS: a copy on the same disk is gone with it, too. ("Files without backup" lists only what is in no other root at all.)
 
 - To make copies of these files, use "Copy these first…" on the tab "Can I delete a folder?": [here](#when-a-few-files-have-to-be-copied-first) is how.
 - hashtrail asks the system which volumes are on the same disk. If a disk isn't connected, it only knows its name. And a NAS with two names, e.g. `nas` and its

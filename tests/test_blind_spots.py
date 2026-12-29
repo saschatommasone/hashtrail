@@ -6,6 +6,7 @@ Files that no scan has seen, and files that are gone although the catalog lists 
 
 import os
 import sqlite3
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -15,20 +16,23 @@ from hashtrail.analysis.blind_spots import (
     doubts_about_backups,
     doubts_about_copies,
     doubts_about_losses,
+    doubts_about_old_scans,
     doubts_about_places,
     doubts_about_unknown_files,
     doubts_about_whole_folders,
     skipped_patterns,
 )
+from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.catalog import roots
 from hashtrail.catalog.roots import create_root, describe_state, require_root, root_summaries, set_root_excludes
 from hashtrail.catalog.scans import list_scans, unfinished_parts
+from hashtrail.importing.manifest import import_manifests
 from hashtrail.scan.results import MassRemovalRefused, ScanCancelled
 from hashtrail.scan.scanner import scan_address
-from hashtrail.timestamps import format_local
+from hashtrail.timestamps import format_day, format_local
 
-from helpers import scan_tree, unplug, write_files
+from helpers import let_days_pass, scan_tree, sha256, unplug, write_files
 
 
 def scan_until(db: sqlite3.Connection, folder: Path, file_count: int, root_name: str) -> None:
@@ -169,6 +173,82 @@ def test_patterns_of_the_last_scan_matter_even_if_they_were_changed_since(db, tm
     unplug(nas)
     report = check_coverage(db, require_root(db, "nas"), "old")
     assert "Scans of nas skip *.raw" in " ".join(report.remarks)
+
+
+# --- scans that were a long time ago -----------------------------------------------------------
+
+
+def days_ago(days: int) -> str:
+    return format_day((datetime.now(timezone.utc) - timedelta(days=days)).isoformat())
+
+
+def test_copies_that_no_scan_has_seen_for_a_long_time(db, tmp_path):
+    """After a year, nobody knows whether they are still there. "All files also exist in another root" is no good news then."""
+    for name, files in {"laptop": "abc", "nas": "ab", "usb": "c"}.items():
+        write_files(tmp_path / name, {f"{letter}.jpg": letter for letter in files})
+        scan_tree(db, tmp_path / name, name)
+    laptop = require_root(db, "laptop")
+    let_days_pass(db, 89)
+    assert doubts_about_backups(db, laptop) == doubts_about_copies(db) == doubts_about_old_scans(db) == doubts_about_losses(db) == []
+    let_days_pass(db, 2)
+    scan_tree(db, tmp_path / "usb", "usb")
+    old, copies = doubts_about_backups(db, laptop)
+    assert old == f"No scan has looked at all of this for a long time: laptop (last scan {days_ago(91)}). Nobody knows what is new, changed or gone there."
+    assert copies == (
+        f"2 files of laptop only have copies where no scan has looked for a long time: nas (last scan {days_ago(91)}). Nobody knows whether they are still there."
+    )
+    assert files_without_copy_in_other_roots(db, laptop) == []
+    scan_tree(db, tmp_path / "laptop", "laptop")
+    assert doubts_about_backups(db, laptop) == doubts_about_backups(db, laptop, ["nas"]) == [copies]
+    assert doubts_about_backups(db, laptop, ["usb"]) == []  # the others aren't meant
+    # One of them is also in a root that was scanned today.
+    write_files(tmp_path / "usb", {"a.jpg": "a"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert doubts_about_backups(db, laptop)[0].startswith("1 file of laptop only has a copy where") and "whether it is still there" in doubts_about_backups(db, laptop)[0]
+    # The lists of copies and of whole folders say it, too, but not a search for names.
+    [doubt] = doubts_about_copies(db)
+    assert "a long time: nas (last scan" in doubt and doubts_about_whole_folders(db) == [doubt] and doubts_about_places(db) == []
+    assert doubts_about_copies(db, ["laptop", "usb"]) == []
+    [doubt] = compare_folders(db, laptop, "", require_root(db, "nas"), "").doubts
+    assert doubt == f"nas:/ was last scanned on {days_ago(91)}. Nobody knows what is new, changed or gone there."
+    # Nothing seems to be lost, because the old list still has it.
+    (tmp_path / "laptop/b.jpg").unlink()
+    scan_tree(db, tmp_path / "laptop", "laptop")
+    [doubt] = doubts_about_losses(db)
+    assert find_lost_contents(db) == [] and "1 content is only left where no scan has looked for a long time" in doubt and "laptop:b.jpg" in doubt
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert doubts_about_backups(db, laptop) == doubts_about_copies(db) == doubts_about_losses(db) == []
+
+
+def test_each_folder_has_its_own_last_scan(db, tmp_path):
+    """Whoever scans only the folders that change must not hear every time that the root was scanned a long time ago."""
+    write_files(tmp_path / "laptop", {"a": "a", "b": "b"})
+    write_files(tmp_path / "nas", {"photos/new/a": "a", "old/b": "b"})
+    for name in ("laptop", "nas"):
+        scan_tree(db, tmp_path / name, name)
+    let_days_pass(db, 200)
+    scan_address(db, str(tmp_path / "nas/photos"))
+    let_days_pass(db, 10)
+    scan_tree(db, tmp_path / "laptop", "laptop")
+    laptop, nas = require_root(db, "laptop"), require_root(db, "nas")
+    [doubt] = doubts_about_backups(db, laptop)
+    assert doubt.startswith("1 file of laptop only has a copy where") and f"nas (last scan {days_ago(210)})" in doubt
+    [old] = doubts_about_backups(db, nas)
+    assert f"all of this for a long time: nas (last scan {days_ago(210)})" in old
+    assert compare_folders(db, laptop, "", nas, "photos/new").doubts == []
+    assert "nas:old was last scanned" in compare_folders(db, laptop, "", nas, "old").doubts[0]
+    scan_address(db, str(tmp_path / "nas/old"))
+    assert doubts_about_backups(db, laptop) == []
+
+
+def test_lists_that_were_imported_have_no_age(db, tmp_path):
+    """Their files never count, and an old list is meant to be old."""
+    write_files(tmp_path / "laptop", {"a": "a"})
+    (tmp_path / "list").write_text(f"{sha256('a').hex()}  /old/a\n")
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    let_days_pass(db, 1000)
+    scan_tree(db, tmp_path / "laptop", "laptop")
+    assert doubts_about_old_scans(db) == []
 
 
 # --- can a folder be deleted? ----------------------------------------------------------------

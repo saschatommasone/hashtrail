@@ -10,6 +10,7 @@ import signal
 import sys
 import threading
 import time
+from datetime import datetime, timezone
 from itertools import product
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,10 +48,12 @@ from hashtrail.remote import connection  # noqa: E402
 from hashtrail.scan import hashing, results  # noqa: E402
 from hashtrail.scan.excludes import ExcludeRules  # noqa: E402
 from hashtrail.scan.results import ScanCancelled  # noqa: E402
+from hashtrail.timestamps import format_day  # noqa: E402
 
 from helpers import (  # noqa: E402
     catalog_state,
     copy_folder,
+    let_days_pass,
     move_to_cloud,
     scan_tree,
     set_mtime,
@@ -1190,6 +1193,36 @@ def test_note_about_a_root(window, tmp_path, monkeypatch):
     page.edit_note()
     wait_for_quiet(window)
     assert page.table.isColumnHidden(column)
+
+
+def test_backup_on_the_same_disk_or_not_seen_for_a_long_time_is_no_good_news(window, tmp_path, monkeypatch):
+    disks = {}
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(disks.get(root.name, root.name), "x"))
+    shutil.copytree(tmp_path / "data", tmp_path / "copy")
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "copy", "copy")
+    window.session.catalog_changed.emit()
+    page = window.backup_check_page
+    window.show_page(page)
+
+    def ask(tab) -> tuple[str, str]:
+        page.tabs.setCurrentWidget(tab)
+        tab.check()
+        wait_for_quiet(window)
+        return tab.verdict.property("tone"), tab.remarks.text()
+
+    page.without_backup_tab.root_choice.choose("data")
+    assert ask(page.without_backup_tab) == ask(page.disks_tab) == ("good", "")
+    assert column_titled(page.disks_tab.disks, "Last scan") == [format_day(datetime.now(timezone.utc).isoformat())] * 2
+    disks.update(data="one disk", copy="one disk")
+    tone, remarks = ask(page.without_backup_tab)
+    assert tone == "neutral" and "only have copies on the same disk, in copy" in remarks
+    disks.clear()
+    with window.session.catalog() as db:
+        let_days_pass(db, 100)
+    for tab in (page.without_backup_tab, page.disks_tab, page.lost_tab):
+        tone, remarks = ask(tab)
+        assert tone == ("good" if tab is page.lost_tab else "neutral") and ("a long time" in remarks) == (tab is not page.lost_tab)
 
 
 def test_what_would_be_gone_with_a_disk(window, tmp_path, monkeypatch):

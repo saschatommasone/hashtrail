@@ -15,7 +15,14 @@ from hashtrail.analysis.backup_checks import LostContent, describe_losses, files
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
-from hashtrail.analysis.disk_risks import DiskRisk, describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
+from hashtrail.analysis.disk_risks import (
+    DiskRisk,
+    describe_risks,
+    doubts_about_risks,
+    doubts_about_same_disk,
+    files_only_on,
+    what_if_disks_die,
+)
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder, ReadingProgress, read_outside_folder
 from hashtrail.catalog.roots import require_root
@@ -37,7 +44,7 @@ from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.repair_script import save_script, what_next
 from hashtrail.scan.targets import folder_outside, resolve_location
-from hashtrail.timestamps import format_local
+from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, plural
 
 MAX_ROWS = 2000  # more files than this are counted, but not listed
@@ -252,7 +259,8 @@ class _WithoutBackupTab(_CheckTab):
         def work(db, report_progress, should_stop) -> tuple[list[FileInfo], list[str]]:  # runs in the background
             root = require_root(db, root_name)
             others = [backup_root] if backup_root else []
-            return files_without_copy_in_other_roots(db, root, others), doubts_about_backups(db, root, others)
+            doubts = doubts_about_same_disk(db, root, others) + doubts_about_backups(db, root, others)
+            return files_without_copy_in_other_roots(db, root, others), doubts
 
         def show(result: tuple[list[FileInfo], list[str]]) -> None:
             files, doubts = result
@@ -404,6 +412,7 @@ class _DisksTab(_CheckTab):
                 Column("only_here", "Only there", format_count, align_right=True),
                 Column("only_here_bytes", "Size", format_size, align_right=True),
                 Column("contents", "Contents on it", format_count, align_right=True),
+                Column("last_scan", "Last scan", lambda moment: format_day(moment) or "never"),
                 Column("state", "State"),
             ],
             stretch=["roots"],

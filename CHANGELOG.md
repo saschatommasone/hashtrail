@@ -54,6 +54,8 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **Files without backup:** it was good news even if the only copy was on the same disk, or in a root that nobody has scanned for years. Now it says how many files that is about. "Lost files",
+  "Duplicates", "Similar folders", "Compare folders" and "If a disk dies" also mention scans that are older than 90 days. "If a disk dies" shows when each disk was scanned.
 - **Files that were changed, but have their old date:** a few programs do that, above all VeraCrypt with the containers of encrypted disks. No normal scan notices it, so a copy that
   is a year old still counted as a copy. "Can I delete a folder?" and "Where else is this file?" now read files once more that were touched since hashtrail has read them.
 - Old files of a Mac can seem to be empty, although everything is in them, only in the resource fork, e.g. fonts and clippings of Mac OS 9. A folder with such files isn't

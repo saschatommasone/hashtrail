@@ -13,7 +13,13 @@ from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_lo
 from hashtrail.analysis.copying import folder_for_copies, plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
-from hashtrail.analysis.disk_risks import describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
+from hashtrail.analysis.disk_risks import (
+    describe_risks,
+    doubts_about_risks,
+    doubts_about_same_disk,
+    files_only_on,
+    what_if_disks_die,
+)
 from hashtrail.analysis.outside import OutsideFolder, read_outside_folder
 from hashtrail.analysis.rebuilding import folder_states, fullest, plan_rebuilding
 from hashtrail.analysis.retiring import plan_retiring
@@ -25,7 +31,7 @@ from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, Root
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
 from hashtrail.scan.targets import folder_outside, resolve_location
-from hashtrail.timestamps import format_local
+from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, parse_size, plural
 
 # `covered` ends with 1 if the folder must not be deleted. With this code, everything seems to be fine, but not everything could be
@@ -180,12 +186,13 @@ def unique(
     with catalog_connection(ctx) as db:
         root = require_root(db, root_name)
         files = files_without_copy_in_other_roots(db, root, others or [], parse_size(min_size))
-        doubts = doubts_about_backups(db, root, others or [])
+        doubts = doubts_about_same_disk(db, root, others or []) + doubts_about_backups(db, root, others or [])
 
     shown = files[:limit] if limit else files
     rows = [{"location": file.location.label, "size": file.size} for file in shown]
     columns = [Column("location", "Without backup"), Column("size", "Size", format_size, align_right=True)]
-    print_rows(rows, columns, output_format, if_empty=f"All files of {root.name} also exist in another root.")
+    which = "All files" if parse_size(min_size) <= 1 else f"All files with at least {format_size(parse_size(min_size))}"
+    print_rows(rows, columns, output_format, if_empty=f"{which} of {root.name} also exist in {' or '.join(others) if others else 'another root'}.")
     if output_format is OutputFormat.table:
         if files:
             total = sum(file.size or 0 for file in files)
@@ -273,6 +280,7 @@ def disks(
             "only_there_bytes": risk.only_here_bytes,
             "contents": risk.contents,
             "is_connected": risk.is_connected,
+            "last_scan": risk.last_scan,
             "state": risk.state,
         }
         for risk in risks
@@ -284,6 +292,7 @@ def disks(
         Column("only_there_bytes", "Size", format_size, align_right=True),
         Column("contents", "Contents on it", format_count, align_right=True),
         Column("is_connected"),
+        Column("last_scan", "Last scan", lambda moment: format_day(moment) or "never"),
         Column("state", "State" if any(risk.state for risk in risks) else ""),
     ]
     if rows or not is_table:

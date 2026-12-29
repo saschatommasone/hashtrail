@@ -8,6 +8,7 @@ truth, and the user has to know why. Every doubt is a sentence for the user.
 import json
 import sqlite3
 from collections.abc import Iterable, Sequence
+from datetime import datetime, timedelta, timezone
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
 from hashtrail.analysis.locations import Location
@@ -15,11 +16,14 @@ from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
 from hashtrail.catalog.roots import Root, first_roots_on_same_disks, is_gone, list_roots, require_root
-from hashtrail.catalog.scans import complete_scans, last_scan_of, last_scan_of_whole_root, unfinished_parts
+from hashtrail.catalog.scans import complete_scans, last_scan_of, last_scan_of_whole_root, last_scans_of_parts, unfinished_parts
 from hashtrail.catalog.unreadable import is_only_in_cloud, list_unreadable, unreadable_version_ids
 from hashtrail.paths import join, location
 from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.timestamps import format_day, to_utc_text
 from hashtrail.units import plural
+
+LONG_AGO = timedelta(days=90)  # what the last scan of a root has found says little about today then
 
 
 @about_one_moment
@@ -33,6 +37,8 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
         _files_never_read(db, root),
         _skipped_files(db, root),
         _doubtful_copies_in_named_roots(db, root, other_roots),
+        _not_scanned_for_long(db, [root]),
+        _copies_not_seen_for_long(db, root, others, other_roots),
     )
 
 
@@ -40,13 +46,36 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
 def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why the answer of `find_lost_contents` (with the same arguments) may be too good."""
     # A file that is gone can still be listed in any root. Then its content doesn't seem to be lost.
-    return doubts_about_places(db) + _existing(_contents_not_readable_anymore(db, root_names), _contents_only_in_bins(db, root_names))
+    roots = list_roots(db)
+    old = _folders_not_scanned_for_long(db, roots)
+    old_folders = [folder_id for _, folder_ids in old.values() for folder_id in folder_ids]
+    return doubts_about_places(db) + _existing(
+        _contents_not_readable_anymore(db, root_names),
+        _contents_only_left_in(db, folders_in_bins(db, roots), "in a recycle bin, a snapshot or a cache, and can be gone tomorrow", root_names),
+        _contents_only_left_in(
+            db, old_folders, f"where no scan has looked for a long time, so nobody knows whether they are still there: {_names_and_days(old)}", root_names
+        ),
+    )
 
 
 @about_one_moment
 def doubts_about_copies(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
     """Why files in these roots (or in all roots) that seem to exist more than once may be the same ones, or not be there anymore."""
-    return doubts_about_same_folders(db, root_names) + doubts_about_places(db, root_names)
+    return doubts_about_same_folders(db, root_names) + doubts_about_places(db, root_names) + doubts_about_old_scans(db, root_names)
+
+
+def doubt_about_age(db: sqlite3.Connection, root: Root, folder: str) -> str:
+    """If no scan has looked at all of this folder for a long time: when the last one did."""
+    last_scan = None if root.is_imported else last_scan_of(folder, complete_scans(db, root.id))
+    if last_scan is None or last_scan.started_at >= _long_ago():
+        return ""
+    return f"{location(root.name, folder)} was last scanned on {format_day(last_scan.started_at)}. Nobody knows what is new, changed or gone there."
+
+
+@about_one_moment
+def doubts_about_old_scans(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
+    """Where no scan has looked for a long time, in these roots (or in all roots). What the catalog says about that isn't about today."""
+    return _existing(_not_scanned_for_long(db, [require_root(db, name) for name in root_names] or list_roots(db)))
 
 
 def doubts_about_same_folders(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
@@ -201,6 +230,54 @@ def _doubtful_copies_in_named_roots(db: sqlite3.Connection, root: Root, other_ro
     )
 
 
+def _folders_not_scanned_for_long(db: sqlite3.Connection, roots: Iterable[Root]) -> dict[Root, tuple[str, list[int]]]:
+    """{root: (when these folders were last scanned, their ids)}, only for roots that have such folders.
+
+    Some people never scan all of a big root again, but only the folders that they use. So each folder counts for itself.
+    """
+    too_old = _long_ago()
+    old = {}
+    for root in roots:
+        scans = [] if root.is_imported else last_scans_of_parts(complete_scans(db, root.id))
+        if not scans or any(scan.subtree == "" and scan.started_at >= too_old for scan in scans):
+            continue
+        folders = db.execute("SELECT id, path FROM folder WHERE root_id = ?", (root.id,))
+        last_scans = {folder_id: scan.started_at for folder_id, path in folders if (scan := last_scan_of(path, scans)) and scan.started_at < too_old}
+        if last_scans:
+            old[root] = (min(last_scans.values()), list(last_scans))
+    return old
+
+
+def _long_ago() -> str:
+    return to_utc_text(datetime.now(timezone.utc) - LONG_AGO)
+
+
+def _names_and_days(old: dict[Root, tuple[str, list[int]]]) -> str:
+    return ", ".join(f"{root.name} (last scan {format_day(moment)})" for root, (moment, _) in old.items())
+
+
+def _not_scanned_for_long(db: sqlite3.Connection, roots: Sequence[Root]) -> str:
+    old = _folders_not_scanned_for_long(db, roots)
+    if not old:
+        return ""
+    return f"No scan has looked at all of this for a long time: {_names_and_days(old)}. Nobody knows what is new, changed or gone there."
+
+
+def _copies_not_seen_for_long(db: sqlite3.Connection, root: Root, other_roots: Sequence[Root], names: Sequence[str]) -> str:
+    """Files with copies only where no scan has looked for a long time. `names` are the roots that the user has named."""
+    old = _folders_not_scanned_for_long(db, (other for other in other_roots if other != root))
+    folders = [folder_id for _, folder_ids in old.values() for folder_id in folder_ids]
+    if not folders:
+        return ""
+    count = len(files_without_copy_in_other_roots(db, root, names, without_folders=folders)) - len(files_without_copy_in_other_roots(db, root, names))
+    if not count:
+        return ""
+    return (
+        f"{plural(count, 'file')} of {root.name} only {'has a copy' if count == 1 else 'have copies'} where no scan has looked for a long time: "
+        f"{_names_and_days(old)}. Nobody knows whether {'it is' if count == 1 else 'they are'} still there."
+    )
+
+
 def _files_never_read(db: sqlite3.Connection, root: Root) -> str:
     unreadable = list_unreadable(db, root.id)
     if not unreadable:
@@ -252,30 +329,31 @@ def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[
     )
 
 
-def _contents_only_in_bins(db: sqlite3.Connection, root_names: Sequence[str]) -> str:
-    """Contents that were somewhere else before, and are only left in a recycle bin, a snapshot or the like."""
-    in_bins = json.dumps(folders_in_bins(db, list_roots(db)))
+def _contents_only_left_in(db: sqlite3.Connection, folder_ids: Sequence[int], where: str, root_names: Sequence[str]) -> str:
+    """Contents that were somewhere else before, and are only left in these folders. `where`: what that means."""
+    if not folder_ids:
+        return ""
     rows = db.execute(
         """
-        WITH bin AS MATERIALIZED (SELECT value AS folder_id FROM json_each(:in_bins)),
-        in_bin AS MATERIALIZED (
+        WITH there AS MATERIALIZED (SELECT value AS folder_id FROM json_each(:folder_ids)),
+        left_there AS MATERIALIZED (
             SELECT DISTINCT v.content_id FROM file_version AS v JOIN content AS c ON c.id = v.content_id
-            WHERE v.folder_id IN bin AND v.removed_in_scan_id IS NULL AND c.size > 0
+            WHERE v.folder_id IN there AND v.removed_in_scan_id IS NULL AND c.size > 0
         )
         SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name, MAX(v.removed_in_scan_id)
-        FROM in_bin
-        JOIN file_version AS v ON v.content_id = in_bin.content_id AND v.removed_in_scan_id IS NOT NULL AND v.folder_id NOT IN bin
+        FROM left_there
+        JOIN file_version AS v ON v.content_id = left_there.content_id AND v.removed_in_scan_id IS NOT NULL AND v.folder_id NOT IN there
         JOIN folder       AS f ON f.id = v.folder_id
         JOIN root         AS r ON r.id = f.root_id
         WHERE NOT EXISTS (
             SELECT 1 FROM file_version AS other
-            WHERE other.content_id = in_bin.content_id AND other.removed_in_scan_id IS NULL AND other.mtime_ns IS NOT NULL
-              AND other.folder_id NOT IN bin
+            WHERE other.content_id = left_there.content_id AND other.removed_in_scan_id IS NULL AND other.mtime_ns IS NOT NULL
+              AND other.folder_id NOT IN there
         )
-        GROUP BY in_bin.content_id
+        GROUP BY left_there.content_id
         ORDER BY r.name, f.path, v.name
         """,
-        {"in_bins": in_bins},
+        {"folder_ids": json.dumps(folder_ids)},
     )
     files = [
         Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"]))
@@ -284,7 +362,4 @@ def _contents_only_in_bins(db: sqlite3.Connection, root_names: Sequence[str]) ->
     ]
     if not files:
         return ""
-    return (
-        f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only left in a recycle bin, a snapshot or a cache, and can be gone tomorrow, "
-        f"e.g. {files[0].label}."
-    )
+    return f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only left {where}, e.g. {files[0].label}."

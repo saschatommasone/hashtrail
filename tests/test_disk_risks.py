@@ -5,6 +5,7 @@ import os
 import plistlib
 import random
 import subprocess
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -12,13 +13,21 @@ from typer.testing import CliRunner
 
 from hashtrail import mounted_disks
 from hashtrail.analysis import disk_risks
-from hashtrail.analysis.disk_risks import describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
+from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots
+from hashtrail.analysis.disk_risks import (
+    describe_risks,
+    doubts_about_risks,
+    doubts_about_same_disk,
+    files_only_on,
+    what_if_disks_die,
+)
+from hashtrail.catalog.roots import require_root
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
 from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name, volumes_not_mounted_on, volumes_on
 
-from helpers import scan_tree, sha256, unplug, write_files
+from helpers import let_days_pass, scan_tree, sha256, unplug, write_files
 
 MOUNTS = [
     ("/dev/disk3s1s1", "/", "apfs"),
@@ -240,6 +249,47 @@ def test_copy_on_the_same_disk_is_no_backup(db, tmp_path, on_disk):
     on_disk.update(photos="nas", copy="nas 2")
     assert losses(db) == {"nas 2": (0, 0), "nas": (0, 0), "disk of usb": (1, 1)}
     assert "one and the same machine under two names" in doubts_about_risks(db, what_if_disks_die(db))[0]
+
+
+def test_files_whose_only_backup_is_on_the_same_disk(db, tmp_path, on_disk):
+    """"Files without backup" counts a copy in any other root. But if that is on the same disk, it isn't good news."""
+    on_disk.update(photos="nas", copy="nas", music="nas")
+    scan(db, tmp_path, photos={"a": "aa", "b": "bbb", "c": "c", "empty": ""}, copy={"a": "aa", "c": "c"}, music={"x": "x"}, usb={"b": "bbb", "x": "x"})
+    photos = require_root(db, "photos")
+    assert files_without_copy_in_other_roots(db, photos) == []
+    [doubt] = doubts_about_same_disk(db, photos)
+    assert doubt.startswith("2 files of photos only have copies on the same machine (nas), in copy, music. If that breaks, both are gone.")
+    assert doubts_about_same_disk(db, photos, ["copy"])[0].startswith("2 files of photos only have copies on the same machine (nas), in copy. ")
+    assert doubts_about_same_disk(db, photos, ["usb"]) == []  # nas doesn't matter for this answer
+    assert doubts_about_same_disk(db, require_root(db, "usb")) == doubts_about_same_disk(db, require_root(db, "music")) == []
+    on_disk.update(photos="disk 1", copy="disk 1")
+    write_files(tmp_path / "usb", {"c": "c"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert doubts_about_same_disk(db, photos)[0].startswith("1 file of photos only has a copy on the same disk, in copy.")
+    write_files(tmp_path / "usb", {"a": "aa"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert doubts_about_same_disk(db, photos) == []
+
+
+def test_disks_that_nobody_has_scanned_for_a_long_time(db, tmp_path, on_disk):
+    """After two years in a drawer, nobody knows whether everything is still there."""
+    scan(db, tmp_path, a={"1": "1"}, b={"1": "1"})
+    let_days_pass(db, 800)
+    scan_tree(db, tmp_path / "b", "b")
+    risks = what_if_disks_die(db)
+    day = (datetime.now(timezone.utc) - timedelta(days=800)).astimezone().date().isoformat()
+    assert {risk.name: risk.last_scan[:10] == day for risk in risks} == {"disk of a": True, "disk of b": False}
+    assert describe_risks(risks).startswith("Whichever disk breaks")
+    assert doubts_about_risks(db, risks) == [
+        f"No scan has looked at all of this for a long time: a (last scan {day}). Nobody knows what is new, changed or gone there."
+    ]
+    # Of the roots on a disk, the one counts whose last scan was the longest time ago. A scan of a part is better than nothing.
+    on_disk.update(a="x", b="x")
+    assert [risk.last_scan[:10] for risk in what_if_disks_die(db)] == [day]
+    db.execute("UPDATE scan SET subtree = 'part' WHERE root_id = (SELECT id FROM root WHERE name = 'a')")
+    assert [risk.last_scan[:10] for risk in what_if_disks_die(db)] == [day]
+    db.execute("UPDATE scan SET status = 'cancelled' WHERE root_id = (SELECT id FROM root WHERE name = 'a')")
+    assert [risk.last_scan for risk in what_if_disks_die(db)] == [None]
 
 
 def test_what_does_not_count_as_a_copy(db, tmp_path, on_disk):

@@ -12,7 +12,7 @@ first to be up to date. What the catalog can't know is in blind_spots.py: tell t
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -48,7 +48,12 @@ class LostContent:
 
 @about_one_moment
 def files_without_copy_in_other_roots(
-    db: sqlite3.Connection, root: Root, other_roots: Sequence[str] = (), min_size: int = 1, only_real_copies: bool = False
+    db: sqlite3.Connection,
+    root: Root,
+    other_roots: Sequence[str] = (),
+    min_size: int = 1,
+    only_real_copies: bool = False,
+    without_folders: Collection[int] = (),
 ) -> list[FileInfo]:
     """Current files of `root` whose content exists in no other root, the biggest first.
 
@@ -56,6 +61,7 @@ def files_without_copy_in_other_roots(
     min_size          ignore smaller files; the default of 1 ignores empty files
     only_real_copies  not those that are only known from an imported list, and not what is probably the same file, reached in another
                       way. If no roots are named, these never count
+    without_folders   copies in these folders (their ids) don't count
 
     Which files count as copies is described in coverage.py.
     """
@@ -74,7 +80,7 @@ def files_without_copy_in_other_roots(
     counted_ids = [other.id for other in counted_roots if other.id != root.id and not is_gone(other)]
     root_filter, root_params = named_list("counted", counted_ids)
     root_params["unreadable"] = json.dumps(list(unreadable_version_ids(db)))
-    root_params["in_bins"] = json.dumps(folders_in_bins(db, counted_roots))
+    root_params["not_in"] = json.dumps([*folders_in_bins(db, counted_roots), *without_folders])
     if condition:
         root_params["on_other_disks"] = json.dumps([other.id for other in counted_roots if is_on_another_disk(other, root)])
     rows = db.execute(
@@ -94,7 +100,7 @@ def files_without_copy_in_other_roots(
                 AND copy.removed_in_scan_id IS NULL
                 AND copy_folder.root_id IN ({root_filter})
                 AND copy.id NOT IN (SELECT value FROM json_each(:unreadable))
-                AND copy.folder_id NOT IN (SELECT value FROM json_each(:in_bins))
+                AND copy.folder_id NOT IN (SELECT value FROM json_each(:not_in))
                 {condition}
           )
         ORDER BY c.size DESC, f.path, v.name

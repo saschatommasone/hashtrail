@@ -115,12 +115,20 @@ def last_scan_of(path: str, scans: Sequence[CompleteScan]) -> CompleteScan | Non
     return next((scan for scan in scans if is_within(path, scan.subtree)), None)
 
 
+def last_scans_of_parts(scans: Sequence[CompleteScan]) -> list[CompleteScan]:
+    """Only the most recent scan of each part of a root, the most recent first. For `last_scan_of`, the others don't matter."""
+    last_ones: dict[str, CompleteScan] = {}
+    for scan in scans:
+        last_ones.setdefault(scan.subtree, scan)
+    return list(last_ones.values())
+
+
 def last_verify_of_root(db: sqlite3.Connection, root_id: int) -> str | None:
     """When all files of a root were last read again, also if that was done one folder after the other: when the first of these verifies began.
 
     None if some of them never were.
     """
-    verifies = [scan for scan in complete_scans(db, root_id) if scan.is_verify]
+    verifies = last_scans_of_parts([scan for scan in complete_scans(db, root_id) if scan.is_verify])
     if not verifies or verifies[0].subtree == "":
         return verifies[0].started_at if verifies else None
     folders = db.execute(

@@ -13,12 +13,13 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hashtrail.analysis.backup_checks import folders_in_bins
-from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_unknown_files
+from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
+from hashtrail.analysis.blind_spots import doubts_about_old_scans, doubts_about_places, doubts_about_unknown_files
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
 from hashtrail.catalog.roots import Root, current_host, is_connected, is_gone, list_roots
+from hashtrail.catalog.scans import last_scan_of_whole_root, latest_scan_start
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name
@@ -38,6 +39,7 @@ class DiskRisk:
     only_here_bytes: int
     is_machine: bool = False
     note: str = ""  # what the user has written about its roots
+    last_scan: str | None = None  # of its roots, the one whose last scan was the longest time ago. None if one was never scanned to the end
 
     @property
     def state(self) -> str:
@@ -81,6 +83,7 @@ def what_if_disks_die(db: sqlite3.Connection) -> list[DiskRisk]:
                 row["bytes"] if row else 0,
                 disk.is_machine,
                 "; ".join(dict.fromkeys(root.note for root in roots if root.note)),
+                _oldest_scan(db, roots),
             )
         )
     return sorted(risks, key=lambda risk: (-risk.only_here_bytes, -risk.only_here, risk.name))
@@ -109,6 +112,25 @@ def files_only_on(db: sqlite3.Connection, disk_name: str, limit: int = 0) -> lis
     return [FileInfo(Location(roots[row["root_id"]].name, roots[row["root_id"]].path, join(row["folder"], row["name"])), row["size"]) for row in rows]
 
 
+@about_one_moment
+def doubts_about_same_disk(db: sqlite3.Connection, root: Root, other_roots: Sequence[str] = ()) -> list[str]:
+    """`files_without_copy_in_other_roots` (with the same arguments) counts a copy in any other root, even if both are on one disk."""
+    disk, on_it = next(((disk, roots) for disk, roots in disks_with_roots(db) if root in roots), (None, []))
+    neighbours = {other.id: other.name for other in on_it if other != root and (not other_roots or other.name in other_roots)}
+    if disk is None or not neighbours:
+        return []
+    rows = db.execute("SELECT id FROM folder WHERE root_id IN (SELECT value FROM json_each(?))", (json.dumps(list(neighbours)),))
+    elsewhere = files_without_copy_in_other_roots(db, root, other_roots, without_folders=[folder_id for (folder_id,) in rows])
+    count = len(elsewhere) - len(files_without_copy_in_other_roots(db, root, other_roots))
+    if not count:
+        return []
+    where = f"machine ({disk.name})" if disk.is_machine else "disk"
+    return [
+        f"{plural(count, 'file')} of {root.name} only {'has a copy' if count == 1 else 'have copies'} on the same {where}, in {', '.join(neighbours.values())}. "
+        "If that breaks, both are gone. “If a disk dies” (hashtrail disks) doesn't count such copies."
+    ]
+
+
 def number_of(disks: Sequence[tuple[DiskBehind, Sequence[Root]]], disk_name: str) -> int:
     """Which one of these disks has this name? An unknown name is an error."""
     number = next((number for number, (disk, _) in enumerate(disks) if disk.name == disk_name), None)
@@ -130,11 +152,21 @@ def describe_risks(risks: Sequence[DiskRisk]) -> str:
     return f"{plural(len(at_risk), 'disk holds', 'disks hold')} something that exists nowhere else. The most is on {at_risk[0].name}: {at_risk[0].loss}."
 
 
+def _oldest_scan(db: sqlite3.Connection, roots: Sequence[Root]) -> str | None:
+    """When the roots were last scanned: all of them, or if that has never happened, a part. The oldest of these moments, and None if one never was."""
+    moments = []
+    for root in roots:
+        scan = last_scan_of_whole_root(db, root.id, only_complete=True)
+        moments.append(scan["started_at"] if scan else latest_scan_start(db, root.id, only_complete=True))
+    return min(moments, default=None) if None not in moments else None
+
+
 def doubts_about_risks(db: sqlite3.Connection, risks: Sequence[DiskRisk], disk_name: str = "") -> list[str]:
     """Why the disks may be other ones than it seems, and which files aren't counted. `disk_name`: only what matters for the answer about this disk."""
     names = next((risk.roots for risk in risks if risk.name == disk_name), ())
     # What is only in the cloud isn't on the disk, so it isn't gone with it.
-    return _doubts_about_disks(risks) + doubts_about_places(db) + doubts_about_unknown_files(db, names, also_in_cloud=False)
+    in_catalog = doubts_about_places(db) + doubts_about_old_scans(db)
+    return _doubts_about_disks(risks) + in_catalog + doubts_about_unknown_files(db, names, also_in_cloud=False)
 
 
 def _doubts_about_disks(risks: Sequence[DiskRisk]) -> list[str]:

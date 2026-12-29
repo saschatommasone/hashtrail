@@ -161,6 +161,17 @@ def test_covered_unique_and_lost(tmp_path):
     files = json.loads(run_cli(catalog, "unique", "data", "-f", "json").stdout)
     assert {file["location"] for file in files} == {"data:old/a.txt", "data:new/a.txt", "data:old/only.txt"}
 
+    write_files(tmp_path / "copy", {"1.txt": "alpha", "2.txt": "only"})
+    run_cli(catalog, "scan", tmp_path / "copy")
+    answers = {
+        (): "All files of data also exist in another root.",
+        ("--other", "copy"): "All files of data also exist in copy.",
+        ("--min-size", "5"): "All files with at least 5 B of data also exist in another root.",  # nobody has asked about the smaller ones
+    }
+    for options, answer in answers.items():
+        assert answer in run_cli(catalog, "unique", "data", *options).stdout
+    run_cli(catalog, "forget", "copy", "--yes")
+
     (folder / "old/only.txt").unlink()
     run_cli(catalog, "scan", str(folder))
     [lost] = json.loads(run_cli(catalog, "lost", "-f", "json").stdout)
