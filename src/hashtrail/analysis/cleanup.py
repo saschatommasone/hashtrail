@@ -27,6 +27,7 @@ from pathlib import Path, PurePath
 
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.locations import FileInfo, Location
+from hashtrail.analysis.synced_folders import SyncedFolders
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import current_file_count_by_folder
 from hashtrail.catalog.lookalikes import find_lookalike_roots
@@ -274,7 +275,7 @@ class _Finder:
     backups: list[str] = field(default_factory=list)  # roots with copies that don't count, because they are backups
 
     def __post_init__(self):
-        self._disk = DiskCheck(self.db, checked_folder=None)
+        self._disk, self._synced_folders = DiskCheck(self.db, checked_folder=None), SyncedFolders(self.db)
         self._roots = {root.id: root for root in list_roots(self.db)}
         self._connected = {root.id for root in self._roots.values() if is_connected(root)}
         self._lookalikes = set(find_lookalike_roots(self.db, self.root))
@@ -356,6 +357,8 @@ class _Finder:
                 why_not = f"{other.root.name} looks like the same folder, reached in another way"
             elif self._disk.could_be_one_file(file.location, other.location):
                 why_not = f"it is the same file as {other.location.label}, not a copy"
+            elif cloud := self._synced_folders.cloud_of_both(file.location, other.location):
+                why_not = f"the copy {other.location.label} is in the same place of {cloud}, so it may be deleted there, too"
             else:
                 return other, ""
         return None, why_not

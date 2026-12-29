@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_same_folders
 from hashtrail.analysis.disk_check import Copy, DiskCheck, details_of
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.synced_folders import SyncedFolders
 from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import is_connected, is_gone, list_roots
@@ -41,6 +42,7 @@ class FileVersion:
 THERE = "there"  # it was seen there just now
 IN_BIN = "there, but in a recycle bin or the like"  # or in a snapshot or a cache: it can be gone tomorrow
 MAYBE_CHANGED = "there, but maybe changed"  # it was touched since hashtrail has read it, and is too big to read it now (see touched_files.py)
+IN_SAME_CLOUD = "there, but maybe kept the same by a cloud"  # e.g. by Dropbox, on another computer: deleted in one place, it is gone in both
 SAME_FILE = "the same file"  # as in another one of these places, only reached in another way, e.g. through a link: no copy
 LAST_SEEN = "there at the last scan"  # its disk isn't connected, or it is on another machine
 IN_MANIFEST = "in a manifest"  # no scan has ever seen it there, only an imported list says so
@@ -137,7 +139,9 @@ def sightings_of_content(
         note = (root.note or "") if state == LAST_SEEN else ""
         sightings.append(Sighting(location, state, row["added_at"], row["removed_at"], note))
     same_files = places.find_same_files(sighting.location for sighting in sightings if sighting.state in (THERE, IN_BIN))
-    return [replace(sighting, state=SAME_FILE) if sighting.location in same_files else sighting for sighting in sightings]
+    sightings = [replace(sighting, state=SAME_FILE) if sighting.location in same_files else sighting for sighting in sightings]
+    in_same_cloud = SyncedFolders(db).kept_the_same(sighting.location for sighting in sightings if sighting.state == THERE)
+    return [replace(sighting, state=IN_SAME_CLOUD) if sighting.location in in_same_cloud else sighting for sighting in sightings]
 
 
 def doubts_about_sightings(db: sqlite3.Connection, sightings: Sequence[Sighting]) -> list[str]:
@@ -187,6 +191,7 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
         for state, remark in (
             (IN_BIN, "in a recycle bin, a snapshot or a cache"),
             (MAYBE_CHANGED, "maybe changed since it was read, although the date is the same"),
+            (IN_SAME_CLOUD, "in the same place of a cloud, so if you delete one, the others may be gone, too"),
             (LAST_SEEN, "only according to the last scan"),
             (IN_MANIFEST, "only according to an imported manifest"),
             (IN_CLOUD, "only in the cloud"),
@@ -209,6 +214,8 @@ def describe_copies(db: sqlite3.Connection, sha256: bytes) -> str:
     copies = []
     for sighting in sightings_of_content(db, sha256):
         if sighting.state == THERE:
+            copies.append(sighting.location.label)
+        elif sighting.state == IN_SAME_CLOUD:  # nobody wants to delete anything here
             copies.append(sighting.location.label)
         elif sighting.state in (IN_BIN, MAYBE_CHANGED, LAST_SEEN, IN_MANIFEST, IN_CLOUD):
             copies.append(f"{sighting.location.label} ({sighting.state})")

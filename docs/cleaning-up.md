@@ -31,6 +31,7 @@ folders only know what the last scans have found. For each place, the answer say
 - "gone or changed" since the last scan, or "can't be read".
 - "there, but maybe changed": it was touched since hashtrail has read it, and is too big to read it now.
 - "there, but in a recycle bin or the like": it can be gone tomorrow.
+- "there, but maybe kept the same by a cloud": it is in the same place of e.g. Dropbox on another computer. If you delete one of the two, the other one may be deleted, too.
 - "only in the cloud", and not on this Mac.
 - "in a manifest": only an imported list says so.
 - "gone": it was there once, but a scan has already recorded that it isn't anymore.
@@ -166,6 +167,11 @@ Two folders with the same files are copies of each other. So the answer is good 
 folder the copies are. **Delete only one folder, and check the next one after that.** The window remembers for which folders the answer was good, until you quit hashtrail. If the
 next one only has copies in there, the answer is "Either … can go or …, but not both". On the command line, each answer stands alone.
 
+**Dropbox, iCloud Drive and other clouds** keep a folder the same on several computers. What you delete on one of them is deleted on the others, too, some seconds later. So if the
+only copy of a file is in the same place of the same cloud on another computer, the answer is "… also exists somewhere else, but maybe not for long!". hashtrail recognises such
+folders only by their usual names (Dropbox, OneDrive, Google Drive, Nextcloud, Synology Drive and so on). It doesn't know that Syncthing keeps a folder the same, or that iCloud does
+that with "Desktop" and "Documents": then remember it yourself.
+
 Hard links do count: if one of the names is deleted, the content stays under the other one. So do the files of a cloned disk, as long as
 both disks are connected (otherwise they can't be told apart).
 
@@ -177,6 +183,7 @@ The window shows it in color, the command line also by its [exit code](command-l
 |---|---|
 | "Everything in … also exists somewhere else." (green) | The folder and all copies were looked at just now. |
 | "Either … can go or …, but not both", or "Delete only one of these: …" (not green) | The only copies are in a folder that you have checked before, and that could go as well. |
+| "… also exists somewhere else, but maybe not for long!" (not green) | The only copies are in the same place of the same cloud on another computer, e.g. in Dropbox. |
 | "According to the last scans, …" (not green) | Some copies can't be looked at right now: their disk isn't connected, or they are on another machine. They may be gone. If the disk only has another name now, they may even be the files you are about to delete; the answer mentions that. |
 | "Don't delete …" (red) | Some files have no copy, are new or changed since the last scan, can't be read, or are skipped because of your own patterns. (The usual clutter such as thumbnails and `.DS_Store` is not reported.) Or the folder can't be looked at right now, and no scan has ever seen all of it. |
 

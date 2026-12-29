@@ -23,6 +23,8 @@ folders because of this answer, so it is careful:
   and a copy only counts if it is still there, with the same size, modification time and inode.
   It must not lie in the folder itself, reached in another way: when a folder is moved to
   another disk, a symbolic link is often left in its old place.
+- A file in the same place of the same cloud on another computer may be deleted there as soon as it is deleted here
+  (see synced_folders.py). If there is no other copy, the answer isn't good.
 - Files that were touched after hashtrail has read them are read once more, in the folder and among the copies, because a few
   programs change a file and keep its date (see touched_files.py).
 - One file that the catalog has under two names isn't its own copy. That happens if it was
@@ -43,6 +45,7 @@ from hashtrail.analysis.blind_spots import is_long_ago, skipped_patterns
 from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
+from hashtrail.analysis.synced_folders import SyncedFolders
 from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment, catalog_file
 from hashtrail.catalog.files import CatalogFile, current_files_by_folder, current_files_in_folder, find_folder_id
@@ -104,6 +107,8 @@ class CoverageReport:
     maybe_same_disk: list[str] = field(default_factory=list)
     # Files that may have another content now, although their date is the same, and that were too big to read them: a sentence for each root.
     maybe_changed: list[str] = field(default_factory=list)
+    # Copies that a cloud may delete as soon as the user deletes this folder: a sentence for each root.
+    maybe_synced: list[str] = field(default_factory=list)
     # Copies that are probably none, but count, because the user has named their root: how many, and why (one sentence for each reason).
     doubtful_count: int = 0
     only_because_named: list[str] = field(default_factory=list)
@@ -148,7 +153,7 @@ class CoverageReport:
     def was_checked_completely(self) -> bool:
         """True if the folder and all copies were looked at just now, not only in the catalog, and are certainly copies."""
         was_seen = self.checked_now and all(place.checked_now for place in self.copy_places)
-        return was_seen and not self.only_because_named and not self.maybe_changed and not self.either_or
+        return was_seen and not (self.only_because_named or self.maybe_changed or self.maybe_synced or self.either_or)
 
     @property
     def tone(self) -> str:
@@ -187,6 +192,8 @@ class CoverageReport:
             return f"Everything in {folder} is also in {names}, but {which} probably no real {'copy' if self.doubtful_count == 1 else 'copies'}!"
         if self.either_or:
             return describe_either_or(self.folder.label, self.either_or, self.either_or_count)
+        if self.maybe_synced:
+            return f"Everything in {folder} also exists somewhere else, but maybe not for long!"
         if self.was_checked_completely:
             return f"Everything in {folder} also exists somewhere else."
         return f"According to the last scans, everything in {folder} also exists somewhere else."
@@ -214,7 +221,7 @@ class CoverageReport:
     @property
     def doubts(self) -> list[str]:
         """What nobody can say, or only the user."""
-        remarks = list(self.maybe_changed)
+        remarks = [*self.maybe_synced, *self.maybe_changed]
         not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now and not place.is_imported]
         if not_seen_now and not self.catalog_only:
             remarks.append(
@@ -379,7 +386,7 @@ def _find_copies(
     report.copy_places = [copy_finder.describe_place(copies) for copies in copies_by_place.values()]
     report.copy_places.sort(key=lambda place: -place.file_count)
     report.maybe_same_disk = sorted(copy_finder.maybe_same_disk)
-    report.maybe_changed = copy_finder.touched.describe()
+    report.maybe_changed, report.maybe_synced = copy_finder.touched.describe(), copy_finder.describe_synced_copies()
     report.either_or_count, report.either_or = copy_finder.either_or_count, sorted(copy_finder.either_or)
     report.doubtful_count, report.only_because_named = copy_finder.doubtful_count, copy_finder.describe_doubtful_copies()
 
@@ -482,6 +489,8 @@ class _CopyFinder:
         could_go: Sequence[Location] = (),
     ):
         """`contents`: what is in the folder, if it isn't in the catalog."""
+        self._synced_folders = SyncedFolders(db)
+        self._synced: Counter[tuple[str, str]] = Counter()  # (root, cloud): files that only have a copy in the same place of that cloud
         self._could_go = could_go
         self.either_or_count, self.either_or = 0, set[str]()  # see CoverageReport
         self._db, self.touched = db, touched
@@ -505,7 +514,7 @@ class _CopyFinder:
 
     def find_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
         """A copy of the file (which is at `where`) that can be relied on. If there is none: None, and why (if known)."""
-        why_not, doubtful = "", None
+        why_not, doubtful, synced = "", None, None
         # Prefer copies that stay, and those that can be looked at right now.
         copies = self._copies.get(file.content_id, [])
         for copy in sorted(copies, key=lambda copy: (self._folder_that_could_go(copy) != "", copy.root.name not in self._connected)):
@@ -515,11 +524,18 @@ class _CopyFinder:
             if doubt:
                 doubtful = doubtful or (copy, doubt)
                 continue
+            if cloud := self._synced_folders.cloud_of_both(where, copy.location):
+                synced = synced or (copy, cloud)
+                continue
             if self._could_be_the_same_disk(file, where, copy):
                 self.maybe_same_disk.add(copy.root.name)
             if self._folder_that_could_go(copy):  # so there is none in another place
                 self.either_or_count += 1
                 self.either_or.update(filter(None, map(self._folder_that_could_go, copies)))
+            return copy, ""
+        if synced is not None:
+            copy, cloud = synced
+            self._synced[copy.root.name, cloud] += 1
             return copy, ""
         if doubtful is None:
             return None, why_not
@@ -551,6 +567,14 @@ class _CopyFinder:
                 what = f"{plural(count, 'file')} in {name} {'is probably the same one' if one else 'are probably the same ones'}, reached in another way, and no {'copy' if one else 'copies'}."
             sentences.append(f"{what} That only counts because you have named {name}.")
         return sentences
+
+    def describe_synced_copies(self) -> list[str]:
+        """What to say about copies that a cloud may delete together with the files."""
+        return [
+            f"{plural(count, 'file')} in {name} {'is' if count == 1 else 'are'} in the same place of {cloud}. If it keeps both folders the same, it deletes there what you "
+            f"delete here. Then {'this is no copy' if count == 1 else 'these are no copies'}: first make a real one, outside of {cloud}."
+            for (name, cloud), count in self._synced.items()
+        ]
 
     def is_not_really_empty(self, where: Location) -> bool:
         """True if a file of the folder seems to be empty, but isn't. That can only be seen on the disk."""
