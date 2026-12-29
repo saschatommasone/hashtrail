@@ -182,6 +182,7 @@ belong together, and so do all shares and SSH folders of one NAS: a copy on the 
 - hashtrail asks the system which volumes are on the same disk. If a disk isn't connected, it only knows its name. And a NAS with two names, e.g. `nas` and its
   IP address, counts as two machines. The answer says so if that is possible.
 - Only what was scanned is counted. hashtrail doesn't know about other folders on these disks.
+- What is in a disk image (`.dmg`, `.sparsebundle`) belongs to the disk that the image is on, and so do the backups of Time Machine.
 - The disks inside of a NAS count as one. Whether it survives if one of them breaks depends on how it was set up.
 
 <picture>

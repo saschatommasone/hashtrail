@@ -9,7 +9,6 @@ import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from urllib.parse import urlsplit
 
 from hashtrail.remote.helper import PLACES_OF_DISKS
 
@@ -86,17 +85,25 @@ def disk_behind(folder: Path, is_there: bool) -> DiskBehind:
 
     Several volumes of one disk belong together, and so do all shares of a NAS. `is_there`: the folder can be looked at right now.
     If not, only its path tells, e.g. "/Volumes/usb/Photos": then its disk may be the same as another one, and nobody knows.
+    A disk image is a file, so what is in it is on the disk where this file is.
     """
     place_in_name = _place_of_removable_disk(folder)
     mounts = _mounts()
     real_folder = Path(os.path.realpath(folder)) if is_there else folder
-    around = [mount for mount in mounts if real_folder.is_relative_to(mount[1])]
-    source, place, kind = max(around, key=lambda mount: len(Path(mount[1]).parts), default=("", "", ""))
+    source, place, kind = _mount_around(real_folder, mounts)
     if place_in_name is not None and not is_there and not Path(place).is_relative_to(place_in_name):
         return DiskBehind(f"volume:{place_in_name}", place_in_name.name)
     if not place:
         number = number_of_disk(str(folder)) if is_there else None
         return DiskBehind(f"path:{folder}" if number is None else f"number:{number}", folder.name or str(folder))
+    image = _image_file(source)
+    if image is not None:
+        is_there = True  # its volume is mounted
+        for _ in range(5):  # an image can be in an image
+            source, place, kind = _mount_around(image, mounts)
+            image = _image_file(source)
+            if image is None:
+                break
     if kind in NETWORK_FILE_SYSTEMS:
         host = machine_name(source)
         return DiskBehind(f"machine:{host}", host, is_machine=True)
@@ -108,6 +115,12 @@ def disk_behind(folder: Path, is_there: bool) -> DiskBehind:
     return DiskBehind(f"disk:{disk}", Path(place).name)
 
 
+def _mount_around(folder: Path, mounts: list[tuple[str, str, str]]) -> tuple[str, str, str]:
+    """The innermost mounted disk that a folder is on, see `_mounts`. Empty texts if there is none."""
+    around = [mount for mount in mounts if folder.is_relative_to(mount[1])]
+    return max(around, key=lambda mount: len(Path(mount[1]).parts), default=("", "", ""))
+
+
 def volumes_on(disk: DiskBehind) -> list[Path]:
     """Where the volumes of a disk are mounted, or the shares of another machine, as far as they are connected right now."""
     places = [Path(place) for _, place, kind in _mounts() if kind in LOCAL_FILE_SYSTEMS | NETWORK_FILE_SYSTEMS]
@@ -117,7 +130,7 @@ def volumes_on(disk: DiskBehind) -> list[Path]:
 def machine_name(address: str) -> str:
     """The name of the machine in the address of a share, or in ssh://USER@HOST:PORT. One machine can have several names, though."""
     if "//" in address:
-        host = urlsplit(address if "://" in address else f"smb:{address}").netloc.rpartition("@")[2]
+        host = address.partition("//")[2].partition("/")[0].rpartition("@")[2]
         host = host[: host.index("]") + 1] if host.startswith("[") and "]" in host else host.partition(":")[0]
     else:  # nas:/volume1/photos
         host = address.partition(":")[0].rpartition("@")[2]
@@ -135,6 +148,8 @@ def _place_of_removable_disk(folder: Path) -> Path | None:
 
 def _physical_disk(device: str) -> str:
     """The disk that a device belongs to: "/dev/disk4s2" -> "disk4". Two volumes on it break together."""
+    if "@/dev/" in device:  # a state that Time Machine has saved: com.apple.TimeMachine.2026-12-24-120000.backup@/dev/disk4s2
+        device = device.rpartition("@")[2]
     if not device.startswith("/dev/"):
         return device.partition("/")[0] or device  # e.g. the name of a ZFS pool
     if sys.platform == "darwin":
@@ -148,6 +163,38 @@ def _physical_disk(device: str) -> str:
         name = below[0]
     place = Path(os.path.realpath(_LINUX_DEVICES / name))
     return place.parent.name if (place / "partition").exists() else name
+
+
+def _image_file(device: str) -> Path | None:
+    """If this device isn't a disk, but the content of a disk image: the file of the image."""
+    if "/dev/" not in device:
+        return None
+    disk = _physical_disk(device)
+    if sys.platform == "darwin":
+        return _files_of_images().get(disk)
+    try:
+        return Path((_LINUX_DEVICES / disk / "loop/backing_file").read_text(errors="surrogateescape").rstrip("\n"))
+    except (OSError, ValueError):
+        return None
+
+
+def _files_of_images() -> dict[str, Path]:
+    """The disk images that are open on a Mac right now, e.g. {"disk8": Path("/Users/me/Backup.sparsebundle")}."""
+    return _ask_hdiutil(int(time.monotonic() // 60))
+
+
+@lru_cache(maxsize=1)
+def _ask_hdiutil(minute: int) -> dict[str, Path]:
+    """`minute`: the answer is remembered for a minute."""
+    try:
+        output = subprocess.run(["hdiutil", "info", "-plist"], capture_output=True, timeout=10, check=True).stdout
+        images = plistlib.loads(output)["images"]
+        return {
+            re.sub(r"^/dev/(disk\d+).*", r"\1", part["dev-entry"]): Path(image["image-path"])
+            for image in images for part in image["system-entities"] if "dev-entry" in part
+        }  # fmt: skip
+    except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, KeyError, ValueError):
+        return {}
 
 
 def _physical_disks_of_containers() -> dict[str, str]:

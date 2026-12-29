@@ -30,14 +30,27 @@ MOUNTS = [
     ("//me@NAS._smb._tcp.local/photos", "/Volumes/photos", "smbfs"),
     ("//me@nas.local/music", "/Volumes/music", "smbfs"),
     ("other:/export", "/Volumes/nfs", "nfs"),
+    ("com.apple.TimeMachine.2026-12-24-120000.backup@/dev/disk5s2", "/Volumes/.timemachine/1/2026-12-24-120000.backup", "apfs"),
+    ("com.apple.TimeMachine.2026-12-24-120000.local@/dev/disk3s5", "/Volumes/com.apple.TimeMachine.localsnapshots/today", "apfs"),
+    ("/dev/disk8s1", "/Volumes/image on usb", "hfs"),
+    ("/dev/disk10s1", "/Volumes/image on the nas", "apfs"),
+    ("/dev/disk12s1", "/Volumes/image in an image", "hfs"),
+    ("/dev/disk14s1", "/Volumes/image on this computer", "hfs"),
 ]
+IMAGES = {
+    "disk8": Path("/Volumes/usb/old/all.dmg"),
+    "disk9": Path("/Volumes/photos/all.sparsebundle"),
+    "disk12": Path("/Volumes/image on usb/inner.dmg"),
+    "disk14": Path("/Users/me/x.dmg"),
+}
 
 
 @pytest.fixture
 def mounts(monkeypatch):
     monkeypatch.setattr(mounted_disks, "_ask_for_disks", lambda: MOUNTS)
     monkeypatch.setattr(mounted_disks, "SECONDS_TO_REMEMBER", 0)
-    monkeypatch.setattr(mounted_disks, "_physical_disks_of_containers", lambda: {"disk3": "disk0", "disk5": "disk4"})
+    monkeypatch.setattr(mounted_disks, "_physical_disks_of_containers", lambda: {"disk3": "disk0", "disk5": "disk4", "disk10": "disk9"})
+    monkeypatch.setattr(mounted_disks, "_files_of_images", lambda: IMAGES)
     monkeypatch.setattr(mounted_disks.sys, "platform", "darwin")
     monkeypatch.setattr(os.path, "realpath", str)
 
@@ -57,15 +70,34 @@ def test_which_folders_are_on_one_disk(mounts):
     assert key("/data/mounted here/x", False) == "path:/data/mounted here/x"  # not on this computer: else, it would be there
 
 
+def test_volumes_that_only_look_like_disks(mounts):
+    """What Time Machine has saved, and what is in a disk image, is gone together with the disk that it is on."""
+
+    def disk(folder: str, is_there: bool = True) -> DiskBehind:
+        return disk_behind(Path(folder), is_there)
+
+    assert disk("/Volumes/.timemachine/1/2026-12-24-120000.backup/x").key == disk("/Volumes/usb").key
+    assert disk("/Volumes/com.apple.TimeMachine.localsnapshots/today/x").is_this_computer
+    for folder in ("/Volumes/image on usb/x", "/Volumes/image in an image/x"):
+        assert disk(folder) == disk("/Volumes/usb") and disk(folder, is_there=False) == disk("/Volumes/usb")
+    assert disk("/Volumes/image on the nas/x") == disk("/Volumes/photos")
+    assert disk("/Volumes/image on this computer/x") == disk("/Volumes/image on this computer/gone", False) == disk("/Users/me")
+
+
 def test_volumes_on_one_disk(mounts):
-    assert volumes_on(disk_behind(Path("/Volumes/usb"), True)) == [Path("/Volumes/second part"), Path("/Volumes/usb"), Path("/Volumes/usb too")]
-    assert volumes_on(disk_behind(Path("/Volumes/music"), True)) == [Path("/Volumes/music"), Path("/Volumes/photos")]
+    names = ["second part", "usb", "usb too"]
+    images = ["image in an image", "image on usb"]
+    saved = Path("/Volumes/.timemachine/1/2026-12-24-120000.backup")
+    assert volumes_on(disk_behind(Path("/Volumes/usb"), True)) == [saved, *(Path("/Volumes") / name for name in [*images, *names])]
+    assert volumes_on(disk_behind(Path("/Volumes/music"), True)) == [Path(f"/Volumes/{name}") for name in ("image on the nas", "music", "photos")]
 
 
 def test_names_of_machines():
     addresses = ["//me@NAS._smb._tcp.local/photos", "//nas.local/x", "nas:/volume1", "ssh://me@nas:22", "me@nas:/x", "smb://NAS/x"]
     assert {machine_name(address) for address in addresses} == {"nas"}
     assert machine_name("ssh://[fe80::1]:22") == "[fe80::1]" and machine_name("//DOMAIN;me@10.0.0.9/x") == "10.0.0.9"
+    for odd in ("", "//", "//me@[bad/x", "ssh://[]", "//%20]x//", ":", "@", "ssh://nas[me@]"):  # nobody can know what is mounted somewhere
+        assert isinstance(machine_name(odd), str)
 
 
 def test_answer_of_diskutil(monkeypatch):
@@ -76,7 +108,16 @@ def test_answer_of_diskutil(monkeypatch):
     monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps({"AllDisksAndPartitions": disks})))
     assert mounted_disks._ask_diskutil(-1) == {"disk3": "disk0"}
     monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=b"Unable to run"))
-    assert mounted_disks._ask_diskutil(-2) == {}
+    assert mounted_disks._ask_diskutil(-2) == {} == mounted_disks._ask_hdiutil(-2)
+
+
+def test_disk_images_of_a_mac(monkeypatch):
+    images = [
+        {"image-path": "/Users/me/x.dmg", "system-entities": [{"dev-entry": "/dev/disk8"}, {"dev-entry": "/dev/disk8s1", "mount-point": "/Volumes/x"}]},
+        {"image-path": "/Volumes/usb/y.sparsebundle", "system-entities": [{"content-hint": "nothing"}, {"dev-entry": "/dev/disk10s2"}]},
+    ]
+    monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps({"images": images})))
+    assert mounted_disks._ask_hdiutil(-3) == {"disk8": Path("/Users/me/x.dmg"), "disk10": Path("/Volumes/usb/y.sparsebundle")}
 
 
 def test_disks_of_linux(monkeypatch, tmp_path):
@@ -91,6 +132,14 @@ def test_disks_of_linux(monkeypatch, tmp_path):
     (devices / "dm-0/slaves/sda2").symlink_to(devices / "sda/sda2")
     monkeypatch.setattr(mounted_disks, "_LINUX_DEVICES", tmp_path / "class")
     monkeypatch.setattr(mounted_disks.sys, "platform", "linux")
+    (devices / "loop0/loop0p1").mkdir(parents=True)
+    (devices / "loop0/loop0p1/partition").write_text("1")
+    (devices / "loop0/loop").mkdir()
+    (devices / "loop0/loop/backing_file").write_text("/mnt/usb/all of it.img\n")
+    for place in ("loop0", "loop0/loop0p1"):
+        (tmp_path / "class" / place.split("/")[-1]).symlink_to(devices / place)
+    assert mounted_disks._image_file("/dev/loop0p1") == mounted_disks._image_file("/dev/loop0") == Path("/mnt/usb/all of it.img")
+    assert mounted_disks._image_file("/dev/sda1") is mounted_disks._image_file("tank/photos") is mounted_disks._image_file("//me@nas/x") is None
     names = {device: mounted_disks._physical_disk(device) for device in ("/dev/sda1", "/dev/dm-0", "/dev/nvme0n1p1", "/dev/sda", "tank/photos")}
     assert names == {"/dev/sda1": "sda", "/dev/dm-0": "sda", "/dev/nvme0n1p1": "nvme0n1", "/dev/sda": "sda", "tank/photos": "tank"}
 
