@@ -46,10 +46,13 @@ class TouchedFiles:
         self._verifies: dict[int, list[CompleteScan]] = {}  # root -> its verifies
         self.not_read: dict[str, tuple[int, int, str]] = {}  # root -> how many files were too big to read them, their size, and an example
 
-    def is_touched(self, root_id: int, folder: str, version_id: int, scan_id: int, size: int, touched_ns: int) -> bool:
+    def is_touched(
+        self, root_id: int, folder: str, version_id: int, scan_id: int, size: int, touched_ns: int, was_not_readable: bool = False
+    ) -> bool:
         """Was this file touched after hashtrail has read it the last time?
 
         `folder`: where it is in the root. `scan_id`: the scan that has found it there. `touched_ns`: what the disk says, 0 if it doesn't know.
+        `was_not_readable`: the last scan couldn't read it. So the last verify hasn't read it either, although it has got to its end.
         """
         if not 0 < touched_ns < self._now:  # if the clock of a disk is wrong, it says nothing
             return False
@@ -57,7 +60,7 @@ class TouchedFiles:
             self._started |= dict(self._db.execute("SELECT id, started_at FROM scan WHERE root_id = ?", (root_id,)).fetchall())
             self._verifies[root_id] = last_scans_of_parts([scan for scan in complete_scans(self._db, root_id) if scan.is_verify])
         last_verify = last_scan_of(folder, self._verifies[root_id])
-        if last_verify and not _is_later(touched_ns, last_verify.started_at):
+        if last_verify and not was_not_readable and not _is_later(touched_ns, last_verify.started_at):
             return False
         if _is_later(touched_ns, self._started[scan_id]):
             return True

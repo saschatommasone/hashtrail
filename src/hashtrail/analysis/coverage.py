@@ -457,8 +457,12 @@ def _compare_with_disk(
         doubtful = {check.observed.name for check in comparison.to_check + replaced}
         for file in listing.files:
             known = known_files.get(file.name) if file.size and file.name not in doubtful else None
-            if known is not None and touched.is_touched(root.id, listing.path, known.version_id, known.added_in_scan_id, file.size, file.touched_ns):
-                to_read.append((file.size, Path(file.disk_path), known, join(listing.path, file.name)))
+            if known is None:
+                continue
+            path = join(listing.path, file.name)
+            version = known.version_id, known.added_in_scan_id
+            if touched.is_touched(root.id, listing.path, *version, file.size, file.touched_ns, was_not_readable=path in problems_in_last_scan):
+                to_read.append((file.size, Path(file.disk_path), known, path))
     for size, place, known, path in sorted(to_read, key=lambda it: it[0]):  # the small ones first, so that few are left
         problem = touched.problem_with(place, size, known.sha256, Location(root.name, root.path, path))
         if problem == CHANGED_WITH_OLD_DATE:

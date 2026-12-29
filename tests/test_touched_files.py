@@ -147,6 +147,19 @@ def test_touched_file_that_cannot_be_read_anymore(db, tmp_path, monkeypatch):
     assert file.location.label == "usb:a" and "the copy can't be read (Input/output error): nas:a" in file.note
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_verify_that_could_not_read_a_file_says_nothing_about_it(db, tmp_path):
+    """The container was changed, and after that, the disk couldn't read it anymore. So nobody knows the new content, but there is one."""
+    scan(db, tmp_path, usb={"secret": container(1)}, nas={"secret": container(1)})
+    let_days_pass(db, 5)
+    change(tmp_path / "usb/secret", container(2))
+    (tmp_path / "usb/secret").chmod(0)
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    let_days_pass(db, -1)  # that was a day after the change
+    report = check_coverage(db, require_root(db, "usb"), "")
+    assert report.tone == "bad" and [problem.path for problem in report.unreadable] == ["secret"]
+
+
 def test_date_in_the_future_says_nothing(db, tmp_path, files_read, monkeypatch):
     """The clock of a NAS can be wrong. Then everything on it would seem to be touched, for years."""
     scan(db, tmp_path, usb={"a": "a"}, nas={"a": "a"})

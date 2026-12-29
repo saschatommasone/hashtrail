@@ -197,6 +197,8 @@ class World:
     def event_damage(self) -> None:
         """The disk changes a file, without a new date. Or a program does, as with the containers of encrypted disks."""
         root, file = self.some_file()
+        if root in self.not_seen:  # if no scan has ever seen the good file, nobody can know that it is damaged
+            self.scan(root, "complete")
         if file not in self.unreadable:
             details = file.stat()
             self.damaged[file] = self.unnoticed[file] = self.damaged.get(file) or file.read_text()
