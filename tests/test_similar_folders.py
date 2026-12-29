@@ -2,8 +2,9 @@
 
 from hashtrail.analysis import similar_folders
 from hashtrail.analysis.similar_folders import find_similar_folders
+from hashtrail.importing.manifest import import_manifests
 
-from helpers import scan_tree, write_files
+from helpers import scan_tree, sha256, write_files
 
 
 def scan(db, tmp_path, files: dict[str, str], root: str = "pool") -> None:
@@ -18,6 +19,18 @@ def summary(results) -> list[tuple]:
         (result.folder_a.label, result.folder_b.label, round(result.a_in_b, 2), round(result.b_in_a, 2))
         for result in results
     ]
+
+
+def test_imported_list_is_no_folder_with_files(db, tmp_path):
+    """"All of A is also in B" sounds as if A could go. But if B is only an old list, nobody knows whether anything of it still exists."""
+    scan(db, tmp_path, {"1": "1", "2": "2"})
+    (tmp_path / "list").write_text("".join(f"{sha256(text).hex()}  /old/{text}\n" for text in "123"))
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    [pair] = find_similar_folders(db)
+    assert (pair.folder_b.label, pair.relation) == ("old:/", "all of A is also in B (B only according to an imported list)")
+    scan(db, tmp_path, {"1": "1", "2": "2", "3": "3"}, root="usb")
+    relations = {pair.folder_b.root_name: pair.relation for pair in find_similar_folders(db) if pair.folder_a.root_name == "pool"}
+    assert relations["usb"] == "all of A is also in B" != relations["old"]
 
 
 def test_copied_backup_is_one_pair_even_if_it_holds_only_subfolders(db, tmp_path):

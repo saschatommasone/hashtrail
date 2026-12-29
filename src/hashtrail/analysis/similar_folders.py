@@ -79,10 +79,13 @@ class SimilarFolders:
     def relation(self) -> str:
         """The relation of A and B in words."""
         if self.a_in_b == 1 and self.b_in_a == 1:
-            return "same contents"
-        if self.a_in_b == 1:
-            return "all of A is also in B"
-        return f"{format_share(self.a_in_b)} of A is also in B"
+            text = "same contents"
+        elif self.a_in_b == 1:
+            text = "all of A is also in B"
+        else:
+            text = f"{format_share(self.a_in_b)} of A is also in B"
+        listed = [name for name, folder in (("A", self.folder_a), ("B", self.folder_b)) if folder.only_in_manifest]
+        return f"{text} ({' and '.join(listed)} only according to an imported list)" if listed else text
 
     @property
     def advice(self) -> str:
@@ -184,11 +187,16 @@ class _FolderTree:
         self.files_in = [0] * len(self._keys)  # node -> distinct contents in it and below it
         self.bytes_in = [0] * len(self._keys)  # node -> their size
         self._can_be_cleaned: dict[int, bool] = {}  # see can_be_cleaned
+        # Nodes with files that are only known from an imported list, in the folder or below it. Nobody knows whether they still exist.
+        self._only_listed: set[int] = set()
+        if db.execute("SELECT EXISTS (SELECT 1 FROM scan WHERE kind = 'import')").fetchone()[0]:  # else, that would be a waste of time
+            for (folder_id,) in db.execute("SELECT DISTINCT folder_id FROM file_version WHERE removed_in_scan_id IS NULL AND mtime_ns IS NULL"):
+                self._only_listed.update(self.with_parents(self.node_of_folder.get(folder_id)))
 
     def location(self, node: int) -> Location:
         root_id, path = self._keys[node]
         root = self._roots_by_id[root_id]
-        return Location(root.name, root.path, path)
+        return Location(root.name, root.path, path, only_in_manifest=node in self._only_listed)
 
     def can_be_cleaned(self, node: int) -> bool:
         """False for folders whose files are always left alone, such as those in a photo library (see cleanup.py)."""
