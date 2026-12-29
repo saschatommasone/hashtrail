@@ -8,6 +8,7 @@ copies are looked at once more: are they still there, and still the same files?
 import os
 import sqlite3
 import stat
+import sys
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -252,6 +253,19 @@ class DiskCheck:
                 folder != folder.parent and self._is_in_checked_folder(folder.parent)
             )
         return self._lies_in_checked_folder[folder]
+
+
+def has_only_resource_fork(place: Path) -> bool:
+    """True if a file seems to be empty, but isn't. In old files of a Mac, such as fonts and clippings, everything can be in the resource fork.
+
+    hashtrail doesn't read that part. (Folders with an icon of their own have a file "Icon\\r" like that. Nobody misses it.)
+    """
+    if sys.platform != "darwin" or place.name == "Icon\r":
+        return False
+    try:
+        return os.stat(f"{place}/..namedfork/rsrc").st_size > 0
+    except OSError:
+        return False
 
 
 def details_of(place: Path) -> os.stat_result | None:

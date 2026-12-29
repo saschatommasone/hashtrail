@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 
 from hashtrail.analysis.blind_spots import skipped_patterns
-from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck
+from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.catalog.database import about_one_moment, catalog_file
@@ -156,8 +156,13 @@ class CoverageReport:
             )
         if self.own_catalog and not (self.unreadable or self.changed_since_scan or self.skipped):
             return f"Don't delete {self.folder.label}: the catalog of hashtrail is in it."
-        if not self.is_covered:
+        if self.changed_since_scan or self.skipped:
             return f"Don't delete {self.folder.label} yet: some of its files aren't in the catalog."
+        if self.unreadable:
+            return f"Don't delete {self.folder.label} yet: some of its files can't be read."
+        if not self.copy_places:
+            when = "" if self.checked_now else "According to the last scans, "
+            return f"{when}{'t' if when else 'T'}here are only empty files in {folder}."
         if self.only_because_named:
             names = ", ".join(place.root_name for place in self.copy_places)
             are_all = self.doubtful_count == sum(place.file_count for place in self.copy_places)
@@ -321,9 +326,11 @@ def _find_copies(
                 raise ScanCancelled("The check was cancelled.")
             report.file_count += 1
             report.total_bytes += file.size or 0
-            if file.size == 0:
-                continue  # an empty file holds nothing that could be lost
             where = place_of(join(folder_path, file.name))
+            if file.size == 0:  # it holds nothing that could be lost
+                if copy_finder.is_not_really_empty(where):
+                    report.unreadable.append(UnreadablePath(where.path, ONLY_RESOURCE_FORK))
+                continue
             copy, why_not = copy_finder.find_copy(file, where)
             if copy is not None:
                 copies_by_place[copy.root.name].append(copy)
@@ -394,6 +401,8 @@ def _compare_with_disk(
             else:
                 report.changed_since_scan.append(path)
 
+
+ONLY_RESOURCE_FORK = "it seems to be empty, but its data is in the resource fork, as in old files of a Mac, and hashtrail doesn't read that"
 
 # Why a copy is probably none.
 _LOOKALIKE = "probably the same file, not a copy"  # because its root looks like the same folder
@@ -475,6 +484,10 @@ class _CopyFinder:
                 what = f"{plural(count, 'file')} in {name} {'is probably the same one' if one else 'are probably the same ones'}, reached in another way, and no {'copy' if one else 'copies'}."
             sentences.append(f"{what} That only counts because you have named {name}.")
         return sentences
+
+    def is_not_really_empty(self, where: Location) -> bool:
+        """True if a file of the folder seems to be empty, but isn't. That can only be seen on the disk."""
+        return self._can_see_folder and has_only_resource_fork(self._disk.place_of(where))
 
     def describe_place(self, copies: Sequence[Copy]) -> CopyPlace:
         """The root that holds these copies."""

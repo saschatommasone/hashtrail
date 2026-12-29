@@ -2,6 +2,7 @@
 
 import os
 import shutil
+import sys
 import unicodedata
 from contextlib import closing
 from pathlib import Path
@@ -19,8 +20,9 @@ from hashtrail.analysis.backup_checks import (
 )
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.cleanup import plan_cleanup
-from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.file_history import IN_BIN, THERE, sightings_of_content
+from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import require_root, set_root_excludes
@@ -242,8 +244,28 @@ def test_files_that_scans_skip_because_of_own_patterns_are_not_covered(db, tmp_p
 
 
 def test_empty_files_have_nothing_to_lose(db, tmp_path):
-    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/.localized": "", "new/a.txt": "a"})
-    assert check_coverage(db, require_root(db, "pool"), "old").is_covered
+    scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/.localized": "", "new/a.txt": "a", "empty/x": "", "empty/y": ""})
+    pool = require_root(db, "pool")
+    assert check_coverage(db, pool, "old").is_covered
+    report = check_coverage(db, pool, "empty")
+    assert (report.tone, report.verdict) == ("good", "There are only empty files in pool:empty (2 files, 0 B).")
+    assert check_coverage(db, pool, "empty", look_at_disks=False).verdict == "According to the last scans, there are only empty files in pool:empty (2 files, 0 B)."
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="only a Mac has resource forks")
+def test_old_files_of_a_mac_that_only_seem_to_be_empty(db, tmp_path):
+    """Fonts of Mac OS 9, for example. "Everything in fonts (2 files, 1 B) also exists somewhere else" would have been the end of them."""
+    write_files(tmp_path, {"pool/fonts/Helvetica": "", "pool/fonts/Icon\r": "", "pool/fonts/a.txt": "a", "nas/a.txt": "a", "card/Times": ""})
+    for name in ("pool/fonts/Helvetica", "pool/fonts/Icon\r", "card/Times"):
+        (tmp_path / f"{name}/..namedfork/rsrc").write_bytes(b"FONT" * 100)
+    for name in ("pool", "nas"):
+        scan_tree(db, tmp_path / name, name)
+    report = check_coverage(db, require_root(db, "pool"), "fonts")
+    assert (report.tone, report.verdict) == ("bad", "Don't delete pool:fonts yet: some of its files can't be read.")
+    assert [(problem.path, "resource fork" in problem.reason) for problem in report.unreadable] == [("fonts/Helvetica", True)]
+    card = check_outside_folder(db, read_outside_folder(db, (tmp_path / "card").resolve()))
+    assert card.tone == "bad" and [problem.path for problem in card.unreadable] == ["Times"]
+    assert check_coverage(db, require_root(db, "nas"), "").tone == "good"
 
 
 def test_unknown_or_deleted_folders_are_errors(db, tmp_path):

@@ -272,7 +272,8 @@ can't be read anymore. The number of damaged files is also on the page "Roots", 
   another inode number. Only `--verify` reads every file.
 - **Damage since a file was read.** See above.
 - **Anything but the content of files.** Names, dates, permissions, Finder tags and comments, and the resource forks of very old Mac files
-  are not compared. Two files with the same content are copies, even if only one of them has your tags.
+  are not compared. Two files with the same content are copies, even if only one of them has your tags. (Only if a file seems to be empty, because everything in it is in
+  the resource fork, as in fonts of Mac OS 9, the check of a folder on a Mac says that it can't judge it.)
 - **Symbolic links, empty folders, sockets and the like.** They are not recorded, and symbolic links are not followed. If you delete a
   folder, they are gone, without a warning.
 - **Names that scans skip.** The usual clutter isn't reported by the backup check. Neither are files in
