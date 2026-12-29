@@ -47,6 +47,7 @@
 - In the lists of the window, the name of the root is bold now, e.g. **nas**:Photos/2024. If a path is too long, only the part after the name is shortened.
 - If you open a backup of the catalog to look at it, but its disk isn't connected anymore, the window says so. Before, it made an empty catalog in that place, as if
   there was nothing in the backup.
+- If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else. The
   same goes for `hashtrail compare`, which lists 200.
 

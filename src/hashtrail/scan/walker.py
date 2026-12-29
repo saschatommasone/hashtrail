@@ -6,7 +6,7 @@ the details of all files in a folder are asked for at once (see bulk_listing.py)
 
 import os
 from collections.abc import Callable, Collection, Iterable, Iterator
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from pathlib import Path
 
 import structlog
@@ -18,6 +18,7 @@ from hashtrail.remote.helper import InodeNumbers  # so both count alike, here an
 from hashtrail.scan.bulk_listing import Entry, NotPossible, list_at_once
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.listing import FolderListing, file_on_disk
+from hashtrail.scan.workers import Workers
 
 # A flag of macOS: the file is only in the cloud (in iCloud, or another one such as Dropbox). Reading it would
 # download it.
@@ -67,20 +68,20 @@ def walk_folders(
 
 def _walk_ahead(top: Path, top_path: str, look_into: Callable[[Path, str], tuple[FolderListing, list[tuple[Path, str]]]]) -> Iterator[FolderListing]:
     """The same, in the same order, but the folders that come next are listed already, several at the same time."""
-    pool = ThreadPoolExecutor(FOLDERS_AHEAD, thread_name_prefix="list")
+    workers = Workers(FOLDERS_AHEAD, "list")
     folders_to_visit: list[tuple[tuple[Path, str], Future | None]] = [((top, top_path), None)]
     try:
         while folders_to_visit:
             for place in range(len(folders_to_visit) - 1, max(len(folders_to_visit) - 1 - FOLDERS_AHEAD, -1), -1):
                 folder, answer = folders_to_visit[place]
                 if answer is None:
-                    folders_to_visit[place] = folder, pool.submit(look_into, *folder)
+                    folders_to_visit[place] = folder, workers.submit(look_into, *folder)
             _, answer = folders_to_visit.pop()
             listing, subfolders = answer.result()
             yield listing
             folders_to_visit.extend((folder, None) for folder in reversed(subfolders))
     finally:
-        pool.shutdown(wait=False, cancel_futures=True)
+        workers.close(wait=False)
 
 
 def _ask_one_by_one(folder: Path) -> Iterable[Entry]:

@@ -6,6 +6,7 @@
     compare.py      compares a folder listing with the catalog (pure logic, no database)
     known_files.py  recognises files that the catalog knows under another name
     hashing.py      computes SHA-256 hashes
+    workers.py      threads for both, which never keep the program from ending
     recorder.py     stores the differences as a new scan (also used for imports)
     progress.py     how far a scan is
     results.py      what came of a scan, and why it may have stopped

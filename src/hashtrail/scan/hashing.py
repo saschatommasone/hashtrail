@@ -4,7 +4,7 @@ import hashlib
 import os
 import threading
 from collections.abc import Callable
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -13,6 +13,7 @@ from hashtrail.catalog.sql import to_sqlite_integer
 from hashtrail.errors import HashtrailError
 from hashtrail.scan.listing import ObservedFile
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.scan.workers import Workers
 
 CHUNK_SIZE = 1024 * 1024
 
@@ -105,15 +106,15 @@ class LocalHasher:
         self.bytes_read = 0
         self._bytes_read_lock = threading.Lock()
         self._stopped = threading.Event()
-        self._pool = ThreadPoolExecutor(max_workers=jobs, thread_name_prefix="hash")
+        self._workers = Workers(jobs, "hash")
 
     def submit(self, file: ObservedFile) -> Future[HashOutcome]:
-        return self._pool.submit(read_and_hash, file.disk_path, self._count)
+        return self._workers.submit(read_and_hash, file.disk_path, self._count)
 
     def close(self) -> None:
         """Stop reading right away, also in the middle of big files."""
         self._stopped.set()
-        self._pool.shutdown(wait=True, cancel_futures=True)
+        self._workers.close(wait=True)
 
     def _count(self, byte_count: int) -> None:
         if self._stopped.is_set():
