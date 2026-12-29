@@ -25,7 +25,7 @@ from hashtrail.copy_script import save_script
 from hashtrail.errors import HashtrailError
 from hashtrail.scan.targets import resolve_location
 
-from helpers import SHELLS, FIXED_MTIME, OddStat, scan_tree, set_mtime, unplug, write_files
+from helpers import SHELLS, FIXED_MTIME, OddStat, interrupt_question, scan_tree, set_mtime, unplug, write_files
 
 needs_a_mac = pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
 needs_locked_files = pytest.mark.skipif(os.geteuid() == 0, reason="root can read and write everywhere")
@@ -278,6 +278,15 @@ def test_stopping_the_script(db, tmp_path, how):
     (tmp_path / "nas" / unfinished_name).write_text("half")
     assert "0 not copied" in run(tmp_path / "copy.sh").stdout
     assert files_in(tmp_path / "nas") == files_in(tmp_path / "usb")
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_ctrl_c_ends_the_script_at_once_while_it_asks(db, tmp_path, shell, how):
+    scan(db, tmp_path, usb={"a": "a"}, nas={})
+    save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
+    interrupt_question(tmp_path / "copy.sh", shell, how)
+    assert files_in(tmp_path / "nas") == {}
 
 
 @needs_a_mac

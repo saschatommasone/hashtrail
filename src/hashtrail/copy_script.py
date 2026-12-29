@@ -17,7 +17,7 @@ import structlog
 
 from hashtrail.analysis.copying import CopyPlan
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import READ_ANSWER, fill_in, for_comment, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -56,6 +56,7 @@ left_out=0
 is_stopped=no
 trap 'is_stopped=yes' HUP INT TERM # HUP: somebody closes the window of the Terminal
 
+@READ_ANSWER@
 leave_out() { # REASON
     left_out=$((left_out + 1))
     printf 'NOT COPIED. %s\n' "$1"
@@ -122,7 +123,7 @@ if [ ! -d "$target" ]; then
 fi
 if [ $how = copy ]; then
     printf 'This copies %s to\n    %s\nGo on? [y/N] ' @AMOUNT_QUOTED@ "$target"
-    read -r answer || answer=
+    read_answer
     case $answer in
         [yY] | [yY][eE][sS]) ;;
         *) printf 'Nothing was changed.\n'; exit 0 ;;
@@ -155,6 +156,7 @@ def script_for(plan: CopyPlan, name: str) -> bytes:
         f"hashtrail scan {shlex.quote(plan.target_root or str(plan.target))} && hashtrail covered {shlex.quote(plan.folder.label)}"
     )
     texts = {
+        "READ_ANSWER": READ_ANSWER,
         "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
         "FOLDER": for_comment(f"{plan.folder.label}  ({plan.folder.disk_path})"),
         "TARGET": for_comment(str(plan.target)),

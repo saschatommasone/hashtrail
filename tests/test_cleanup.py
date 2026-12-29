@@ -11,7 +11,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import time
 from pathlib import Path
 
 import pytest
@@ -31,6 +30,8 @@ from hashtrail.scan.results import ScanCancelled
 from helpers import (
     SHELLS,
     copy_folder,
+    interrupt_question,
+    listen_to_signals,
     move_to_cloud,
     scan_tree,
     sha256,
@@ -331,12 +332,6 @@ def test_files_that_the_user_wants_to_keep(db, tmp_path):
 # --- the script ----------------------------------------------------------------------------
 
 
-def listen_to_signals() -> None:
-    """They are ignored if the tests run in the background, and a script can't change that."""
-    for number in (signal.SIGHUP, signal.SIGINT):
-        signal.signal(number, signal.SIG_DFL)
-
-
 class Script:
     """Runs a script as the user would, but with a stand-in for the Trash."""
 
@@ -570,23 +565,8 @@ def test_script_that_is_stopped_while_a_file_is_moved_to_the_trash_asks_nothing(
 def test_ctrl_c_ends_the_script_at_once_while_it_asks(db, tmp_path, script, shell, question, how):
     """The sh of a Mac waited for Enter first, as if Ctrl-C did nothing. That isn't what you want to see at such a question."""
     files = disk_without_trash(db, tmp_path, script)
-    environment = {"PATH": f"{tmp_path}/programs:/usr/bin:/bin"}
-    with subprocess.Popen(
-        [*shell.split(), str(script.file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment, preexec_fn=listen_to_signals
-    ) as process:
-        try:
-            if "Enter" in question:
-                process.stdin.write(b"y\n")
-                process.stdin.flush()
-            shown = b""
-            while not shown.endswith(question.encode()):
-                shown += (letter := os.read(process.stdout.fileno(), 1))
-                assert letter, shown
-            time.sleep(0.1)  # until it really waits for the answer
-            process.send_signal(how)
-            assert process.wait(timeout=10) != 0  # nobody has pressed Enter
-        finally:
-            process.kill()
+    answers = "y\n" if "Enter" in question else ""
+    interrupt_question(script.file, shell, how, question, answers, path=f"{tmp_path}/programs:/usr/bin:/bin")
     assert files_in(tmp_path / "usb") == files_in(tmp_path / "nas") == set(files)
 
 

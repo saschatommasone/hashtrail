@@ -25,8 +25,8 @@ from hashtrail.rebuild_script import save_script
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.targets import resolve_location
 
-from helpers import FIXED_MTIME, SHELLS, scan_tree, set_mtime, sha256, unplug, write_files
-from test_cleanup import ODD_NAMES, listen_to_signals
+from helpers import FIXED_MTIME, SHELLS, interrupt_question, listen_to_signals, scan_tree, set_mtime, sha256, unplug, write_files
+from test_cleanup import ODD_NAMES
 
 
 def scan(db, tmp_path: Path, **roots: dict[str, str]) -> None:
@@ -185,6 +185,17 @@ def test_script_in_every_shell_with_odd_names(db, tmp_path, shell):
     result = run(tmp_path / "rebuild.sh", shell=shell)
     assert (result.returncode, result.stderr) == (0, "") and files_in(tmp_path / "new") == odd
     assert not list(tmp_path.rglob("pwned")) and not Path("pwned").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_ctrl_c_ends_the_script_at_once_while_it_asks(db, tmp_path, shell, how):
+    scan(db, tmp_path, usb={"P/a": "a", "x": "x"}, nas={"a": "a"})
+    (tmp_path / "usb/P/a").unlink()
+    scan_tree(db, tmp_path / "usb", "usb", allow_mass_removal=True)
+    save_script(plan(db, tmp_path, "usb:P"), tmp_path / "rebuild.sh")
+    interrupt_question(tmp_path / "rebuild.sh", shell, how)
+    assert files_in(tmp_path / "new") == {}
 
 
 @pytest.mark.parametrize("seed", range(15))

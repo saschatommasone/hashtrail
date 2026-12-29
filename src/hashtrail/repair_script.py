@@ -18,7 +18,7 @@ import structlog
 
 from hashtrail.analysis.damage import DamageReport
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import HASH_OF, fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import HASH_OF, READ_ANSWER, fill_in, for_comment, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -52,6 +52,7 @@ left_alone=0
 is_stopped=no
 trap 'is_stopped=yes' HUP INT TERM # HUP: somebody closes the window of the Terminal
 
+@READ_ANSWER@
 leave_alone() { # REASON
     left_alone=$((left_alone + 1))
     printf 'LEFT ALONE. %s\n' "$1"
@@ -137,7 +138,7 @@ replace() { # FILE NEW_NAME_OF_FILE NEW_FILE
 
 if [ $how = repair ]; then
     printf 'This replaces %s by intact copies. The damaged ones get another name, and are not deleted. Go on? [y/N] ' @AMOUNT_QUOTED@
-    read -r answer || answer=
+    read_answer
     case $answer in
         [yY] | [yY][eE][sS]) ;;
         *) printf 'Nothing was changed.\n'; exit 0 ;;
@@ -173,6 +174,7 @@ def script_for(report: DamageReport, name: str) -> bytes:
     roots = dict.fromkeys(file.location.root_name for file in files)
     commands = " && ".join(f"hashtrail scan {shlex.quote(root)}" for root in roots)
     texts = {
+        "READ_ANSWER": READ_ANSWER,
         "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
         "NAME": for_comment(name),
         "AMOUNT": amount,

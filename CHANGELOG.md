@@ -50,7 +50,7 @@
 - **Cleaning up a disk without a Trash,** as many network disks are: the script notices that at the first file, and asks whether to delete the files for good, skip
   this one, or stop. Before, it compared all files, which can take hours, only to leave each of them alone. And after a double-click, there was no way to tell
   it to delete them. Scripts that you have saved before don't know that: save them again, or run them with `--delete`.
-- Ctrl-C ends a script for cleaning up at once while it asks something. Before, a Mac first waited for Enter.
+- Ctrl-C ends the scripts of hashtrail at once while they ask something. Before, a Mac first waited for Enter.
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else. The
   same goes for `hashtrail compare`, which lists 200.

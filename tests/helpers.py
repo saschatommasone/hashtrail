@@ -3,8 +3,11 @@
 import hashlib
 import os
 import shutil
+import signal
 import sqlite3
 import stat
+import subprocess
+import time
 import unicodedata
 from collections.abc import Callable
 from datetime import datetime, timedelta
@@ -22,6 +25,32 @@ FIXED_MTIME = 1_700_000_000  # seconds; tests set it so they don't depend on the
 
 # Every one that runs a script as `sh` on some system, as far as this one has it.
 SHELLS = [shell for shell in ("/bin/sh", "/bin/dash", "/bin/bash", "/bin/zsh --emulate sh") if Path(shell.split()[0]).exists()]
+
+
+def listen_to_signals() -> None:
+    """They are ignored if the tests run in the background, and a script can't change that."""
+    for number in (signal.SIGHUP, signal.SIGINT):
+        signal.signal(number, signal.SIG_DFL)
+
+
+def interrupt_question(script: Path, shell: str, how: signal.Signals, question: str = "Go on? [y/N] ", answers: str = "", path: str = "/usr/bin:/bin") -> None:
+    """Send a signal to a script while it waits for the answer to this question. It has to end, although nobody presses Enter."""
+    with subprocess.Popen(
+        [*shell.split(), str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env={"PATH": path}, preexec_fn=listen_to_signals
+    ) as process:
+        try:
+            process.stdin.write(answers.encode())
+            process.stdin.flush()
+            shown = b""
+            while not shown.endswith(question.encode()):
+                letter = os.read(process.stdout.fileno(), 1)
+                assert letter, f"it has ended without this question: {shown}"
+                shown += letter
+            time.sleep(0.1)  # until it really waits
+            process.send_signal(how)
+            assert process.wait(timeout=10) != 0
+        finally:
+            process.kill()
 
 
 def write_files(folder: Path, files: dict[str, str | bytes]) -> None:

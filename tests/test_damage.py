@@ -21,8 +21,8 @@ from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.repair_script import save_script
 
-from helpers import SHELLS, scan_tree, sha256, unplug, write_files
-from test_cleanup import ODD_NAMES, listen_to_signals
+from helpers import SHELLS, interrupt_question, listen_to_signals, scan_tree, sha256, unplug, write_files
+from test_cleanup import ODD_NAMES
 
 
 def scan(db, tmp_path: Path, **roots: dict[str, str]) -> None:
@@ -156,6 +156,18 @@ def test_script_in_every_shell_with_odd_names(db, tmp_path, shell):
     assert {name: (tmp_path / "usb" / folder / name).read_text() for name in odd} == odd
     assert len(list((tmp_path / "usb" / folder).iterdir())) == 2 * len(odd)
     assert not list(tmp_path.rglob("pwned")) and not Path("pwned").exists()
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_ctrl_c_ends_the_script_at_once_while_it_asks(db, tmp_path, shell, how):
+    scan(db, tmp_path, usb={"a": "good"}, nas={"a": "good"})
+    damage(tmp_path / "usb/a", "bad!")
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    save_script(find_damaged_files(db), tmp_path / "repair.sh")
+    before = contents(tmp_path / "usb", tmp_path / "nas")
+    interrupt_question(tmp_path / "repair.sh", shell, how)
+    assert contents(tmp_path / "usb", tmp_path / "nas") == before
 
 
 def test_script_leaves_alone_what_has_changed(db, tmp_path):
