@@ -182,6 +182,22 @@ def mark_versions_removed(db: sqlite3.Connection, version_ids: Iterable[int], sc
     )
 
 
+# The beginning of a SHA-256 is enough to find a content. With fewer digits, too many others would begin like that, and too many names look like one.
+SHORTEST_HASH = 8
+_HASH = re.compile(rf"[0-9a-f]{{{SHORTEST_HASH},64}}", re.IGNORECASE)
+
+
+def looks_like_hash(text: str) -> bool:
+    """True for a SHA-256, or its beginning. But "20240131" looks like that, too, and is mostly a part of a name."""
+    return _HASH.fullmatch(text) is not None
+
+
+def contents_by_hash(db: sqlite3.Connection, beginning: str) -> dict[int, bytes]:
+    """{id: hash} of the contents whose hash begins like this. Mostly one or none."""
+    first, last = bytes.fromhex(beginning.ljust(64, "0")), bytes.fromhex(beginning.ljust(64, "f"))
+    return dict(db.execute("SELECT id, sha256 FROM content WHERE sha256 BETWEEN ? AND ? ORDER BY sha256", (first, last)).fetchall())
+
+
 def sha256_before_damage(db: sqlite3.Connection, version_id: int) -> bytes:
     """What a file should contain, if a scan has found that its content changed although nobody saved it: its hash before that.
 

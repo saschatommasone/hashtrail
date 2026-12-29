@@ -1,4 +1,4 @@
-"""Tests of finding files by name, size or date."""
+"""Tests of finding files by name, size, date or hash."""
 
 import json
 import os
@@ -151,6 +151,43 @@ def test_against_a_simple_search(db, tmp_path, seed):
         assert set(found(db, " ".join(words), min_size=smallest, changed_until=until)) == expected, words
 
 
+def test_hash_or_its_beginning(db, tmp_path):
+    files = {"Photos/a.jpg": "photo", "copy of a.jpg": "photo", "b.jpg": "other", "Photos/x": "x"}
+    write_files(tmp_path / "nas", files)
+    scan_tree(db, tmp_path / "nas", "nas")
+    whole = sha256("photo").hex()
+    copies = ["nas:Photos/a.jpg", "nas:copy of a.jpg"]
+    for text in (whole, whole.upper(), whole[:8], whole[:9], f" {whole[:20]} "):
+        assert found(db, text) == copies
+    assert found(db, whole[:7]) == []  # too short: it is only a part of a name then
+    assert found(db, f"{whole} photos") == found(db, f"photos {whole[:12]}") == ["nas:Photos/a.jpg"]  # with other words
+    assert found(db, f"{whole} b.jpg") == found(db, f"{whole} {sha256('x').hex()}") == []
+    assert [file.sha256.hex() for file in find_files(db, FileQuery(whole[:8])).files] == [whole] * 2
+    assert find_files(db, FileQuery(whole, min_size=6)).count == 0
+
+
+def test_names_that_look_like_a_hash_are_found_as_before(db, tmp_path):
+    whole = sha256("photo").hex()
+    write_files(tmp_path / "nas", {"20240131/IMG_1.jpg": "a", "IMG_20240131.jpg": "b", f"{whole}.bin": "named after another content", "a.jpg": "photo"})
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert found(db, "20240131") == ["nas:IMG_20240131.jpg", "nas:20240131/IMG_1.jpg"]
+    assert sorted(found(db, whole)) == [f"nas:{whole}.bin", "nas:a.jpg"]
+
+
+def test_hash_that_no_file_has(db, tmp_path):
+    write_files(tmp_path / "nas", {"a": "photo", "b": "b"})
+    scan_tree(db, tmp_path / "nas", "nas")
+    (tmp_path / "nas/a").unlink()
+    scan_tree(db, tmp_path / "nas", "nas")
+    whole = sha256("photo").hex()
+    answer = find_files(db, FileQuery(whole)).describe()
+    assert answer.startswith("No file in the catalog matches. The catalog knows a content with this hash") and "says where it was" in answer
+    assert found(db, whole, also_gone=True) == ["nas:a"]
+    assert "could be an MD5 or a SHA-1" in find_files(db, FileQuery("0" * 32)).describe()
+    for unknown in ("0" * 64, "0" * 8, "xyz"):
+        assert find_files(db, FileQuery(unknown)).describe() == "No file in the catalog matches."
+
+
 def test_periods_and_times_of_files():
     def shown(text):
         return [f"{moment:%Y-%m-%d %H:%M:%S}" for moment in parse_period(text)]
@@ -182,6 +219,7 @@ def test_find_command(tmp_path):
     day = f"{datetime.fromtimestamp(FIXED_MTIME):%Y-%m-%d}"
     listed = json.loads(run("--min-size", "10B", "--from", day, "--until", day, "-f", "json"))
     assert [(file["location"], file["size"], file["gone_since"]) for file in listed] == [("nas:Bills/2024 water.pdf", 20, None)]
+    assert listed[0]["sha256"] == sha256("x" * 20).hex() and "Bills/2024 water.pdf" in run(listed[0]["sha256"][:8])
     os.remove(tmp_path / "nas/a.jpg")
     CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), "scan", "nas"])
     assert "a.jpg" not in run("jpg") and "Gone since" in run("jpg", "--gone")

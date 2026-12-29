@@ -11,7 +11,7 @@ command-line layer.
     background_commands.py background, notifications: scan what is due while the window is closed, and tell about problems
     duplicate_commands.py  dupes, dirs, compare, cleanup: files and folders that exist more than once, and what could go
     backup_commands.py     covered, rescue, unique, lost: is the data safe, and what has to be copied first?
-    find_commands.py       find, where: files by name, size or date, and every place of a file
+    find_commands.py       find, where: files by name, size, date or hash, and every place of a file
     history_commands.py    diff, history: what changed, and when
     catalog_commands.py    roots, scans, export, excludes, schedule, rename, forget, backup: manage the catalog
     gui_command.py         gui, finder: start the desktop GUI, also from the menu of the Finder

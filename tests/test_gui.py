@@ -1271,6 +1271,20 @@ def test_window_remembers_which_folders_could_go(window, tmp_path, monkeypatch):
     assert window.session.could_go == []
 
 
+def test_files_are_found_by_hash(window):
+    page, whole = window.find_file_page, sha256("same").hex()
+    page.search_tab.words.setText(whole[:8])
+    page.search_tab.find()
+    wait_for_quiet(window)
+    assert sorted(column_texts(page.search_tab.table)) == ["a.txt", "c.txt"]
+    menu = page.search_tab.table.row_menu(0)
+    next(action for action in menu.actions() if action.text() == "Copy its hash (SHA-256)").trigger()
+    assert QApplication.clipboard().text() == whole
+    page.look_up(whole[:8])
+    wait_for_quiet(window)
+    assert page.places_tab.verdict.text() == "This content is in 2 places now."
+
+
 def test_file_that_is_nowhere_else(window, tmp_path):
     """The only place is the file itself. That was good news before: "there"."""
     places = window.find_file_page.places_tab

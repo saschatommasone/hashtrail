@@ -13,6 +13,7 @@ from hashtrail.analysis.locations import Location
 from hashtrail.analysis.synced_folders import SyncedFolders
 from hashtrail.analysis.touched_files import CHANGED_WITH_OLD_DATE, TOO_BIG, TouchedFiles
 from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.files import contents_by_hash, looks_like_hash
 from hashtrail.catalog.roots import is_connected, is_gone, list_roots
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
@@ -246,7 +247,8 @@ def resolve_content_hash(
     """The SHA-256 meant by `what`: a hash, a file on this computer, or a file in the catalog.
 
     A file on this computer is read to compute its hash. A file in the catalog is written
-    as ROOT:PATH, or as the path where it was; it may be gone by now.
+    as ROOT:PATH, or as the path where it was; it may be gone by now. Of a hash, the beginning
+    is enough if the catalog knows only one content that begins like that.
 
     `should_stop` is asked while a file is read; if it returns True, ScanCancelled is raised.
     """
@@ -258,6 +260,14 @@ def resolve_content_hash(
         return sha256_of_file(local_file, should_stop)
     if os.path.isdir(local_file):
         raise HashtrailError(f"{what} is a folder. Choose a single file.")
+    if looks_like_hash(what.strip()):
+        hashes = list(contents_by_hash(db, what.strip()).values())
+        if len(hashes) == 1:
+            return hashes[0]
+        if hashes:
+            raise HashtrailError(f"{len(hashes):,} contents have a hash that begins with {what.strip()}. Please give more of its digits.")
+        other_kinds = " hashtrail doesn't know other kinds of hashes, such as MD5 and SHA-1." if len(what.strip()) in (32, 40) else ""
+        raise HashtrailError(f"The catalog knows no content whose SHA-256 begins with {what.strip()}.{other_kinds}")
     root, path = resolve_location(db, what)
     sha256 = latest_hash_of_file(db, root.id, path)
     if sha256 is None:

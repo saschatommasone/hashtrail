@@ -39,6 +39,7 @@ hashtrail damaged -o repair.sh                  # a script that replaces them by
 hashtrail find invoice 2024                      # files by name, on all disks, also on those that aren't connected
 hashtrail find '*.mov' --min-size 1GB --until 2020   # or by size and date
 hashtrail find letter --gone                    # also files that are gone
+hashtrail find 9f86d081                         # or by hash: the first 8 digits of the SHA-256 are enough
 hashtrail where ~/Downloads/a.jpg               # every place this content is, or was
 
 hashtrail diff pool                             # what the latest scan changed

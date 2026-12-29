@@ -1,4 +1,4 @@
-"""Finding files by their name, size or date: in all roots, also if their disks aren't connected right now.
+"""Finding files by their name, size, date or hash: in all roots, also if their disks aren't connected right now.
 
 (file_history.py answers another question: where else is this one file?)
 
@@ -7,15 +7,18 @@ what the last scans have found. Whether a file is still there is only known when
 """
 
 import heapq
+import json
 import re
 import sqlite3
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections import defaultdict
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import translate
 
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
+from hashtrail.catalog.files import contents_by_hash, looks_like_hash
 from hashtrail.catalog.roots import Root, is_connected, is_gone, list_roots
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import comparable, join
@@ -37,7 +40,8 @@ class FileQuery:
     """What to look for. What is left empty doesn't matter, but something has to be there.
 
     words  all of them must occur, in any order, in the name of the file or in the names of the folders above it. Upper and
-           lower case don't matter. A word with * or ? stands for the whole name of the file, as in "*.jpg"
+           lower case don't matter. A word with * or ? stands for the whole name of the file, as in "*.jpg". A word can also be the
+           SHA-256 of the file, or the beginning of it (see `looks_like_hash`)
     """
 
     words: str = ""
@@ -65,6 +69,7 @@ class FoundFile:
     gone_since: str | None  # when a scan found out that it is gone; None as long as the catalog lists it
     state: str  # one of the constants above, or "" if there is nothing special
     note: str = ""  # what the user has written about the root, if its disk isn't connected: maybe where it is
+    sha256: bytes = b""
 
 
 @dataclass(frozen=True)
@@ -74,11 +79,12 @@ class SearchResult:
     files: list[FoundFile]
     count: int
     total_bytes: int
+    hint: str = ""  # why a hash wasn't found, maybe
 
     def describe(self) -> str:
-        """In one sentence."""
+        """In one sentence, or two."""
         if not self.count:
-            return "No file in the catalog matches."
+            return f"No file in the catalog matches. {self.hint}".rstrip()
         shown = f" The first {len(self.files):,} are shown." if len(self.files) < self.count else ""
         return f"{plural(self.count, 'file')} ({format_size(self.total_bytes)}).{shown}"
 
@@ -92,19 +98,24 @@ def find_files(
     `should_stop` is asked regularly; if it returns True, ScanCancelled is raised.
     """
     if query.is_empty:
-        raise HashtrailError("Say what to look for: a part of the name, a size or a date.")
+        raise HashtrailError("Say what to look for: a part of the name, a size, a date or a hash.")
     roots = {root.id: root for root in list_roots(db) if not query.root_names or root.name in query.root_names}
     states = {root.id: _state_of(root) for root in roots.values()}  # looks at the disks, but only once for each root
     count = total_bytes = 0
+    contents = {word: contents_by_hash(db, word) for word in query.words.split() if looks_like_hash(word)}
 
     def counted_matches() -> Iterator[tuple]:
         nonlocal count, total_bytes
-        for match in _matches(db, query, roots.keys(), should_stop):
+        for match in _matches(db, query, contents, roots.keys(), should_stop):
             count += 1
             total_bytes += match[5] or 0
             yield match
 
     best = heapq.nsmallest(limit, counted_matches()) if limit is not None else sorted(counted_matches())
+    ids = json.dumps([match[4] for match in best])
+    hashes = dict(
+        db.execute("SELECT v.id, c.sha256 FROM json_each(?) AS it JOIN file_version AS v ON v.id = it.value JOIN content AS c ON c.id = v.content_id", (ids,))
+    )
     files = [
         FoundFile(
             Location(roots[root_id].name, roots[root_id].path, path, only_in_manifest=changed_ns is None),
@@ -113,10 +124,20 @@ def find_files(
             gone_since,
             "" if gone_since else states[root_id],
             (roots[root_id].note or "") if states[root_id] == NOT_CONNECTED and not gone_since else "",
+            hashes[version_id],
         )
-        for _, _, path, root_id, _, size, changed_ns, gone_since in best
+        for _, _, path, root_id, version_id, size, changed_ns, gone_since in best
     ]
-    return SearchResult(files, count, total_bytes)
+    return SearchResult(files, count, total_bytes, "" if files else _hint_about(contents))
+
+
+def _hint_about(contents: Mapping[str, Mapping[int, bytes]]) -> str:
+    """Why nothing has this hash: a sentence, or "". `contents`: what the catalog knows for each word that looks like one."""
+    if any(contents.values()):
+        return "The catalog knows a content with this hash, but no such file. “Where else is this file?” (hashtrail where) says where it was."
+    if any(len(word) in (32, 40) for word in contents):  # an MD5 or a SHA-1 can also be the beginning of a SHA-256
+        return "hashtrail only knows hashes of the kind SHA-256, and this could be an MD5 or a SHA-1."
+    return ""
 
 
 def _state_of(root: Root) -> str:
@@ -130,14 +151,22 @@ def _state_of(root: Root) -> str:
 
 
 def _matches(
-    db: sqlite3.Connection, query: FileQuery, root_ids: Collection[int], should_stop: Callable[[], bool]
+    db: sqlite3.Connection,
+    query: FileQuery,
+    contents: Mapping[str, Collection[int]],
+    root_ids: Collection[int],
+    should_stop: Callable[[], bool],
 ) -> Iterator[tuple]:
     """Every match, as (is it only the folder that matches?, -time, path, root id, version id, size, time, gone since).
 
     Sorted like that, the best matches come first. Looking at the names here, and not in SQL, is as fast, and knows upper
-    and lower case in every language.
+    and lower case in every language. `contents`: for each word that looks like a hash, the ids of the contents that have it.
     """
     words = _Words(query.words)
+    words_by_content: dict[int, set[str]] = defaultdict(set)  # words that needn't be in a name, because they are the hash
+    for word, content_ids in contents.items():
+        for content_id in content_ids:
+            words_by_content[content_id].add(comparable(word))
     folders = {
         folder_id: (root_id, path, words.missing_in_folder(path))
         for folder_id, root_id, path in db.execute("SELECT id, root_id, path FROM folder")
@@ -146,7 +175,7 @@ def _matches(
     cursor = db.cursor()
     cursor.row_factory = None  # for a million files, plain tuples make a difference
     cursor.execute(*_candidates(query))
-    for number, (version_id, folder_id, name, size, changed_ns, gone_since) in enumerate(cursor):
+    for number, (version_id, folder_id, name, size, changed_ns, gone_since, content_id) in enumerate(cursor):
         if number % ROWS_BETWEEN_STOP_CHECKS == 0 and should_stop():
             raise ScanCancelled("The search was cancelled.")
         folder = folders.get(folder_id)
@@ -154,8 +183,12 @@ def _matches(
             continue
         root_id, folder_path, missing_words = folder
         name_to_compare = comparable(name) if words else ""
+        all_words = None
+        if content_id in words_by_content:
+            hashes = words_by_content[content_id]
+            missing_words, all_words = ([word for word in some if word not in hashes] for some in (missing_words, words.parts))
         if words.are_in(name_to_compare, missing_words, folder_path):
-            is_only_folder = not words.are_in(name_to_compare)
+            is_only_folder = not words.are_in(name_to_compare, all_words)
             yield is_only_folder, -(changed_ns or 0), join(folder_path, name), root_id, version_id, size, changed_ns, gone_since
 
 
@@ -178,7 +211,7 @@ def _candidates(query: FileQuery) -> tuple[str, dict]:
     }
     conditions += [condition for condition, limit in limits.items() if limit is not None]
     sql = f"""
-        SELECT v.id, v.folder_id, v.name, c.size, v.mtime_ns, gone.started_at
+        SELECT v.id, v.folder_id, v.name, c.size, v.mtime_ns, gone.started_at, v.content_id
         FROM file_version AS v
         JOIN content   AS c    ON c.id = v.content_id
         LEFT JOIN scan AS gone ON gone.id = v.removed_in_scan_id
@@ -192,23 +225,23 @@ class _Words:
 
     def __init__(self, text: str):
         words = comparable(text).split()
-        self._parts = tuple(word for word in words if not re.search(r"[*?]", word))
+        self.parts = tuple(word for word in words if not re.search(r"[*?]", word))
         self._patterns = tuple(re.compile(translate(word.replace("[", "[[]"))) for word in words if re.search(r"[*?]", word))
 
     def __bool__(self) -> bool:
-        return bool(self._parts or self._patterns)
+        return bool(self.parts or self._patterns)
 
     def missing_in_folder(self, path: str) -> tuple[str, ...]:
         """Those that have to be in the name of the file, because they aren't in the path of its folder."""
         path = comparable(path)
-        return tuple(word for word in self._parts if word not in path)
+        return tuple(word for word in self.parts if word not in path)
 
     def are_in(self, name: str, parts: Sequence[str] | None = None, folder: str = "") -> bool:
         """True if the name has these parts (else: all of them), and if it matches all patterns.
 
         A part such as "norway/img" can begin in the path of the folder.
         """
-        for part in self._parts if parts is None else parts:
+        for part in self.parts if parts is None else parts:
             if part not in name and ("/" not in part or part not in f"{comparable(folder)}/{name}"):
                 return False
         return all(pattern.match(name) for pattern in self._patterns)

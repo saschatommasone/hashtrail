@@ -260,8 +260,8 @@ A copy can get damaged on the disk, without anybody saving it (bit rot). A norma
 unchanged files again. `hashtrail scan FOLDER --verify` (or "Verify every file…" in the window) does. A file whose content changed while its
 size and modification time stayed the same was not saved by anyone: it may be damaged, e.g. by a failing disk, or a program kept the old
 time on purpose. Such files are listed with intact copies of their old content elsewhere in the catalog, and the command ends with
-exit code 1. (To look for such copies again later: `hashtrail where OLD_HASH`. It needs the whole hash, which `hashtrail history FILE -f json`
-shows.) A verify takes as long as a first scan.
+exit code 1. (To look for such copies again later: `hashtrail where OLD_HASH`. `hashtrail history FILE -f json` shows
+the hash.) A verify takes as long as a first scan.
 
 - Verify your backups from time to time, and always before you delete the original because of them: only a verify notices that a copy has
   been damaged since it was read. When that was done last is on the page "Roots", in the column "Verified", and the answer of the "Backup check" says it for the

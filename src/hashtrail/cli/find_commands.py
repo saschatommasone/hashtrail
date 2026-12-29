@@ -1,4 +1,4 @@
-"""Commands that find files: find (by name, size or date), and where (every place of one content)."""
+"""Commands that find files: find (by name, size, date or hash), and where (every place of one content)."""
 
 from typing import Annotated, Optional
 
@@ -23,7 +23,7 @@ def find(
         Optional[list[str]],
         typer.Argument(
             help="Parts of the file's name, or of the folders above it, in any order. With * or ?, the whole name, "
-            "e.g. '*.jpg' (in quotes).",
+            "e.g. '*.jpg' (in quotes). Or its SHA-256: the first 8 digits are enough.",
         ),
     ] = None,
     root: RootsOption = None,
@@ -39,7 +39,7 @@ def find(
     limit: LimitOption = 100,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:
-    """Find files by name, size or date, also on disks that aren't connected.
+    """Find files by name, size, date or hash, also on disks that aren't connected.
 
     Shows what the last scans have found, those with all words in their own name first, then the newest ones.
     """
@@ -64,6 +64,7 @@ def find(
             "state": with_note(file.state, file.note) if output_format is OutputFormat.table else file.state,
             "note": file.note,
             "gone_since": file.gone_since,
+            "sha256": file.sha256.hex(),
         }
         for file in result.files
     ]
@@ -74,6 +75,7 @@ def find(
         Column("state", "State" if any(file.state for file in result.files) else ""),
         Column("gone_since", "Gone since" if gone else "", format_local),
         Column("note"),
+        Column("sha256"),
     ]
     print_rows(rows, columns, output_format, if_empty=result.describe())
     if output_format is OutputFormat.table and result.count:
@@ -89,7 +91,8 @@ def where(
         str,
         typer.Argument(
             metavar="FILE",
-            help="A file on this computer, a file in the catalog (ROOT:PATH, it may be gone by now), or a SHA-256 hash.",
+            help="A file on this computer, a file in the catalog (ROOT:PATH, it may be gone by now), or a SHA-256 hash (the first "
+            "digits are enough).",
         ),
     ],
     output_format: FormatOption = OutputFormat.table,

@@ -76,7 +76,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/touched_files.py` | files that were changed, but have their old size and date, as the containers of encrypted disks |
 | `analysis/backup_checks.py` | files without a backup, and lost files |
 | `analysis/blind_spots.py` | what the catalog can't know: reasons to doubt an answer |
-| `analysis/file_search.py` | finding files by name, size or date |
+| `analysis/file_search.py` | finding files by name, size, date or hash |
 | `analysis/changes.py`, `analysis/file_history.py` | diff, history and where |
 | `export.py`, `importing/manifest.py` | writing and reading lists of hashes (`sha256sum` format) |
 | `gui/` | the window; one module per page in `gui/pages/`, see [`gui/__init__.py`](../src/hashtrail/gui/__init__.py) |

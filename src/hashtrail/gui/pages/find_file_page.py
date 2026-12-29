@@ -1,4 +1,4 @@
-"""Page "Find a file": by its name, size or date (see file_search_tab.py), or every place where a content is or was."""
+"""Page "Find a file": by its name, size, date or hash (see file_search_tab.py), or every place where a content is or was."""
 
 from collections import Counter
 from collections.abc import Sequence
@@ -62,7 +62,7 @@ class FindFilePage(QWidget):
         self.search_tab = FileSearchTab(session)
         self.places_tab = FilePlacesTab(session)
         self.tabs = QTabWidget()
-        self.tabs.addTab(self.search_tab, "By name, size or date")
+        self.tabs.addTab(self.search_tab, "By name, size, date or hash")
         self.tabs.addTab(self.places_tab, "Where else is this file?")
         layout.addWidget(self.tabs, stretch=1)
         self.search_tab.details_wanted.connect(self.look_up)
@@ -92,7 +92,7 @@ class FilePlacesTab(QWidget):
             )
         )
         self.query = QLineEdit()
-        self.query.setPlaceholderText("A path, a file in the catalog such as pool:Photos/a.jpg, or a SHA-256 hash")
+        self.query.setPlaceholderText("A path, a file in the catalog such as pool:Photos/a.jpg, or a SHA-256 (the first 8 digits are enough)")
         self.query.setClearButtonEnabled(True)
         choose_button = QPushButton("Choose file…")
         self.find_button = primary_button("Find")

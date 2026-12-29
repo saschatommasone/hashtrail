@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Find files by hash:** the search on the page "Find a file" (and `hashtrail find`) also takes a SHA-256, together with other words or alone. The first 8 digits are enough, also for "Where
+  else is this file?" and `hashtrail where`, which needed the whole one before. With a right-click, you copy the hash of a file. `hashtrail find -f json` has it, too.
 - **Network disks are listed faster:** several folders at the same time, and on a Mac, the details of all files in a folder at once. That shortens the first step of
   every scan ("Looking for changes"). How much depends on the NAS.
 - **Scan with options…** in the menu of a root: only a folder in it, more or fewer files at the same time, and stop after some hours. The next scan goes on from

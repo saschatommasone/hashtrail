@@ -1,10 +1,10 @@
-"""The tab "By name, size or date" of the page "Find a file": like `hashtrail find`."""
+"""The tab "By name, size, date or hash" of the page "Find a file": like `hashtrail find`."""
 
 from datetime import datetime, time, timedelta
 
 from PyQt6.QtCore import QDate, pyqtSignal
 from PyQt6.QtGui import QKeySequence, QShortcut
-from PyQt6.QtWidgets import QCheckBox, QDateEdit, QLabel, QLineEdit, QMenu, QVBoxLayout
+from PyQt6.QtWidgets import QApplication, QCheckBox, QDateEdit, QLabel, QLineEdit, QMenu, QVBoxLayout
 
 from hashtrail.analysis.file_search import FileQuery, FoundFile, SearchResult, find_files
 from hashtrail.gui.dialogs import add_place_actions, show_place
@@ -36,7 +36,7 @@ TIME_CHOICES = [  # how many days ago
     ("in the last year", 365),
     ("between…", BETWEEN),
 ]
-NOTHING_WANTED = "Type a part of the name, e.g. “invoice 2024” or “*.jpg”, or choose a size or a date."
+NOTHING_WANTED = "Type a part of the name, e.g. “invoice 2024” or “*.jpg”, or the hash of a file (SHA-256), or choose a size or a date."
 
 
 class FileSearchTab(SearchPage):
@@ -47,7 +47,7 @@ class FileSearchTab(SearchPage):
     def __init__(self, session: Session):
         super().__init__(session)
         self.words = QLineEdit()
-        self.words.setPlaceholderText("Parts of the name, or of the folders above it")
+        self.words.setPlaceholderText("Parts of the name, or of the folders above it, or a SHA-256")
         self.words.setClearButtonEnabled(True)
         self.size = Choice(SIZE_CHOICES)
         self.changed = Choice(TIME_CHOICES)
@@ -159,6 +159,7 @@ class FileSearchTab(SearchPage):
     def _add_file_actions(self, menu: QMenu, file: FoundFile) -> None:
         menu.addAction("Every place and version of this file", lambda: self.details_wanted.emit(file.location.label))
         add_place_actions(menu, self, self.session, file.location)
+        menu.addAction("Copy its hash (SHA-256)", lambda: QApplication.clipboard().setText(file.sha256.hex()))
 
 
 def _day_field(day: QDate) -> QDateEdit:

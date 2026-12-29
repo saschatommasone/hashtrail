@@ -178,6 +178,26 @@ def test_content_can_be_given_as_hash_file_or_location(db, tmp_path):
     assert resolve_content_hash(db, str(folder / "a.txt")) == expected
 
 
+def test_beginning_of_a_hash_is_enough_if_it_is_clear(db, tmp_path, monkeypatch):
+    write_files(tmp_path / "tree", {"a.txt": "alpha", "b.txt": "bravo"})
+    scan_tree(db, tmp_path / "tree")
+    whole = sha256("alpha").hex()
+    assert resolve_content_hash(db, whole[:8]) == resolve_content_hash(db, f" {whole[:13].upper()} ") == sha256("alpha")
+    # Another content that begins in the same way.
+    db.execute("INSERT INTO content (sha256, size) VALUES (?, 5)", (bytes.fromhex(whole[:10] + "0" * 54),))
+    assert resolve_content_hash(db, whole[:20]) == resolve_content_hash(db, whole) == sha256("alpha")
+    with pytest.raises(HashtrailError, match="2 contents have a hash that begins with .* Please give more of its digits"):
+        resolve_content_hash(db, whole[:8])
+    with pytest.raises(HashtrailError, match="knows no content whose SHA-256 begins with 00000000.$"):
+        resolve_content_hash(db, "00000000")
+    with pytest.raises(HashtrailError, match="such as MD5 and SHA-1"):
+        resolve_content_hash(db, "0" * 40)
+    # A file with such a name comes first.
+    write_files(tmp_path / "here", {whole[:8]: "charlie"})
+    monkeypatch.chdir(tmp_path / "here")
+    assert resolve_content_hash(db, whole[:8]) == sha256("charlie")
+
+
 def test_reading_a_big_file_can_be_stopped(db, tmp_path):
     write_files(tmp_path, {"film.mp4": "x" * 3_000_000})
     chunks = []
