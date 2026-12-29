@@ -178,6 +178,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   scan while that disk was gone. And 200 more random sequences of scans, removed roots, deleted logs, and catalogs that were replaced.
 - Scripts for cleaning up: on the same disks (there only in bash), and in bash, dash and zsh after 480 more random changes, and with files whose names
   are commands.
+- The questions of the script for cleaning up, in a real terminal: every answer, Ctrl-C and Ctrl-D, in bash, dash and zsh. The disk without a Trash was
+  simulated (a stand-in for `trash` that does nothing).
 - The scripts that rebuild folders and replace damaged files: killed at random moments in about 100 more random worlds each, and in bash, dash and zsh. No content got
   lost, and every new file had the right one.
 - Finding files by name in a catalog with a million files (1 second), and adding up the waste of its folders (2 seconds).
@@ -195,7 +197,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   stand-in for hashtrail.
 - Real memory cards, and which volumes are on the same disk (`disk_behind`) on a Mac with several disks, or on Linux.
 - Downloading real files from iCloud or another cloud (`--download`). Other files stood in for them.
-- Moving files to the real Trash with a script for cleaning up, and starting the script with a double-click. The tests use a stand-in for the Trash.
+- Moving files to the real Trash with a script for cleaning up, what `trash` does on a real network disk without one, and starting the script with a
+  double-click. The tests use a stand-in for the Trash.
 - The pages and dialogs of the app that are new since version 1.0.0, on a real screen and by a person.
 - Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
   it: without a terminal, and with an almost empty environment.)

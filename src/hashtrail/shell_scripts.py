@@ -25,6 +25,16 @@ if ! command -v sha256sum >/dev/null 2>&1 && ! command -v shasum >/dev/null 2>&1
 fi
 """
 
+# For the answer to a question. Everywhere else, Ctrl-C only sets `is_stopped`, so that no file is left half done. While the
+# script waits for an answer, nothing is half done, so it ends at once. (Else, the sh of a Mac would first wait for Enter.)
+READ_ANSWER = r"""read_answer() {
+    trap - HUP INT TERM
+    answer=
+    [ $is_stopped = yes ] || read -r answer || answer=
+    trap 'is_stopped=yes' HUP INT TERM
+}
+"""
+
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 
 

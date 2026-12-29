@@ -5,9 +5,11 @@ found out before: right before a file is removed, it is compared with the copy t
 also be run days later, or twice. And if somebody has made a second one that cleans up the other way round, the copies are
 gone when it is run, and it leaves everything alone.
 
-By default, the files go to the Trash, so everything can be taken back. Network disks don't have one. For them, the script can
-delete files for good. As a share can be connected twice, it gives such a file another name first: if the copy has the new
-name then, too, or is gone, they are the same file, and it gets its name back.
+By default, the files go to the Trash, so everything can be taken back. Most network disks don't have one. The script notices that
+at the first file, and asks what to do. (It isn't enough to name an option: after a double-click, nobody can add one.) It only
+deletes files for good if the user has typed "delete", or has started it with --delete. As a share can be connected twice, it
+gives such a file another name first: if the copy has the new name then, too, or is gone, they are the same file, and it gets
+its name back.
 
 What it has in common with other scripts is in shell_scripts.py.
 """
@@ -21,7 +23,7 @@ import structlog
 
 from hashtrail.analysis.cleanup import CleanupPlan
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import READ_ANSWER, fill_in, for_comment, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -33,9 +35,9 @@ _SCRIPT = r"""#!/bin/sh
 #     @FOLDER@
 # hashtrail itself never deletes anything. This script does, but only if you run it:
 #
-#     sh @NAME@              asks first, then moves the files to the Trash
+#     sh @NAME@              asks first, then moves the files to the Trash. (If the disk has none, it asks what to do.)
 #     sh @NAME@ --check      only compares them, and changes nothing
-#     sh @NAME@ --delete     asks first, then deletes them for good, e.g. on a network disk, which has no Trash
+#     sh @NAME@ --delete     asks first, then deletes them for good, e.g. on a network disk without a Trash
 #
 # At the end, there is a line for each file that could go: @AMOUNT@. Behind each of them is the copy that
 # stays. Right before a file is removed, it is compared with this copy, byte by byte. If they are different, or if one of
@@ -56,6 +58,7 @@ left_alone=0
 is_stopped=no
 trap 'is_stopped=yes' HUP INT TERM # HUP: somebody closes the window of the Terminal
 
+@READ_ANSWER@
 leave_alone() { # REASON
     left_alone=$((left_alone + 1))
     printf 'LEFT ALONE. %s\n' "$1"
@@ -104,6 +107,33 @@ delete_for_good() { # FILE COPY
     fi
 }
 
+ask_without_trash() { # FILE COPY
+    # Only as long as nothing could be moved to the Trash. Else, the disk has one, and the reason is this file, e.g. a locked one.
+    printf 'It could not be moved to the Trash.\n\n'
+    printf 'Many network disks have no Trash. What should happen to this file, and to all that come after it?\n'
+    printf '    delete   delete them FOR GOOD. Each is still compared with its copy right before.\n'
+    printf '    skip     leave this one alone, and try to move the next one to the Trash\n'
+    printf '    Enter    stop\n'
+    printf 'Please type a word, or only press Enter: '
+    read_answer
+    printf '\n'
+    case $answer in
+        delete)
+            how=delete
+            printf '%s: ' "$1"
+            delete_for_good "$1" "$2"
+            ;;
+        skip)
+            printf '%s: ' "$1"
+            leave_alone "It could not be moved to the Trash."
+            ;;
+        *)
+            printf 'Nothing was changed.\n'
+            exit 1
+            ;;
+    esac
+}
+
 remove() { # FILE COPY
     if [ $is_stopped = yes ]; then
         finish
@@ -127,10 +157,12 @@ remove() { # FILE COPY
         note_removed "$2"
     else
         move_to_trash "$1"
-        if [ -e "$1" ]; then
-            leave_alone "It could not be moved to the Trash. Network disks don't have one: for them, there is --delete."
-        else
+        if [ ! -e "$1" ]; then
             note_removed "$2"
+        elif [ "$removed" -gt 0 ] || [ $is_stopped = yes ]; then
+            leave_alone "It could not be moved to the Trash."
+        else
+            ask_without_trash "$1" "$2"
         fi
     fi
 }
@@ -147,7 +179,7 @@ if [ $how != check ]; then
         printf 'This deletes %s FOR GOOD.\n' @AMOUNT_QUOTED@
     fi
     printf 'Each file is compared with the copy that stays right before. Go on? [y/N] '
-    read -r answer || answer=
+    read_answer
     case $answer in
         [yY] | [yY][eE][sS]) ;;
         *) printf 'Nothing was changed.\n'; exit 0 ;;
@@ -173,6 +205,7 @@ def script_for(plan: CleanupPlan, name: str) -> bytes:
     root = plan.folder.root_name
     scan_again = f"Now scan {root} again, so that hashtrail knows about it. (On the command line: hashtrail scan {shlex.quote(root)})"
     texts = {
+        "READ_ANSWER": READ_ANSWER,
         "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
         "FOLDER": for_comment(f"{plan.folder.label}  ({plan.folder.disk_path})"),
         "NAME": for_comment(name),

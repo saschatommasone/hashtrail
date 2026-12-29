@@ -11,6 +11,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -461,8 +462,9 @@ def test_deleting_for_good_is_said_clearly_and_has_to_be_wanted(db, tmp_path, sc
     assert script.trashed() == set()
 
 
+@pytest.mark.parametrize("is_asked", [False, True])  # because the disk has no Trash
 @pytest.mark.parametrize("is_remembered", [False, True])
-def test_same_file_reached_in_two_ways_is_not_deleted(db, tmp_path, script, is_remembered):
+def test_same_file_reached_in_two_ways_is_not_deleted(db, tmp_path, script, is_remembered, is_asked):
     """If a share is connected twice and doesn't tell the numbers of its files, only this shows that they are one file.
 
     Two such ways can't be made here. So the copy is one that gets another name together with the file. The computer can
@@ -475,7 +477,8 @@ def test_same_file_reached_in_two_ways_is_not_deleted(db, tmp_path, script, is_r
     there, back = (f"/bin/cp {copy} {renamed}", f"/bin/rm {renamed}") if is_remembered else (f"/bin/mv {copy} {renamed}", f"/bin/mv {renamed} {copy}")
     write_files(tmp_path / "programs", {"mv": f'#!/bin/sh\n/bin/mv "$@"\ncase $1 in *a.jpg) {there} ;; *a.jpg.*) {back} ;; esac\n'})
     (tmp_path / "programs/mv").chmod(0o755)
-    result = script.run("--delete")
+    script.set_trash(NO_TRASH)
+    result = script.run(answer="y\ndelete\n") if is_asked else script.run("--delete")
     assert "1 deleted, 1 left alone" in result.stdout and "is the same file" in result.stdout
     assert files_in(usb) == {"a.jpg"} and (usb / "a.jpg").read_text() == "a"
 
@@ -490,13 +493,107 @@ def test_script_stops_if_the_copy_disappears_too(db, tmp_path, script):
     assert result.returncode == 1 and "take the file back out of the Trash" in result.stdout and files_in(usb) == {"b.jpg"}
 
 
-def test_trash_that_does_not_work(db, tmp_path, script):
+NO_TRASH = "echo '# Error: the volume does not have one'; exit 0"  # as on a network disk. The exit code can't be relied on
+
+
+def disk_without_trash(db, tmp_path: Path, script: Script) -> dict[str, str]:
+    """Three files that could go, on a disk without a Trash. The programs that compare files note what they do."""
+    files = {"a.jpg": "a", "b.jpg": "b", "c.jpg": "c"}
+    scan(db, tmp_path, usb=files, nas=files)
+    save_script(plan(db, "usb:"), script.file)
+    script.set_trash(NO_TRASH)
+    write_files(tmp_path / "programs", {"cmp": f'#!/bin/sh\necho x >>{shlex.quote(str(tmp_path))}/compared\n/usr/bin/cmp "$@"\n'})
+    (tmp_path / "programs/cmp").chmod(0o755)
+    return files
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_disk_without_a_trash_is_noticed_at_the_first_file(db, tmp_path, script, shell):
+    """Before, the script compared all files, which takes hours on a network disk, only to leave each of them alone. And after a
+    double-click, nobody can add --delete."""
+    files = disk_without_trash(db, tmp_path, script)
+    for answer in ("y\n", "y\n\n", "y\ny\n", "y\nd\n", "y\nno\n"):  # only a whole "delete" deletes something
+        (tmp_path / "compared").unlink(missing_ok=True)
+        result = script.run(answer=answer, shell=shell)
+        assert result.returncode == 1 and result.stdout.endswith("Nothing was changed.\n") and "FOR GOOD" in result.stdout
+        assert "/a.jpg: " in result.stdout and "/b.jpg: " not in result.stdout and "the volume does not have one" in result.stdout
+        assert (tmp_path / "compared").read_text() == "x\n"
+        assert files_in(tmp_path / "usb") == files_in(tmp_path / "nas") == set(files)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+def test_disk_without_a_trash_where_the_user_wants_to_delete(db, tmp_path, script, shell):
+    files = disk_without_trash(db, tmp_path, script)
+    write_files(tmp_path, {"nas/b.jpg": "changed"})
+    result = script.run(answer="y\ndelete\n", shell=shell)
+    assert (result.returncode, result.stderr) == (0, "") and "2 deleted, 1 left alone." in result.stdout
+    assert result.stdout.count("the volume does not have one") == 1  # it isn't tried, nor asked, again
+    assert files_in(tmp_path / "usb") == {"b.jpg"} and files_in(tmp_path / "nas") == set(files)
+
+
+def test_one_file_that_cannot_be_moved_to_the_trash(db, tmp_path, script):
+    """E.g. because it is locked. The disk has a Trash, so the others go there, and nothing has to be deleted for good."""
+    files = disk_without_trash(db, tmp_path, script)
+    works = f'mv "$1" {shlex.quote(str(script.trash))}/'
+    script.set_trash(f'case $1 in *a.jpg) exit 1 ;; *) {works} ;; esac')
+    result = script.run(answer="y\nskip\n")
+    assert result.returncode == 0 and "2 moved to the Trash, 1 left alone." in result.stdout
+    assert files_in(tmp_path / "usb") == {"a.jpg"} and script.trashed() == {b"b", b"c"}
+    # If it has worked before, there is no question at all.
+    write_files(tmp_path / "usb", files)
+    for file in script.trash.iterdir():
+        file.unlink()
+    script.set_trash(f'case $1 in *b.jpg) exit 1 ;; *) {works} ;; esac')
+    result = script.run(answer="y\ndelete\n")
+    assert "2 moved to the Trash, 1 left alone." in result.stdout and "FOR GOOD" not in result.stdout
+    assert files_in(tmp_path / "usb") == {"b.jpg"} and script.trashed() == {b"a", b"c"}
+
+
+def test_question_comes_again_while_nothing_has_worked(db, tmp_path, script):
+    disk_without_trash(db, tmp_path, script)
+    result = script.run(answer="y\nskip\ndelete\n")
+    assert result.returncode == 0 and "2 deleted, 1 left alone." in result.stdout and files_in(tmp_path / "usb") == {"a.jpg"}
+
+
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_script_that_is_stopped_while_a_file_is_moved_to_the_trash_asks_nothing(db, tmp_path, script, how):
+    """The file is still there then, but that doesn't mean that the disk has no Trash."""
+    files = disk_without_trash(db, tmp_path, script)
+    script.set_trash(f"kill -{how.value} $PPID")
+    result = script.run(answer="y\ndelete\n")
+    assert result.returncode == 130 and "FOR GOOD" not in result.stdout and files_in(tmp_path / "usb") == set(files)
+
+
+@pytest.mark.parametrize("shell", SHELLS)
+@pytest.mark.parametrize("question", ["Go on? [y/N] ", "or only press Enter: "])
+@pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])
+def test_ctrl_c_ends_the_script_at_once_while_it_asks(db, tmp_path, script, shell, question, how):
+    """The sh of a Mac waited for Enter first, as if Ctrl-C did nothing. That isn't what you want to see at such a question."""
+    files = disk_without_trash(db, tmp_path, script)
+    environment = {"PATH": f"{tmp_path}/programs:/usr/bin:/bin"}
+    with subprocess.Popen(
+        [*shell.split(), str(script.file)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=environment, preexec_fn=listen_to_signals
+    ) as process:
+        try:
+            if "Enter" in question:
+                process.stdin.write(b"y\n")
+                process.stdin.flush()
+            shown = b""
+            while not shown.endswith(question.encode()):
+                shown += (letter := os.read(process.stdout.fileno(), 1))
+                assert letter, shown
+            time.sleep(0.1)  # until it really waits for the answer
+            process.send_signal(how)
+            assert process.wait(timeout=10) != 0  # nobody has pressed Enter
+        finally:
+            process.kill()
+    assert files_in(tmp_path / "usb") == files_in(tmp_path / "nas") == set(files)
+
+
+def test_system_without_a_program_for_the_trash(db, tmp_path, script):
     scan(db, tmp_path, usb={"a.jpg": "a"}, nas={"a.jpg": "a"})
     save_script(plan(db, "usb:"), script.file)
-    script.set_trash("exit 0")  # says that all is well, but does nothing, as on a network disk
-    result = script.run()
-    assert "It could not be moved to the Trash." in result.stdout and "0 moved to the Trash, 1 left alone" in result.stdout
-    (tmp_path / "few programs").mkdir()  # a system without a Trash
+    (tmp_path / "few programs").mkdir()
     for name in ("sh", "cmp", "mv", "rm"):
         (tmp_path / "few programs" / name).symlink_to(shutil.which(name))
     result = script.run(path=str(tmp_path / "few programs"))
@@ -639,8 +736,12 @@ def test_no_content_ever_gets_lost(db, tmp_path, script, seed):
     before = contents_of(roots)
     for file in scripts:
         script.file = file
-        result = script.run(*rng.choice([[], ["--delete"], ["--delete"], ["--check"]]), shell=rng.choice(SHELLS))
-        assert result.returncode == 0, result.stdout + result.stderr
+        works = f'mv "$1" "$(mktemp -d {shlex.quote(str(script.trash))}/XXXXXX)"/'
+        script.set_trash(rng.choice([works, works, NO_TRASH, f"case $1 in *[ab]) exit 1 ;; *) {works} ;; esac"]))
+        answers = "".join(f"{rng.choice(['delete', 'delete', 'skip', 'skip', ''])}\n" for _ in range(3))
+        result = script.run(*rng.choice([[], [], ["--delete"], ["--check"]]), answer=f"y\n{answers}", shell=rng.choice(SHELLS))
+        is_stopped = result.stdout.endswith("Nothing was changed.\n") and "FOR GOOD" in result.stdout
+        assert result.returncode == is_stopped, result.stdout + result.stderr
         assert contents_of(roots) == before
     assert not list(tmp_path.rglob("*.hashtrail-delete"))
 

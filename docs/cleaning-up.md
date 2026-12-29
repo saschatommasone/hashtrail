@@ -52,9 +52,11 @@ So hashtrail itself still deletes nothing. The script does, but it doesn't rely 
 with the copy that stays, byte by byte. If they are different, or if one of them is gone, the file is left alone. You can run it later, or twice. Even
 two scripts that clean up two folders in both directions do no harm: the second one finds no copies anymore.
 
-- **The files go to the Trash**, so you can take them back. (Their space is only free when you empty it.) Network disks have no Trash. For them,
-  `sh cleanup.sh --delete` deletes the files for good. `sh cleanup.sh --check` only compares them. (The Trash needs macOS 15 or newer, or a Linux with
-  `gio` or `trash`.)
+- **The files go to the Trash**, so you can take them back. (Their space is only free when you empty it.) The Trash needs macOS 15 or newer, or a Linux with
+  `gio` or `trash`. `sh cleanup.sh --check` only compares the files.
+- **Many network disks have no Trash.** The script notices that at the first file, and asks what to do: type `delete` to delete the files for good, each only after
+  it was compared with its copy. If you only press Enter, nothing is changed. To delete them for good from the start, use `sh cleanup.sh --delete`. (Some NAS have
+  a recycle bin of their own. If it is switched on, the files may still be there afterwards, with `.hashtrail-delete` at the end of their names.)
 - **Nothing outside of the folder is ever removed.** With `--keep nas:Photos` (in the window: "if there is a copy"), only copies in that folder count.
 - Copies in a root that you have marked as a backup ("Backup: copies in here are wanted") only count if you name that root as the place of the copies. A backup is
   meant to be the second copy, not the only one.
