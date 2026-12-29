@@ -1555,12 +1555,20 @@ def test_ctrl_c_in_the_terminal_closes_the_window(qt_app, tmp_path, monkeypatch)
     handler_before = signal.getsignal(signal.SIGINT)  # and put back after the test
     emergency_exit = QTimer()
     emergency_exit.timeout.connect(lambda: qt_app.exit(99))
-    emergency_exit.start(8000)
     ctrl_c = threading.Timer(0.3, os.kill, (os.getpid(), signal.SIGINT))
-    QTimer.singleShot(0, ctrl_c.start)  # as soon as the window is ready
+
+    def begin() -> None:  # as soon as the window is ready: on a busy computer, that alone can take many seconds
+        ctrl_c.start()
+        emergency_exit.start(30_000)
+
+    QTimer.singleShot(0, begin)
     try:
         assert app.main(tmp_path / "catalog.db") == 0
     finally:
+        emergency_exit.stop()
+        ctrl_c.cancel()  # else, it could come during the next test, and all tests would crash
+        if ctrl_c.is_alive():
+            ctrl_c.join()
         signal.signal(signal.SIGINT, handler_before)
         qt_app.setStyleSheet("")
 
