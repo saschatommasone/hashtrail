@@ -19,12 +19,14 @@ os.environ["QT_SCALE_FACTOR"] = "2"  # sharp on every display
 import structlog
 from PyQt6.QtWidgets import QApplication, QTableWidget
 
+from hashtrail.analysis import disk_risks
 from hashtrail import finder_actions, launch_agent
 from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import require_root, set_root_schedule
 from hashtrail.gui.main_window import MainWindow
 from hashtrail.gui.style import apply_colors
+from hashtrail.mounted_disks import DiskBehind
 from hashtrail.scan.scanner import scan_address
 
 IMAGES = Path(__file__).parent / "images"
@@ -103,7 +105,14 @@ class Photographer:
                         item.setText(text.replace(str(self._disks), "/Volumes"))
 
 
+def pretend_there_are_three_disks() -> None:
+    """All of them are only folders on this computer."""
+    names = {"nas-photos": "nas", "usb-disk": "usb-disk", "documents": "this computer"}
+    disk_risks._disk_behind_root = lambda root: DiskBehind(names[root.name], names[root.name], is_machine=root.name == "nas-photos")
+
+
 def main() -> None:
+    pretend_there_are_three_disks()
     structlog.configure(wrapper_class=structlog.make_filtering_bound_logger(50))  # be quiet
     IMAGES.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as temporary:
@@ -138,6 +147,10 @@ def main() -> None:
             photographer.take(f"clean-up-{mode}")
             window.compare_folders("nas-photos:2024 Garden", "usb-disk:Old backup/Garden")
             photographer.take(f"compare-{mode}")
+            window.show_page(window.backup_check_page)
+            window.backup_check_page.tabs.setCurrentWidget(window.backup_check_page.disks_tab)
+            window.backup_check_page.disks_tab.check()
+            photographer.take(f"disks-{mode}")
             window.show_page(window.find_file_page)
             window.find_file_page.search_tab.words.setText("norway *.jpg")
             photographer.take(f"find-{mode}")

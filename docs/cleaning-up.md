@@ -183,6 +183,11 @@ belong together, and so do all shares and SSH folders of one NAS: a copy on the 
   IP address, counts as two machines. The answer says so if that is possible.
 - The disks inside of a NAS count as one. Whether it survives if one of them breaks depends on how it was set up.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/disks-dark.png">
+  <img src="images/disks-light.png" alt="“2 disks hold something that exists nowhere else.” Below that, three disks with the number of contents that are only there, and the files on the selected one.">
+</picture>
+
 ### Retiring a disk
 
 An old disk shall go, or it is broken already? Select it there, and click "Retire this disk…" (or: `hashtrail retire usb-disk`).
