@@ -64,6 +64,19 @@ def test_from_the_first_question_to_the_end(db, tmp_path, on_disk):
         plan_copying(db, require_root(db, "nas"), "", _root_on_same_disk(db, tmp_path), without_roots=["same"])
 
 
+def test_two_disks_that_only_have_each_other(db, tmp_path, on_disk):
+    """Each of them can go, but not both. In the window, hashtrail remembers what it has said about the first one."""
+    scan(db, tmp_path, usb={"a": "a", "b": "b"}, nas={"x/a": "a", "x/b": "b"}, third={"a": "a"})
+    first, second = plan_retiring(db, "disk of usb"), plan_retiring(db, "disk of nas")
+    assert first.tone == second.tone == "good" and "So retire only one disk, and check the next one after that." in first.remarks[0]
+    could_go = [root.report.folder for root in first.roots]
+    second = plan_retiring(db, "disk of nas", could_go=could_go)
+    assert (second.tone, second.can_go, second.either_or) == ("neutral", True, ["usb:/"])
+    assert second.verdict == "Either disk of nas can go or usb:/, but not both: 1 file would be gone!"
+    assert plan_retiring(db, "disk of usb", could_go=could_go).tone == "good"
+    assert check_coverage(db, require_root(db, "nas"), "x", could_go=could_go).verdict.startswith("Either nas:x can go or usb:/")
+
+
 def _root_on_same_disk(db, tmp_path: Path) -> Path:
     scan(db, tmp_path, same={"x": "x"})
     return tmp_path / "same"

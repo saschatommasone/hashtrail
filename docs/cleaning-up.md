@@ -162,6 +162,10 @@ replaced. If it was touched since hashtrail has read it, it is read once more. T
   count: `--in ROOT` (in the window: "with copies in ROOT"). Then they count, as do those from an imported list. But the answer is never green because of them,
   and says why: maybe you only wanted to know whether everything is in that root.
 
+Two folders with the same files are copies of each other. So the answer is good for both of them, but if you delete both, everything is gone. Each answer says in which
+folder the copies are. **Delete only one folder, and check the next one after that.** The window remembers for which folders the answer was good, until you quit hashtrail. If the
+next one only has copies in there, the answer is "Either … can go or …, but not both". On the command line, each answer stands alone.
+
 Hard links do count: if one of the names is deleted, the content stays under the other one. So do the files of a cloned disk, as long as
 both disks are connected (otherwise they can't be told apart).
 
@@ -172,8 +176,12 @@ The window shows it in color, the command line also by its [exit code](command-l
 | Answer | Meaning |
 |---|---|
 | "Everything in … also exists somewhere else." (green) | The folder and all copies were looked at just now. |
+| "Either … can go or …, but not both", or "Delete only one of these: …" (not green) | The only copies are in a folder that you have checked before, and that could go as well. |
 | "According to the last scans, …" (not green) | Some copies can't be looked at right now: their disk isn't connected, or they are on another machine. They may be gone. If the disk only has another name now, they may even be the files you are about to delete; the answer mentions that. |
 | "Don't delete …" (red) | Some files have no copy, are new or changed since the last scan, can't be read, or are skipped because of your own patterns. (The usual clutter such as thumbnails and `.DS_Store` is not reported.) Or the folder can't be looked at right now, and no scan has ever seen all of it. |
+
+In the window, a good answer is only valid for 10 minutes. After that, it says when it was true: somebody could have deleted the copies since. If the copies were read
+only once, more than 90 days ago, the answer also says when that was. Whether a disk can still read them, only a [verify](#replacing-damaged-files) tells.
 
 "Files without backup" (`hashtrail unique`) uses the same rules, but doesn't look at every copy on the disk. Hard links are no backup there:
 if the disk fails, both names are gone. But a copy in any other root counts, even if that root is on the same disk or NAS: then the answer isn't green, and

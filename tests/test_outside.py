@@ -75,7 +75,7 @@ def test_card_that_was_copied(db, tmp_path):
     card = (tmp_path / "CARD").resolve()
     assert report.is_covered and report.was_checked_completely and report.tone == "good"
     assert report.verdict == f"Everything in {card} (10 files, 63 B) also exists somewhere else."
-    assert report.remarks == ["9 files with a copy in nas (seen on the disk just now)."]
+    assert report.facts == ["9 files with a copy in nas:2026 Trip (seen on the disk just now)."]
     assert list(db.iterdump()) == before  # nothing is stored
 
     write_files(tmp_path / "CARD", {"DCIM/100/IMG_9.JPG": "photo 9", "DCIM/a longer one": "a content of another size"})

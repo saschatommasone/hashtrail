@@ -1,10 +1,12 @@
 """Building blocks of the pages: page header, buttons, drop-down lists, cards and progress."""
 
+import time
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QSize, Qt, pyqtSignal
+from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDropEvent, QPainter
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -177,6 +179,29 @@ class VerdictLabel(QLabel):
         """tone: "good", "bad" or "neutral" (see the style sheet)."""
         self.setText(text)
         set_tone(self, tone)
+
+
+class BestBefore(QTimer):
+    """Replaces an answer about the disks when it gets old. Else, somebody comes back after a day, and deletes a folder because it is still green."""
+
+    MINUTES = 10
+
+    def __init__(self, verdict: VerdictLabel, what_to_do: str):
+        """`what_to_do` to get a new answer: a sentence."""
+        super().__init__(verdict)
+        self._verdict, self._what_to_do, self._given_at = verdict, what_to_do, 0.0
+        self.setInterval(20_000)  # a timer stands still while the computer is asleep, so it often looks at the clock
+        self.timeout.connect(self.look_at_the_clock)
+
+    def begin(self) -> None:
+        """The answer was given just now. (Whoever shows something else has to `stop` this.)"""
+        self._given_at = time.time()
+        self.start()
+
+    def look_at_the_clock(self) -> None:
+        if not 0 <= time.time() - self._given_at < 60 * self.MINUTES:
+            self.stop()
+            self._verdict.show_verdict(f"That was true at {datetime.fromtimestamp(self._given_at):%H:%M}. {self._what_to_do}")
 
 
 def set_tone(widget: QWidget, tone: str) -> None:

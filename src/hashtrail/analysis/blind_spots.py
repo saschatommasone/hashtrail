@@ -67,7 +67,7 @@ def doubts_about_copies(db: sqlite3.Connection, root_names: Sequence[str] = ()) 
 def doubt_about_age(db: sqlite3.Connection, root: Root, folder: str) -> str:
     """If no scan has looked at all of this folder for a long time: when the last one did."""
     last_scan = None if root.is_imported else last_scan_of(folder, complete_scans(db, root.id))
-    if last_scan is None or last_scan.started_at >= _long_ago():
+    if last_scan is None or not is_long_ago(last_scan.started_at):
         return ""
     return f"{location(root.name, folder)} was last scanned on {format_day(last_scan.started_at)}. Nobody knows what is new, changed or gone there."
 
@@ -235,21 +235,21 @@ def _folders_not_scanned_for_long(db: sqlite3.Connection, roots: Iterable[Root])
 
     Some people never scan all of a big root again, but only the folders that they use. So each folder counts for itself.
     """
-    too_old = _long_ago()
     old = {}
     for root in roots:
         scans = [] if root.is_imported else last_scans_of_parts(complete_scans(db, root.id))
-        if not scans or any(scan.subtree == "" and scan.started_at >= too_old for scan in scans):
+        if not scans or any(scan.subtree == "" and not is_long_ago(scan.started_at) for scan in scans):
             continue
         folders = db.execute("SELECT id, path FROM folder WHERE root_id = ?", (root.id,))
-        last_scans = {folder_id: scan.started_at for folder_id, path in folders if (scan := last_scan_of(path, scans)) and scan.started_at < too_old}
+        last_scans = {folder_id: scan.started_at for folder_id, path in folders if (scan := last_scan_of(path, scans)) and is_long_ago(scan.started_at)}
         if last_scans:
             old[root] = (min(last_scans.values()), list(last_scans))
     return old
 
 
-def _long_ago() -> str:
-    return to_utc_text(datetime.now(timezone.utc) - LONG_AGO)
+def is_long_ago(moment: str) -> bool:
+    """`moment` is a time in the catalog."""
+    return moment < to_utc_text(datetime.now(timezone.utc) - LONG_AGO)
 
 
 def _names_and_days(old: dict[Root, tuple[str, list[int]]]) -> str:

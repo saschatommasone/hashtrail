@@ -11,12 +11,13 @@ for volumes that aren't mounted. And hashtrail's own catalog can be on it, too.
 
 import os
 import sqlite3
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hashtrail.analysis.coverage import CoverageReport, check_coverage
+from hashtrail.analysis.coverage import CoverageReport, check_coverage, describe_either_or
 from hashtrail.analysis.disk_risks import disks_with_roots, number_of
+from hashtrail.analysis.locations import Location
 from hashtrail.backups import read_status
 from hashtrail.catalog.database import about_one_moment, catalog_file
 from hashtrail.catalog.files import count_current_files
@@ -92,6 +93,11 @@ class RetirePlan:
         return self.tone != "bad"
 
     @property
+    def either_or(self) -> list[str]:
+        """As in CoverageReport: other folders that could go as well, but not both."""
+        return sorted({folder for root in self.roots if root.report for folder in root.report.either_or})
+
+    @property
     def verdict(self) -> str:
         """The answer in one sentence."""
         missing = sum(root.missing for root in self.roots)
@@ -107,6 +113,8 @@ class RetirePlan:
             return f"{self.disk_name} can't go yet: hashtrail's own catalog is on it, with the whole history."
         if self.has_backups:
             return f"{self.disk_name} can't go yet: the backups of hashtrail's catalog are on it. Choose another folder for them first."
+        if self.either_or:
+            return describe_either_or(self.disk_name, self.either_or, sum(root.report.either_or_count for root in self.roots if root.report))
         if self.tone == "neutral":
             return f"According to the last scans, everything that was scanned on {self.disk_name} is also on other disks."
         return f"{self.disk_name} can go: everything on it is also on other disks."
@@ -137,16 +145,20 @@ class RetirePlan:
             remarks.append("The backups of hashtrail's catalog are on this disk, too. Choose another folder for them.")
         reports = [(root.name, root.report) for root in self.roots if root.report]
         remarks += [f"{name}: {doubt}" for name, report in reports for doubt in report.doubts]
+        if self.can_go and any(report.copy_places for _, report in reports):
+            remarks.append("The copies on the other disks have to stay. So retire only one disk, and check the next one after that.")
         return remarks + [f"{name}: {fact}" for name, report in reports for fact in report.facts]
 
 
 @about_one_moment
-def plan_retiring(db: sqlite3.Connection, disk_name: str, should_stop: Callable[[], bool] = lambda: False) -> RetirePlan:
-    """Look for a copy of each file on this disk, on all others."""
+def plan_retiring(
+    db: sqlite3.Connection, disk_name: str, should_stop: Callable[[], bool] = lambda: False, could_go: Sequence[Location] = ()
+) -> RetirePlan:
+    """Look for a copy of each file on this disk, on all others. `could_go`: see `check_coverage`."""
     disks = disks_with_roots(db)
     disk, roots = disks[number_of(disks, disk_name)]
     names = [root.name for root in roots]
-    checked = [_check(db, root, names, should_stop) for root in roots]
+    checked = [_check(db, root, names, should_stop, could_go) for root in roots]
     catalog = path_as_on_disk(catalog_file(db))
     folder = read_status(catalog).folder
     has_backups = folder is not None and disk_behind(Path(folder), is_there=False).key == disk.key
@@ -162,10 +174,10 @@ def plan_retiring(db: sqlite3.Connection, disk_name: str, should_stop: Callable[
     )
 
 
-def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: Callable[[], bool]) -> RootToRetire:
+def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: Callable[[], bool], could_go: Sequence[Location]) -> RootToRetire:
     """One of the roots on the disk. `names` are all of them: copies in there don't count."""
     if count_current_files(db, root.id) or list_unreadable(db, root.id):
-        return RootToRetire(root.name, check_coverage(db, root, "", should_stop=should_stop, without_roots=names))
+        return RootToRetire(root.name, check_coverage(db, root, "", should_stop=should_stop, without_roots=names, could_go=could_go))
     # The catalog has no files in it. But that can also be because it was never read.
     if not any(scan.subtree == "" for scan in complete_scans(db, root.id)):
         return RootToRetire(root.name, None, "it was never scanned to the end")

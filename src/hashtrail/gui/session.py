@@ -9,6 +9,7 @@ from typing import Any
 
 from PyQt6.QtCore import QDeadlineTimer, QObject, pyqtSignal
 
+from hashtrail.analysis.locations import Location
 from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
@@ -41,6 +42,9 @@ class Session(QObject):
         self._first_catalog = os.path.realpath(catalog_path)  # the one that the window was opened with
         self._running_jobs: set[BackgroundJob] = set()
         self.outside_folder: OutsideFolder | None = None  # the last one that was read, e.g. a memory card, see analysis/outside.py
+        # Folders for which the user has heard that they could be deleted. That can happen any time now, so a copy in there is no reason to
+        # delete another folder, too (see `could_go` in analysis/coverage.py).
+        self.could_go: list[Location] = []
 
     @contextmanager
     def catalog(self) -> Iterator[sqlite3.Connection]:
@@ -122,6 +126,7 @@ class Session(QObject):
             raise HashtrailError(f"{catalog_path} isn't there anymore. Is its disk connected?")
         open_catalog(catalog_path, must_exist=not may_be_new).close()
         self.catalog_path = catalog_path
+        self.could_go = []
         self.catalog_changed.emit()
 
     def _forget(self, job: BackgroundJob) -> None:

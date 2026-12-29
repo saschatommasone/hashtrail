@@ -105,7 +105,8 @@ def test_from_the_backup_check_to_a_folder_that_can_go(window, tmp_path, monkeyp
     dialog.close()
     window.check_folder("usb:old")
     wait_for_quiet(window)
-    assert "also exists somewhere else" in tab.verdict.text() and not tab.copy_button.isVisible()
+    # It can go now, too. But most of its copies are in the folder that was checked first, and that could go as well.
+    assert tab.verdict.text().startswith("Either usb:old can go or nas:Photos, but not both") and not tab.copy_button.isVisible()
 
 
 def test_only_copies_in_one_root_count(window, tmp_path):

@@ -33,7 +33,7 @@ from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noq
 from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.mounted_disks import DiskBehind  # noqa: E402
-from hashtrail.gui import app, dialogs, log_view, main_window, retire_dialog, scan_runner, session  # noqa: E402
+from hashtrail.gui import app, dialogs, log_view, main_window, retire_dialog, scan_runner, session, widgets  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.scan.scanner import scan_address  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
@@ -1146,7 +1146,7 @@ def test_no_remark_about_a_disk_is_left_out(window, tmp_path, monkeypatch):
     dialog = window.retire_dialog
     dialog.ask("disk usb")
     wait_for_quiet(window)
-    assert "disk usb can go" in dialog.verdict.text() and dialog.remarks.text().count("•") == 12
+    assert "disk usb can go" in dialog.verdict.text() and dialog.remarks.text().count("•") == 1 + 12
     assert all(f"usb {number}: 1 file with a copy in data" in dialog.remarks.text() for number in range(12))
     dialog.close()
 
@@ -1223,6 +1223,75 @@ def test_backup_on_the_same_disk_or_not_seen_for_a_long_time_is_no_good_news(win
     for tab in (page.without_backup_tab, page.disks_tab, page.lost_tab):
         tone, remarks = ask(tab)
         assert tone == ("good" if tab is page.lost_tab else "neutral") and ("a long time" in remarks) == (tab is not page.lost_tab)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> SimpleNamespace:
+    """Says what time it is for answers that get old. `clock.minutes` is how much later it is."""
+    later = SimpleNamespace(minutes=0)
+    monkeypatch.setattr(widgets, "time", SimpleNamespace(time=lambda: time.time() + 60 * later.minutes))
+    return later
+
+
+def test_window_remembers_which_folders_could_go(window, tmp_path, monkeypatch):
+    """Whoever checks two folders that are copies of each other hears twice that all is well, and could delete both."""
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, f"disk {root.name}"))
+    write_files(tmp_path / "data", {"first/1": "1", "first/2": "2", "second/1": "1", "second/2": "2"})
+    scan_again(window)
+    page, dialog = window.backup_check_page, window.retire_dialog
+
+    def ask(folder: str) -> tuple[str, str]:
+        page.check_folder(folder)
+        wait_for_quiet(window)
+        return page.folder_tab.verdict.property("tone"), page.folder_tab.verdict.text()
+
+    assert ask("data:first") == ask("data:first") and ask("data:first")[0] == "good" and "delete only one folder" in page.folder_tab.remarks.text()
+    assert ask("data:second") == ("neutral", "Either data:second can go or data:first, but not both: 2 files would be gone!")
+    assert ask("data:first") == ("neutral", "Either data:first can go or data:second, but not both: 2 files would be gone!")
+    # A whole disk counts, too.
+    write_files(tmp_path / "usb", {"1": "1", "2": "2"})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "usb", "usb")
+    scan_again(window)
+    assert ask("data:first")[0] == ask("data:second")[0] == "good"  # there is a third copy now
+    dialog.ask("disk usb")
+    wait_for_quiet(window)
+    answer = "Delete only one of these: disk usb, data:first, data:second. Otherwise, 2 files can be gone!"
+    assert (dialog.verdict.property("tone"), dialog.verdict.text()) == ("neutral", answer)
+    dialog.close()
+    assert ask("data:first") == ("neutral", "Delete only one of these: data:first, data:second, usb:/. Otherwise, 2 files can be gone!")
+    window.session.open_other_catalog(tmp_path / "other.db", may_be_new=True)
+    assert window.session.could_go == []
+
+
+def test_good_answers_get_old(window, tmp_path, clock, monkeypatch):
+    """Else, somebody comes back after a day, sees that all is well, and deletes the folder, although its copies are gone since."""
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, f"disk {root.name}"))
+    write_files(tmp_path / "usb", {"a.txt": "same"})
+    write_files(tmp_path / "data", {"first/1": "1", "second/1": "1"})
+    with window.session.catalog() as db:
+        scan_tree(db, tmp_path / "usb", "usb")
+    scan_again(window)
+    tab, places, dialog = window.backup_check_page.folder_tab, window.find_file_page.places_tab, window.retire_dialog
+    window.backup_check_page.check_folder("data:first")
+    window.find_file_page.look_up("data:a.txt")
+    dialog.ask("disk usb")
+    wait_for_quiet(window)
+    answers = [tab, places, dialog]
+    assert [it.verdict.property("tone") for it in answers] == ["good"] * 3 and all(it.best_before.isActive() for it in answers)
+    clock.minutes = 9
+    for it in answers:
+        it.best_before.look_at_the_clock()
+    assert [it.verdict.property("tone") for it in answers] == ["good"] * 3
+    clock.minutes = 11
+    for it in answers:
+        it.best_before.look_at_the_clock()
+        assert it.verdict.property("tone") == "neutral" and it.verdict.text().startswith("That was true at ") and not it.best_before.isActive()
+    dialog.close()
+    # A bad one stays: it does no harm, and the list of files is still needed.
+    window.backup_check_page.check_folder("data:")
+    wait_for_quiet(window)
+    assert tab.verdict.property("tone") == "bad" and not tab.best_before.isActive()
 
 
 def test_what_would_be_gone_with_a_disk(window, tmp_path, monkeypatch):

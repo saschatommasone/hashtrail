@@ -196,6 +196,41 @@ def test_single_files_in_a_named_root_that_are_probably_no_copies(db, tmp_path):
     assert report.remarks[0].startswith("1 file in nas is probably the same one, reached in another way, and no copy.") and report.tone == "neutral"
 
 
+def test_two_folders_that_only_have_each_other(db, tmp_path):
+    """Both answers are good, and both are right. But whoever deletes both folders after that has lost everything."""
+    scan(db, tmp_path, "usb", {"A/1": "1", "A/2": "2", "A/sub/3": "3", "B/x/1": "1", "B/x/2": "2", "B/x/3": "3"})
+    usb = require_root(db, "usb")
+    a, b = check_coverage(db, usb, "A"), check_coverage(db, usb, "B")
+    assert a.tone == b.tone == "good"
+    assert a.remarks == [
+        "3 files with a copy in usb:B/x (seen on the disk just now).",
+        "These copies have to stay. So delete only one folder, and check the next one after that.",
+    ]
+    assert b.facts == ["3 files with a copy in usb:A (seen on the disk just now)."]
+    # In the window, hashtrail remembers what it has said.
+    b = check_coverage(db, usb, "B", could_go=[a.folder])
+    assert (b.tone, b.is_covered, b.either_or) == ("neutral", True, ["usb:A"])
+    assert b.verdict == "Either usb:B can go or usb:A, but not both: 3 files would be gone!"
+    assert check_coverage(db, usb, "A", could_go=[a.folder]).tone == "good"  # the same one, once more
+    assert check_coverage(db, usb, "A/sub", could_go=[a.folder]).tone == "good"  # it goes together with A
+    assert check_coverage(db, usb, "B", could_go=[check_coverage(db, usb, "A/sub").folder]).verdict.endswith("usb:A/sub, but not both: 1 file would be gone!")
+    card = tmp_path / "card"
+    write_files(card, {"1": "1"})
+    report = check_outside_folder(db, read_outside_folder(db, card.resolve()), could_go=[a.folder, b.folder])
+    assert report.tone == "neutral" and report.verdict == f"Delete only one of these: {report.folder.label}, usb:A, usb:B. Otherwise, 1 file can be gone!"
+
+    # A third copy is preferred, also if nobody can look at it right now.
+    scan(db, tmp_path / "disks", "nas", {"1": "1", "2": "2"})
+    assert check_coverage(db, usb, "B", could_go=[a.folder]).verdict.endswith("usb:A, but not both: 1 file would be gone!")
+    scan(db, tmp_path / "disks", "nas", {"3": "3"})
+    report = check_coverage(db, usb, "B", could_go=[a.folder])
+    assert (report.tone, report.either_or) == ("good", []) and "in nas" in report.facts[0]
+    unplug(tmp_path / "disks/nas")
+    assert check_coverage(db, usb, "B").tone == "good"
+    report = check_coverage(db, usb, "B", could_go=[a.folder])
+    assert (report.tone, report.either_or) == ("neutral", []) and "can't be looked at right now" in report.doubts[0]
+
+
 def test_copies_are_looked_up_on_the_disk(db, tmp_path):
     scan(db, tmp_path, "pool", {"old/a.txt": "a", "old/b.txt": "b", "old/c.txt": "c", "new/a.txt": "a", "new/b.txt": "b", "new/c.txt": "c"})
     (tmp_path / "pool/new/b.txt").unlink()

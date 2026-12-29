@@ -54,6 +54,12 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **Two folders that only have each other:** "Can I delete a folder?" was green for the first one, and for the second one, too. Whoever deleted both had lost everything. Now each
+  answer says in which folder the copies are, and that they have to stay. The window also remembers what it has said, and answers "Either … can go or …, but not both". The same goes
+  for "Retire this disk…".
+- In the window, good answers of "Can I delete a folder?", "Where else is this file?" and "Retire this disk…" are replaced after 10 minutes. Before, they stayed green for days, although
+  somebody could have deleted the copies since.
+- "Can I delete a folder?" says if the copies were read only once, a long time ago.
 - **CSV and JSON have all rows now.** Before, most commands wrote only the first 50 or 100, and nothing said so: a script that counted the files without a backup never got more than
   100. With `--limit`, you still get fewer. `covered`, `rescue`, `retire`, `rebuild`, `damaged` and `cleanup` also say their answer in words then, on stderr: an empty
   list can also mean that nothing is known about a folder.

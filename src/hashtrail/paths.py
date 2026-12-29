@@ -6,6 +6,7 @@ operating system. The root folder itself is the empty string "".
 
 import posixpath
 import unicodedata
+from collections.abc import Iterable
 
 from hashtrail.errors import HashtrailError
 
@@ -35,6 +36,11 @@ def path_inside(folder: str, path: str) -> str | None:
     if not is_within(path, folder):
         return None
     return path[len(folder) :].lstrip("/") if folder else path
+
+
+def common_folder(folders: Iterable[str]) -> str:
+    """The deepest folder that all of these are in, or are. "" is the root's own folder."""
+    return posixpath.commonpath(set(folders))
 
 
 def location(root_name: str, path: str) -> str:

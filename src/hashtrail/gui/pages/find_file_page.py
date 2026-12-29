@@ -33,7 +33,7 @@ from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
 from hashtrail.gui.pages.file_search_tab import FileSearchTab
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import VerdictLabel, hint_label, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import BestBefore, VerdictLabel, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, with_note
@@ -98,6 +98,7 @@ class FilePlacesTab(QWidget):
         query_row.setStretch(0, 1)
         layout.addLayout(query_row)
         self.verdict = VerdictLabel()
+        self.best_before = BestBefore(self.verdict, "Press “Find” to look again.")
         self.doubts_label = hint_label()  # why the file may not be in all of these places
         self.doubts_label.hide()
         layout.addWidget(self.verdict)
@@ -159,11 +160,13 @@ class FilePlacesTab(QWidget):
             return sightings, doubts_about_sightings(db, sightings)
 
         self._show_places([])
+        self.best_before.stop()
         self.verdict.show_verdict("Searching…")
         self._search.start(work, self._show_result, self._search_failed)
 
     def _drop_old_answer(self) -> None:
         self._search.drop()
+        self.best_before.stop()
         if self.verdict.text():
             self.verdict.show_verdict(OUTDATED)
             self._show_places([])
@@ -180,6 +183,7 @@ class FilePlacesTab(QWidget):
         states = {sighting.state for sighting in sightings}
         tone = "good" if THERE in states else "bad" if states <= {GONE, CHANGED} else "neutral"
         self.verdict.show_verdict(describe_sightings(sightings), tone)
+        self.best_before.begin()
         self._show_places(sightings, doubts)
 
     def _show_places(self, sightings: Sequence[Sighting], doubts: Sequence[str] = ()) -> None:

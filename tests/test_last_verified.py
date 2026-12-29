@@ -24,13 +24,13 @@ def test_only_a_complete_verify_of_all_counts(db, tmp_path):
         scan_tree(db, tmp_path / name, name)
     nas = require_root(db, "nas")
     assert last_verify(db, "usb") is None and find_damaged_files(db).remark.endswith("Never verified: nas, usb.")
-    assert check_coverage(db, nas, "").remarks == ["2 files with a copy in usb (seen on the disk just now)."]
+    assert check_coverage(db, nas, "").facts == ["2 files with a copy in usb (seen on the disk just now)."]
 
     scan_tree(db, tmp_path / "usb/P", "usb", verify=True)  # only a part
     today = format_day(utc_now())
     assert last_verify(db, "usb") is None
     assert check_coverage(db, nas, "").copy_places[0].last_verified is None
-    assert check_coverage(db, nas, "P").remarks == [f"1 file with a copy in usb (seen on the disk just now, last verified {today})."]
+    assert check_coverage(db, nas, "P").facts == [f"1 file with a copy in usb:P (seen on the disk just now, last verified {today})."]
 
     scan_tree(db, tmp_path / "usb", "usb", verify=True)
     scan_tree(db, tmp_path / "usb", "usb")
@@ -39,6 +39,23 @@ def test_only_a_complete_verify_of_all_counts(db, tmp_path):
     assert find_damaged_files(db, ["usb"]).remark.endswith(f"Last ones: usb {today}.")
     db.execute("UPDATE scan SET status = 'aborted' WHERE kind = 'verify'")
     assert last_verify(db, "usb") is None and check_coverage(db, nas, "").copy_places[0].last_verified is None
+
+
+def test_copies_that_were_read_only_once_and_long_ago(db, tmp_path):
+    """They are still there, with the same size and date. But nobody knows whether the disk can still read them."""
+    for name in ("nas", "usb"):
+        write_files(tmp_path / name, {"P/a": "a", "b": "b"})
+        scan_tree(db, tmp_path / name, name)
+    nas = require_root(db, "nas")
+    let_days_pass(db, 500)
+    day = format_day(db.execute("SELECT MAX(started_at) FROM scan").fetchone()[0])
+    scan_tree(db, tmp_path / "usb", "usb")  # it only looks at the names
+    [fact] = check_coverage(db, nas, "").facts
+    assert fact == f"2 files with a copy in usb (seen on the disk just now, not read again since {day})."
+    scan_tree(db, tmp_path / "usb/P", "usb", verify=True)
+    assert "last verified" in check_coverage(db, nas, "P").facts[0] and day in check_coverage(db, nas, "").facts[0]
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    assert "last verified" in check_coverage(db, nas, "").facts[0]
 
 
 def test_root_can_be_verified_one_folder_after_the_other(db, tmp_path):

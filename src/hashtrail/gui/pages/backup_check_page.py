@@ -32,6 +32,7 @@ from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import (
+    BestBefore,
     RootChoice,
     VerdictLabel,
     dropped_paths,
@@ -90,6 +91,7 @@ class _CheckTab(QWidget):
         self.session = session
         self._search = LatestSearch(session)
         self.verdict = VerdictLabel()
+        self.best_before = BestBefore(self.verdict, "Please check again before you delete anything.")  # only used by answers that allow it
         self.remarks = hint_label()
         self.table = table
         self.table.set_row_menu(lambda menu, place: add_place_actions(menu, self, session, place))
@@ -125,6 +127,7 @@ class _CheckTab(QWidget):
         places: Sequence[Location] = (),
     ) -> None:
         """Show an answer. `rows` are the files to list, and `places` says where they are."""
+        self.best_before.stop()
         self.verdict.show_verdict(verdict, tone)
         if len(rows) > MAX_ROWS:
             remarks = [*remarks, f"The first {MAX_ROWS:,} of {len(rows):,} files are listed."]
@@ -176,15 +179,15 @@ class _FolderTab(_CheckTab):
         if not text.strip():
             return
         copy_root = self.copies_in.value()
-        copy_roots, known = [copy_root] if copy_root else [], self.session.outside_folder
+        copy_roots, known, could_go = [copy_root] if copy_root else [], self.session.outside_folder, list(self.session.could_go)
 
         def work(db, report_progress, should_stop) -> tuple[CoverageReport, OutsideFolder | None]:  # runs in the background
             path = folder_outside(db, text)
             if path is not None:  # e.g. a memory card
                 outside = read_outside_folder(db, path, known, report_progress, should_stop)
-                return check_outside_folder(db, outside, copy_roots, should_stop), outside
+                return check_outside_folder(db, outside, copy_roots, should_stop, could_go), outside
             root, folder = resolve_location(db, text)
-            return check_coverage(db, root, folder, copy_roots, should_stop=should_stop), None
+            return check_coverage(db, root, folder, copy_roots, should_stop=should_stop, could_go=could_go), None
 
         def show_progress(progress: ReadingProgress) -> None:
             self.verdict.show_verdict(f"Reading its files: {format_size(progress.bytes_read)} of {format_size(progress.bytes_to_read)}…")
@@ -197,6 +200,10 @@ class _FolderTab(_CheckTab):
         self._show_report(report, copy_root)
         if outside is not None:
             self.cleanup_button.hide()  # only possible in folders that the catalog knows
+        elif report.is_covered and report.folder not in self.session.could_go:
+            self.session.could_go.append(report.folder)
+        if report.is_covered:
+            self.best_before.begin()
 
     def _show(self, *answer, **details) -> None:
         super()._show(*answer, **details)

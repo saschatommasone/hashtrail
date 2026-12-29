@@ -39,7 +39,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from pathlib import Path
 
-from hashtrail.analysis.blind_spots import skipped_patterns
+from hashtrail.analysis.blind_spots import is_long_ago, skipped_patterns
 from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
@@ -58,7 +58,7 @@ from hashtrail.catalog.sql import named_list, within_folder
 from hashtrail.catalog.unreadable import SAME_NAME_REASON, UnreadablePath, list_unreadable, unreadable_version_ids
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import is_on_system_disk
-from hashtrail.paths import is_within, join, split
+from hashtrail.paths import common_folder, is_within, join, location, split
 from hashtrail.scan.compare import compare_folder
 from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_time_machine, own_files
 from hashtrail.scan.results import ScanCancelled
@@ -82,6 +82,12 @@ class CopyPlace:
     last_verified: str | None = None  # when all of the copies were last read again; None if some of them never were
     name_with_note: str = ""  # with what the user has written about the root, e.g. where its disk is
     is_imported: bool = False  # it only comes from imported lists, so there is no disk to look at
+    folder: str = ""  # where in the root all of the copies are: the deepest folder that contains them ("": all over the root)
+    not_read_since: str | None = None  # if some of them were never verified, and found a long time ago: when that was
+
+    @property
+    def label(self) -> str:
+        return location(self.root_name, self.folder) if self.folder else self.root_name
 
 
 @dataclass
@@ -101,6 +107,10 @@ class CoverageReport:
     # Copies that are probably none, but count, because the user has named their root: how many, and why (one sentence for each reason).
     doubtful_count: int = 0
     only_because_named: list[str] = field(default_factory=list)
+
+    # Files that only have copies in other folders that could go as well, as the user has heard before: how many, and which folders (labels).
+    either_or_count: int = 0
+    either_or: list[str] = field(default_factory=list)
 
     # Files about which nothing can be said (paths relative to the root):
     unreadable: list[UnreadablePath] = field(default_factory=list)
@@ -138,7 +148,7 @@ class CoverageReport:
     def was_checked_completely(self) -> bool:
         """True if the folder and all copies were looked at just now, not only in the catalog, and are certainly copies."""
         was_seen = self.checked_now and all(place.checked_now for place in self.copy_places)
-        return was_seen and not self.only_because_named and not self.maybe_changed
+        return was_seen and not self.only_because_named and not self.maybe_changed and not self.either_or
 
     @property
     def tone(self) -> str:
@@ -175,6 +185,8 @@ class CoverageReport:
             are_all = self.doubtful_count == sum(place.file_count for place in self.copy_places)
             which = "these are" if are_all else f"{self.doubtful_count:,} of these files {'is' if self.doubtful_count == 1 else 'are'}"
             return f"Everything in {folder} is also in {names}, but {which} probably no real {'copy' if self.doubtful_count == 1 else 'copies'}!"
+        if self.either_or:
+            return describe_either_or(self.folder.label, self.either_or, self.either_or_count)
         if self.was_checked_completely:
             return f"Everything in {folder} also exists somewhere else."
         return f"According to the last scans, everything in {folder} also exists somewhere else."
@@ -182,7 +194,11 @@ class CoverageReport:
     @property
     def remarks(self) -> list[str]:
         """What the answer is based on, and what is still unknown: one sentence each."""
-        return [*self.only_because_named, *self.facts, *self.doubts]
+        remarks = [*self.only_because_named, *self.facts, *self.doubts]
+        if self.is_covered and self.copy_places and not self.only_because_named:
+            # Two folders with the same files are copies of each other, so the answer is the same for both.
+            remarks.append("These copies have to stay. So delete only one folder, and check the next one after that.")
+        return remarks
 
     @property
     def facts(self) -> list[str]:
@@ -191,7 +207,8 @@ class CoverageReport:
         for place in self.copy_places:
             seen = "seen on the disk just now" if place.checked_now else f"last seen {format_local(place.last_seen)}"
             seen += f", last verified {format_day(place.last_verified)}" if place.last_verified else ""
-            facts.append(f"{plural(place.file_count, 'file')} with a copy in {place.root_name} ({seen}).")
+            seen += f", not read again since {format_day(place.not_read_since)}" if place.not_read_since else ""
+            facts.append(f"{plural(place.file_count, 'file')} with a copy in {place.label} ({seen}).")
         return facts
 
     @property
@@ -248,6 +265,13 @@ class CoverageReport:
         return remarks
 
 
+def describe_either_or(folder: str, others: Sequence[str], count: int) -> str:
+    """For the last two, see CoverageReport."""
+    if len(others) == 1:
+        return f"Either {folder} can go or {others[0]}, but not both: {plural(count, 'file')} would be gone!"
+    return f"Delete only one of these: {folder}, {', '.join(others)}. Otherwise, {plural(count, 'file')} can be gone!"
+
+
 def _in_brackets(moment: str | None) -> str:
     return f" ({format_local(moment)})" if moment else ""
 
@@ -261,6 +285,7 @@ def check_coverage(
     look_at_disks: bool = True,
     should_stop: StopCheck = lambda: False,
     without_roots: Collection[str] = (),
+    could_go: Sequence[Location] = (),
 ) -> CoverageReport:
     """Does every file in `folder` (or below it) have a copy outside of the folder?
 
@@ -269,6 +294,7 @@ def check_coverage(
     look_at_disks  compare the catalog with the disks that are connected
     should_stop    asked regularly; if it returns True, ScanCancelled is raised
     without_roots  copies in these roots don't count, e.g. because they are on the same disk, which is about to go
+    could_go       other folders for which the answer was good before. If the user deletes both, files can be gone that are in no third place
     """
     files_by_folder = current_files_by_folder(db, root.id, folder)
     last_scan = last_scan_of(folder, complete_scans(db, root.id))
@@ -295,14 +321,18 @@ def check_coverage(
     if look_at_disks and is_connected(root):
         _compare_with_disk(db, root, folder, files_by_folder, report, touched, should_stop)
 
-    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots)
+    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots, could_go=could_go)
     _find_copies(report, files_by_folder, lambda path: Location(root.name, root.path, path), copy_finder, should_stop)
     return report
 
 
 @about_one_moment
 def check_outside_folder(
-    db: sqlite3.Connection, outside: OutsideFolder, copy_roots: Sequence[str] = (), should_stop: StopCheck = lambda: False
+    db: sqlite3.Connection,
+    outside: OutsideFolder,
+    copy_roots: Sequence[str] = (),
+    should_stop: StopCheck = lambda: False,
+    could_go: Sequence[Location] = (),
 ) -> CoverageReport:
     """The same for a folder that isn't in the catalog, and was read just now (see outside.py), e.g. a memory card."""
     report = CoverageReport(
@@ -314,7 +344,8 @@ def check_outside_folder(
     )
     files_by_folder = outside.files_with_contents(db)
     contents = {file.content_id for files in files_by_folder.values() for file in files.values()}
-    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=TouchedFiles(db, should_stop), contents=contents)
+    touched = TouchedFiles(db, should_stop)
+    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=touched, contents=contents, could_go=could_go)
     _find_copies(report, files_by_folder, outside.place, copy_finder, should_stop)
     return report
 
@@ -349,6 +380,7 @@ def _find_copies(
     report.copy_places.sort(key=lambda place: -place.file_count)
     report.maybe_same_disk = sorted(copy_finder.maybe_same_disk)
     report.maybe_changed = copy_finder.touched.describe()
+    report.either_or_count, report.either_or = copy_finder.either_or_count, sorted(copy_finder.either_or)
     report.doubtful_count, report.only_because_named = copy_finder.doubtful_count, copy_finder.describe_doubtful_copies()
 
 
@@ -447,8 +479,11 @@ class _CopyFinder:
         touched: TouchedFiles,
         contents: Collection[int] | None = None,
         without_roots: Collection[str] = (),
+        could_go: Sequence[Location] = (),
     ):
         """`contents`: what is in the folder, if it isn't in the catalog."""
+        self._could_go = could_go
+        self.either_or_count, self.either_or = 0, set[str]()  # see CoverageReport
         self._db, self.touched = db, touched
         self._root = root
         self._only_named_roots = bool(copy_roots)
@@ -471,9 +506,9 @@ class _CopyFinder:
     def find_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
         """A copy of the file (which is at `where`) that can be relied on. If there is none: None, and why (if known)."""
         why_not, doubtful = "", None
-        # Prefer copies that can be looked at right now.
+        # Prefer copies that stay, and those that can be looked at right now.
         copies = self._copies.get(file.content_id, [])
-        for copy in sorted(copies, key=lambda copy: copy.root.name not in self._connected):
+        for copy in sorted(copies, key=lambda copy: (self._folder_that_could_go(copy) != "", copy.root.name not in self._connected)):
             why_not, doubt = self._why_not_counted(file, where, copy)
             if why_not:
                 continue
@@ -482,12 +517,20 @@ class _CopyFinder:
                 continue
             if self._could_be_the_same_disk(file, where, copy):
                 self.maybe_same_disk.add(copy.root.name)
+            if self._folder_that_could_go(copy):  # so there is none in another place
+                self.either_or_count += 1
+                self.either_or.update(filter(None, map(self._folder_that_could_go, copies)))
             return copy, ""
         if doubtful is None:
             return None, why_not
         copy, doubt = doubtful
         self._doubtful[copy.root.name, doubt] += 1
         return copy, ""
+
+    def _folder_that_could_go(self, copy: Copy) -> str:
+        """If the copy is in a folder that could be deleted as well: which one."""
+        there = (place.label for place in self._could_go if place.root_name == copy.root.name and is_within(copy.location.path, place.path))
+        return next(there, "")
 
     @property
     def doubtful_count(self) -> int:
@@ -532,15 +575,19 @@ class _CopyFinder:
         def is_in_doubt(copy: Copy) -> bool:
             return any(is_within(copy.location.path, part) for part in parts_in_doubt)
 
+        verified = list(map(last_verified, copies))
+        not_read_since = min((copy.found_at for copy, moment in zip(copies, verified, strict=True) if not moment), default=None)
         return CopyPlace(
             root.name,
             len(copies),
             checked_now=is_connected_now,
             last_seen=min(map(last_seen, copies)),
             is_in_doubt=not is_connected_now and any(map(is_in_doubt, copies)),
-            last_verified=min(map(last_verified, copies)) or None,
+            last_verified=min(verified) or None,
             name_with_note=root.name_with_note,
             is_imported=root.is_imported,
+            folder=common_folder(split(copy.location.path)[0] for copy in copies),
+            not_read_since=not_read_since if not_read_since and is_long_ago(not_read_since) and not root.is_imported else None,
         )
 
     def _why_not_counted(self, file: CatalogFile, where: Location, copy: Copy) -> tuple[str, str]:

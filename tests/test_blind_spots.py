@@ -293,7 +293,7 @@ def test_dates_are_those_of_the_scans_that_saw_the_folders(db, tmp_path):
     assert check_coverage(db, nas, "Docs").last_scan == at_noon("2021-01-01")
     report = check_coverage(db, nas, "Photos")
     assert report.last_scan == at_noon("2020-01-01")
-    assert format_local(report.last_scan) in report.remarks[-1]
+    assert format_local(report.last_scan) in report.doubts[-1]
 
 
 def test_copies_are_in_doubt_if_the_last_scan_there_did_not_get_to_its_end(db, tmp_path):

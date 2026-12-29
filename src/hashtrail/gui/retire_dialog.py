@@ -11,7 +11,7 @@ from hashtrail.catalog.roots import forget_root, require_root
 from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import BestBefore, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.units import format_count, format_size
 
@@ -35,6 +35,7 @@ class RetireDialog(QDialog):
         self._plan: RetirePlan | None = None
         self.resize(820, 520)
         self.verdict = VerdictLabel()
+        self.best_before = BestBefore(self.verdict, "Please close this, and ask again before you erase the disk.")
         self.remarks = hint_label()  # there can be many, if the disk has many roots
         self.remarks_area = QScrollArea()
         self.remarks_area.setWidget(self.remarks)
@@ -81,10 +82,10 @@ class RetireDialog(QDialog):
             self._look()
 
     def _look(self) -> None:
-        name = self._disk_name
+        name, could_go = self._disk_name, list(self.session.could_go)
         self._show("Looking at the files…", "neutral", None)
         self._search.start(
-            lambda db, report_progress, should_stop: plan_retiring(db, name, should_stop),
+            lambda db, report_progress, should_stop: plan_retiring(db, name, should_stop, could_go),
             lambda plan: self._show(plan.verdict, plan.tone, plan),
             lambda error: self._show(error_text(error), "bad", None),
         )
@@ -92,6 +93,11 @@ class RetireDialog(QDialog):
     def _show(self, verdict: str, tone: str, plan: RetirePlan | None) -> None:
         self._plan = plan
         self.verdict.show_verdict(verdict, tone)
+        self.best_before.stop()
+        if plan is not None and plan.can_go:
+            self.best_before.begin()
+            folders = [root.report.folder for root in plan.roots if root.report]
+            self.session.could_go += [folder for folder in folders if folder not in self.session.could_go]
         remarks = plan.remarks if plan else []
         self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
         self.remarks_area.setVisible(bool(remarks))
