@@ -76,7 +76,7 @@ Ctrl-C stops a scan in good order; everything read so far is kept. `-v` shows ev
 | Command | 0 | 1 | Other |
 |---|---|---|---|
 | all | done | an error, explained on stderr | 2: wrong options |
-| `covered` | every file has a copy that is there right now | a file has no copy, or nothing can be said about it | 3: every file has a copy, but only according to the last scans |
+| `covered` | every file has a copy that is there right now | a file has no copy, or nothing can be said about it | 3: every file has a copy, but only according to the last scans, or in a root that you have named (`--in`), and that is probably no real copy |
 | `retire` | everything on the disk is also on others, and was seen there right now | something is only there, or nothing can be said about it | 3: it is on others, but only according to the last scans |
 | `compare` | the same files in the same places | there are differences | |
 | `scan --verify` | every file was read and is unchanged, or was saved normally | a file is damaged, could not be read (also because it is only in the cloud), or disappeared during the scan | |

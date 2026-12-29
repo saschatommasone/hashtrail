@@ -9,6 +9,7 @@ import json
 import sqlite3
 from collections.abc import Sequence
 
+from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
@@ -31,6 +32,7 @@ def doubts_about_backups(db: sqlite3.Connection, root: Root, other_roots: Sequen
         _gone_roots(db, [root, *others]),
         _files_never_read(db, root),
         _skipped_files(db, root),
+        _doubtful_copies_in_named_roots(db, root, other_roots),
     )
 
 
@@ -145,6 +147,23 @@ def _files_moved_to_other_roots(db: sqlite3.Connection, roots: Sequence[Root]) -
         for row in rows
         if row["root_id"] in asked_for
     ]
+
+
+def _doubtful_copies_in_named_roots(db: sqlite3.Connection, root: Root, other_roots: Sequence[str]) -> str:
+    """If the user names roots, everything in them counts, because hashtrail can be wrong. But then the user has to know."""
+    if not other_roots:
+        return ""
+    count = len(files_without_copy_in_other_roots(db, root, other_roots, only_real_copies=True)) - len(
+        files_without_copy_in_other_roots(db, root, other_roots)
+    )
+    if not count:
+        return ""
+    names, one = ", ".join(require_root(db, name).name for name in other_roots), count == 1
+    return (
+        f"{plural(count, 'file')} of {root.name} only {'counts' if one else 'count'} as backed up because you have named {names}. What is there is "
+        f"probably no real {'copy' if one else 'copies'}: the same {'file' if one else 'files'}, reached in another way, or only listed in an "
+        f"imported list. Then {'it has' if one else 'they have'} no backup!"
+    )
 
 
 def _files_never_read(db: sqlite3.Connection, root: Root) -> str:

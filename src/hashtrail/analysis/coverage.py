@@ -7,8 +7,10 @@ folders because of this answer, so it is careful:
   they say what existed once. Neither do files that are probably the same file, reached in
   another way: those with the same inode number in another root, those in the same place on a
   share that is reached over SSH and as a network disk, and all files of a root that looks like
-  the same folder (see catalog/lookalikes.py). All of them count if the user asks for their
-  root by name, or if both files are seen on different disks right now (e.g. a cloned disk).
+  the same folder (see catalog/lookalikes.py). They count if both files are seen on different
+  disks right now (e.g. a cloned disk). All of them also count if the user asks for their root by
+  name, because hashtrail can be wrong. But somebody who only wants to know whether the copies are in a
+  certain root doesn't know that. So the answer is never good then, and says why.
 - A copy that the last scan couldn't read is no copy, nor is one in a root whose folder was
   deleted or moved away, or one in a recycle bin.
 - Files without a known content are reported: those that couldn't be read, and those that
@@ -28,7 +30,7 @@ import json
 import os
 import shlex
 import sqlite3
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -74,6 +76,7 @@ class CopyPlace:
     is_in_doubt: bool  # known from the last scan, but a later one didn't get to its end: they may be gone
     last_verified: str | None = None  # when all of the copies were last read again; None if some of them never were
     name_with_note: str = ""  # with what the user has written about the root, e.g. where its disk is
+    is_imported: bool = False  # it only comes from imported lists, so there is no disk to look at
 
 
 @dataclass
@@ -88,6 +91,9 @@ class CoverageReport:
     copy_places: list[CopyPlace] = field(default_factory=list)  # where the copies are, most first
     # Of these, roots that can't be looked at right now, and hold the files in the same places.
     maybe_same_disk: list[str] = field(default_factory=list)
+    # Copies that are probably none, but count, because the user has named their root: how many, and why (one sentence for each reason).
+    doubtful_count: int = 0
+    only_because_named: list[str] = field(default_factory=list)
 
     # Files about which nothing can be said (paths relative to the root):
     unreadable: list[UnreadablePath] = field(default_factory=list)
@@ -123,8 +129,8 @@ class CoverageReport:
 
     @property
     def was_checked_completely(self) -> bool:
-        """True if the folder and all copies were looked at just now, not only in the catalog."""
-        return self.checked_now and all(place.checked_now for place in self.copy_places)
+        """True if the folder and all copies were looked at just now, not only in the catalog, and are certainly copies."""
+        return self.checked_now and all(place.checked_now for place in self.copy_places) and not self.only_because_named
 
     @property
     def tone(self) -> str:
@@ -151,6 +157,11 @@ class CoverageReport:
             return f"Don't delete {self.folder.label}: the catalog of hashtrail is in it."
         if not self.is_covered:
             return f"Don't delete {self.folder.label} yet: some of its files aren't in the catalog."
+        if self.only_because_named:
+            names = ", ".join(place.root_name for place in self.copy_places)
+            are_all = self.doubtful_count == sum(place.file_count for place in self.copy_places)
+            which = "these are" if are_all else f"{self.doubtful_count:,} of these files {'is' if self.doubtful_count == 1 else 'are'}"
+            return f"Everything in {folder} is also in {names}, but {which} probably no real {'copy' if self.doubtful_count == 1 else 'copies'}!"
         if self.was_checked_completely:
             return f"Everything in {folder} also exists somewhere else."
         return f"According to the last scans, everything in {folder} also exists somewhere else."
@@ -158,12 +169,12 @@ class CoverageReport:
     @property
     def remarks(self) -> list[str]:
         """What the answer is based on, and what is still unknown: one sentence each."""
-        remarks = []
+        remarks = list(self.only_because_named)
         for place in self.copy_places:
             seen = "seen on the disk just now" if place.checked_now else f"last seen {format_local(place.last_seen)}"
             seen += f", last verified {format_day(place.last_verified)}" if place.last_verified else ""
             remarks.append(f"{plural(place.file_count, 'file')} with a copy in {place.root_name} ({seen}).")
-        not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now]
+        not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now and not place.is_imported]
         if not_seen_now and not self.catalog_only:
             remarks.append(
                 f"The copies in {', '.join(not_seen_now)} can't be looked at right now. To be sure that they still "
@@ -310,6 +321,7 @@ def _find_copies(
     report.copy_places = [copy_finder.describe_place(copies) for copies in copies_by_place.values()]
     report.copy_places.sort(key=lambda place: -place.file_count)
     report.maybe_same_disk = sorted(copy_finder.maybe_same_disk)
+    report.doubtful_count, report.only_because_named = copy_finder.doubtful_count, copy_finder.describe_doubtful_copies()
 
 
 def _catalog_in(db: sqlite3.Connection, root: Root, folder: str, look_at_disks: bool) -> str:
@@ -371,6 +383,12 @@ def _compare_with_disk(
                 report.changed_since_scan.append(path)
 
 
+# Why a copy is probably none.
+_LOOKALIKE = "probably the same file, not a copy"  # because its root looks like the same folder
+_ONLY_LISTED = "only listed in an imported manifest"
+_SAME_FILE = "probably the same file, reached in another way, not a copy"
+
+
 class _CopyFinder:
     """Finds copies outside of the folder that can be relied on."""
 
@@ -390,9 +408,10 @@ class _CopyFinder:
         self._only_named_roots = bool(copy_roots)
         roots = [other for other in [require_root(db, name) for name in copy_roots] or list_roots(db) if other.name not in without_roots]
         self._roots = {other.name: other for other in roots}
-        self._lookalikes = set() if copy_roots else set(find_lookalike_roots(db, root))
+        self._lookalikes = set(find_lookalike_roots(db, root))
         self._possible_shares = {other.name for other in find_possible_shares(db, root)}
         self.maybe_same_disk: set[str] = set()  # see CoverageReport
+        self._doubtful: Counter[tuple[str, str]] = Counter()  # (root, why its copies are probably none): of how many files
         self._connected = {other.name for other in roots if look_at_disks and is_connected(other)}
         self._gone = {other.name for other in roots if look_at_disks and is_gone(other)}
         self._unreadable_ids = unreadable_version_ids(db)
@@ -405,16 +424,42 @@ class _CopyFinder:
 
     def find_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
         """A copy of the file (which is at `where`) that can be relied on. If there is none: None, and why (if known)."""
-        why_not = ""
+        why_not, doubtful = "", None
         # Prefer copies that can be looked at right now.
         copies = self._copies.get(file.content_id, [])
         for copy in sorted(copies, key=lambda copy: copy.root.name not in self._connected):
-            why_not = self._why_not_counted(file, where, copy)
-            if not why_not:
-                if self._could_be_the_same_disk(file, where, copy):
-                    self.maybe_same_disk.add(copy.root.name)
-                return copy, ""
-        return None, why_not
+            why_not, doubt = self._why_not_counted(file, where, copy)
+            if why_not:
+                continue
+            if doubt:
+                doubtful = doubtful or (copy, doubt)
+                continue
+            if self._could_be_the_same_disk(file, where, copy):
+                self.maybe_same_disk.add(copy.root.name)
+            return copy, ""
+        if doubtful is None:
+            return None, why_not
+        copy, doubt = doubtful
+        self._doubtful[copy.root.name, doubt] += 1
+        return copy, ""
+
+    @property
+    def doubtful_count(self) -> int:
+        return self._doubtful.total()
+
+    def describe_doubtful_copies(self) -> list[str]:
+        """What to say about copies that only count because the user has named their root."""
+        sentences = []
+        for (name, doubt), count in self._doubtful.items():
+            one = count == 1
+            if doubt == _LOOKALIKE:
+                what = f"{name} looks like the same folder as {self._root.name}, reached in another way. Then these are no copies: if you delete one, both are gone!"
+            elif doubt == _ONLY_LISTED:
+                what = f"{plural(count, 'file')} in {name} {'is' if one else 'are'} only known from an imported list. Nobody knows whether that is still true."
+            else:
+                what = f"{plural(count, 'file')} in {name} {'is probably the same one' if one else 'are probably the same ones'}, reached in another way, and no {'copy' if one else 'copies'}."
+            sentences.append(f"{what} That only counts because you have named {name}.")
+        return sentences
 
     def describe_place(self, copies: Sequence[Copy]) -> CopyPlace:
         """The root that holds these copies."""
@@ -443,36 +488,45 @@ class _CopyFinder:
             is_in_doubt=not is_connected_now and any(map(is_in_doubt, copies)),
             last_verified=min(map(last_verified, copies)) or None,
             name_with_note=root.name_with_note,
+            is_imported=root.is_imported,
         )
 
-    def _why_not_counted(self, file: CatalogFile, where: Location, copy: Copy) -> str:
-        """Why the copy can't be relied on. Empty if it can."""
-        problem = self._problem_in_catalog(file, where, copy)
-        if not problem and copy.root.name in self._connected:
-            problem = self._disk.problem_with(copy)
-            if not problem and not self._only_named_roots and self._disk.is_same_file_elsewhere(where, copy.location):
-                problem = "probably the same file, reached in another way, not a copy"
-        return f"{problem}: {copy.location.label}" if problem else ""
+    def _why_not_counted(self, file: CatalogFile, where: Location, copy: Copy) -> tuple[str, str]:
+        """Why the copy can't be relied on. Empty if it can.
 
-    def _problem_in_catalog(self, file: CatalogFile, where: Location, copy: Copy) -> str:
-        if copy.root.name in self._lookalikes:
-            return f"probably the same file, not a copy ({copy.root.name} looks like the same folder)"
+        Or why it probably can't: that is the second text, but only if the user has named its root. Then hashtrail may be wrong.
+        """
+        doubt = _LOOKALIKE if copy.root.name in self._lookalikes else ""
+        if doubt and not self._only_named_roots:  # nobody has to look at the disk
+            return f"{doubt} ({copy.root.name} looks like the same folder): {copy.location.label}", ""
+        problem = self._problem_in_catalog(file, copy)
+        doubt = doubt or self._doubt_in_catalog(file, where, copy)
+        if not problem and (self._only_named_roots or not doubt) and copy.root.name in self._connected:
+            problem = self._disk.problem_with(copy)
+            if not problem and not doubt and self._disk.is_same_file_elsewhere(where, copy.location):
+                doubt = _SAME_FILE
+        if not self._only_named_roots:
+            problem, doubt = problem or doubt, ""
+        return f"{problem}: {copy.location.label}" if problem else "", doubt
+
+    def _problem_in_catalog(self, file: CatalogFile, copy: Copy) -> str:
         if copy.root.name in self._gone:
             return f"the folder of {copy.root.name} doesn't exist anymore"
         if copy.version_id in self._unreadable_ids:
             return "the last scan could not read the copy"
         if is_in_bin(copy.location.disk_path.parent.as_posix()):
             return "it is in a recycle bin or a snapshot, so it can be gone tomorrow"
-        if copy.mtime_ns is None and not self._only_named_roots:
-            return "only listed in an imported manifest"
-        if copy.inode is not None and copy.inode == file.inode:
-            if copy.root.id == self._root.id:
-                if file.links == 1:  # hard links have more than one link
-                    return "the same file under another name, not a copy"
-            elif not self._only_named_roots and not self._is_certainly_another_name(where, copy):
-                return "probably the same file, reached in another way, not a copy"
-        if copy.root.name in self._possible_shares and not self._only_named_roots and _is_in_same_place(file, where, copy):
-            return "probably the same file, reached in another way, not a copy"
+        if copy.root.id == self._root.id and copy.inode is not None and copy.inode == file.inode and file.links == 1:
+            return "the same file under another name, not a copy"  # hard links have more than one link
+        return ""
+
+    def _doubt_in_catalog(self, file: CatalogFile, where: Location, copy: Copy) -> str:
+        if copy.mtime_ns is None:
+            return _ONLY_LISTED
+        if copy.root.id != self._root.id and copy.inode is not None and copy.inode == file.inode and not self._is_certainly_another_name(where, copy):
+            return _SAME_FILE
+        if copy.root.name in self._possible_shares and _is_in_same_place(file, where, copy):
+            return _SAME_FILE
         return ""
 
     def _could_be_the_same_disk(self, file: CatalogFile, where: Location, copy: Copy) -> bool:

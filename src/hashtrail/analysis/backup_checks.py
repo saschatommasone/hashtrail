@@ -40,24 +40,26 @@ class LostContent:
 
 @about_one_moment
 def files_without_copy_in_other_roots(
-    db: sqlite3.Connection, root: Root, other_roots: Sequence[str] = (), min_size: int = 1
+    db: sqlite3.Connection, root: Root, other_roots: Sequence[str] = (), min_size: int = 1, only_real_copies: bool = False
 ) -> list[FileInfo]:
     """Current files of `root` whose content exists in no other root, the biggest first.
 
-    other_roots  only count copies in these roots; if empty, in all roots except those that
-                 look like the same folder, reached in another way
-    min_size     ignore smaller files; the default of 1 ignores empty files
+    other_roots       only count copies in these roots; if empty, in all roots
+    min_size          ignore smaller files; the default of 1 ignores empty files
+    only_real_copies  not those that are only known from an imported list, and not what is probably the same file, reached in another
+                      way. If no roots are named, these never count
 
     Which files count as copies is described in coverage.py.
     """
-    if other_roots:
-        counted_roots = [require_root(db, name) for name in other_roots]
-        only_real_copies = ""
+    named_roots = [require_root(db, name) for name in other_roots]
+    if named_roots and not only_real_copies:
+        counted_roots = named_roots
+        condition = ""
     else:
         lookalikes = find_lookalike_roots(db, root)
-        counted_roots = [other for other in list_roots(db) if other.name not in lookalikes]
+        counted_roots = [other for other in named_roots or list_roots(db) if other.name not in lookalikes]
         # Not entries of imported manifests, and not the same file, reached in another way.
-        only_real_copies = (
+        condition = (
             "AND copy.mtime_ns IS NOT NULL AND (copy.inode IS NULL OR copy.inode IS NOT v.inode"
             " OR copy_folder.root_id IN (SELECT value FROM json_each(:on_other_disks)))"
         )
@@ -65,7 +67,7 @@ def files_without_copy_in_other_roots(
     root_filter, root_params = named_list("counted", counted_ids)
     root_params["unreadable"] = json.dumps(list(unreadable_version_ids(db)))
     root_params["in_bins"] = json.dumps(folders_in_bins(db, counted_roots))
-    if not other_roots:
+    if condition:
         root_params["on_other_disks"] = json.dumps([other.id for other in counted_roots if is_on_another_disk(other, root)])
     rows = db.execute(
         f"""
@@ -85,7 +87,7 @@ def files_without_copy_in_other_roots(
                 AND copy_folder.root_id IN ({root_filter})
                 AND copy.id NOT IN (SELECT value FROM json_each(:unreadable))
                 AND copy.folder_id NOT IN (SELECT value FROM json_each(:in_bins))
-                {only_real_copies}
+                {condition}
           )
         ORDER BY c.size DESC, f.path, v.name
         """,

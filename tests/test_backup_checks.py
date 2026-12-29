@@ -106,7 +106,7 @@ def test_imported_manifests_are_no_proof_of_a_copy(db, tmp_path):
     assert file.note == "only listed in an imported manifest: old-nas:a.txt"
     assert labels(files_without_copy_in_other_roots(db, laptop)) == ["laptop:a.txt"]
     # They only count if the user asks for them.
-    assert check_coverage(db, laptop, "", copy_roots=["old-nas"]).is_covered
+    assert check_coverage(db, laptop, "", copy_roots=["old-nas"]).tone == "neutral"
     assert files_without_copy_in_other_roots(db, laptop, ["old-nas"]) == []
 
     # A file that is gone from the disks is lost, even if an old manifest still lists it.
@@ -126,6 +126,64 @@ def test_same_folder_reached_in_another_way_is_no_backup(db, tmp_path):
     report = check_coverage(db, require_root(db, "nas"), "")
     assert len(report.uncovered) == 9 and "probably the same file, not a copy" in report.uncovered[0].note
     assert len(files_without_copy_in_other_roots(db, require_root(db, "nas"))) == 9
+
+
+def test_naming_a_root_does_not_hide_that_its_files_are_probably_no_copies(db, tmp_path):
+    """In the window, that is a filter like any other: "with copies in usb-old". Whoever uses it only wants to know whether all is there."""
+    files = {f"{number}.jpg": str(number) for number in range(1, 10)}
+    scan(db, tmp_path, "disk", files)
+    db.execute("UPDATE root SET path = '/Volumes/Backup', name = 'usb-old'")  # the disk has another name now, and was scanned again
+    db.commit()
+    write_files(tmp_path / "disk", {"new.jpg": "new"})
+    scan_tree(db, tmp_path / "disk", "usb-new")
+    scan(db, tmp_path, "nas", files | {"new.jpg": "new"})
+    usb = require_root(db, "usb-new")
+
+    report = check_coverage(db, usb, "", ["usb-old", "nas"])
+    assert (report.tone, report.only_because_named) == ("good", [])  # there are real copies, too
+    (tmp_path / "disk/new.jpg").unlink()
+    scan_tree(db, tmp_path / "disk", "usb-new")
+    report = check_coverage(db, usb, "", ["usb-old"])
+    assert (report.is_covered, report.tone) == (True, "neutral")
+    assert report.verdict == "Everything in usb-new:/ (9 files, 9 B) is also in usb-old, but these are probably no real copies!"
+    assert report.remarks[0].startswith("usb-old looks like the same folder as usb-new, reached in another way.") and "both are gone!" in report.remarks[0]
+    assert files_without_copy_in_other_roots(db, usb, ["usb-old"]) == [] and len(files_without_copy_in_other_roots(db, usb, ["usb-old"], only_real_copies=True)) == 9
+    [doubt] = doubts_about_backups(db, usb, ["usb-old"])
+    assert doubt.startswith("9 files of usb-new only count as backed up because you have named usb-old.")
+    assert doubts_about_backups(db, usb, ["nas"]) == doubts_about_backups(db, usb) == []
+
+
+def test_doubts_about_a_named_root_count_also_if_everything_was_seen_just_now(db, tmp_path):
+    scan(db, tmp_path, "one", {f"{number}.jpg": str(number) for number in range(1, 10)})
+    (tmp_path / "two").mkdir()
+    for number in range(1, 10):  # all have the same inode numbers, as in a share that is reached in two ways
+        os.link(tmp_path / f"one/{number}.jpg", tmp_path / f"two/{number}.jpg")
+    scan_tree(db, tmp_path / "two", "two")
+    report = check_coverage(db, require_root(db, "one"), "", ["two"])
+    assert report.checked_now and all(place.checked_now for place in report.copy_places)
+    assert (report.is_covered, report.tone) == (True, "neutral")
+
+
+def test_single_files_in_a_named_root_that_are_probably_no_copies(db, tmp_path):
+    scan(db, tmp_path, "laptop", {"a.txt": "a", "b.txt": "b", "c.txt": "c"})
+    import_list(db, tmp_path, "old-nas", {"a.txt": "a"})
+    scan(db, tmp_path, "nas", {"b.txt": "b", "c.txt": "c"})
+    laptop = require_root(db, "laptop")
+    report = check_coverage(db, laptop, "", ["old-nas", "nas"])
+    assert report.tone == "neutral"
+    assert report.verdict == "Everything in laptop:/ (3 files, 3 B) is also in nas, old-nas, but 1 of these files is probably no real copy!"
+    assert report.remarks == [
+        "1 file in old-nas is only known from an imported list. Nobody knows whether that is still true. That only counts because you have named old-nas.",
+        "2 files with a copy in nas (seen on the disk just now).",
+        report.remarks[2],
+    ]
+    [doubt] = doubts_about_backups(db, laptop, ["old-nas", "nas"])
+    assert doubt.startswith("1 file of laptop only counts as backed up because you have named old-nas, nas.")
+    # The same inode number in another root: moved there, or a share that is reached in two ways.
+    (tmp_path / "laptop/a.txt").rename(tmp_path / "nas/a.txt")
+    scan_tree(db, tmp_path / "nas", "nas")
+    report = check_coverage(db, laptop, "", ["nas"], look_at_disks=False)
+    assert report.remarks[0].startswith("1 file in nas is probably the same one, reached in another way, and no copy.") and report.tone == "neutral"
 
 
 def test_copies_are_looked_up_on_the_disk(db, tmp_path):

@@ -183,6 +183,18 @@ def test_covered_tells_by_its_exit_code_whether_the_copies_were_seen_just_now(tm
     assert run_cli(catalog, "covered", "laptop:", "--catalog-only").exit_code == 0  # that was asked for
 
 
+def test_named_root_that_looks_like_the_same_folder_is_never_exit_code_0(tmp_path):
+    """`hashtrail covered usb: --in old-usb && rm -r usb` would delete the only copy if both are the same disk."""
+    catalog = tmp_path / "catalog.db"
+    write_files(tmp_path / "Backup", {f"{number}.txt": str(number) for number in range(9)})
+    run_cli(catalog, "scan", tmp_path / "Backup", "--root", "old-usb")
+    (tmp_path / "Backup").rename(tmp_path / "Backup 2")  # the disk has another name now
+    run_cli(catalog, "scan", tmp_path / "Backup 2", "--root", "usb")
+    assert run_cli(catalog, "covered", "usb:").exit_code == 1
+    result = run_cli(catalog, "covered", "usb:", "--in", "old-usb", "--catalog-only")
+    assert result.exit_code == 3 and "probably no real copies" in result.stdout and "both are gone" in result.stdout
+
+
 def test_answers_that_may_be_too_good_say_so_also_in_json(tmp_path):
     for name in ("laptop", "nas"):
         write_files(tmp_path / name, {"a.jpg": "a", "b.jpg": "b"})

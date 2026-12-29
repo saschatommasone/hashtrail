@@ -150,7 +150,8 @@ replaced. These are *not* copies, and the answer says why:
 - Files that are only known from imported lists: they may be gone.
 - The same file, reached in another way: through a symbolic link, or because a share was scanned both as a network disk and over SSH, or is
   mounted twice. This is judged by the inode numbers and places of the files. If hashtrail is wrong about that, name the root whose copies
-  count: `--in ROOT` (in the window: "with copies in ROOT").
+  count: `--in ROOT` (in the window: "with copies in ROOT"). Then they count, as do those from an imported list. But the answer is never green because of them,
+  and says why: maybe you only wanted to know whether everything is in that root.
 
 Hard links do count: if one of the names is deleted, the content stays under the other one. So do the files of a cloned disk, as long as
 both disks are connected (otherwise they can't be told apart).

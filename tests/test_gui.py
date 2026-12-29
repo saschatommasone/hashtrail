@@ -1504,6 +1504,26 @@ def test_files_without_backup_mentions_what_could_not_be_read(window, tmp_path):
     assert "whether they have a backup is unknown, e.g. secret.txt" in tab.remarks.text()
 
 
+def test_choosing_a_root_with_the_same_files_is_not_green(window, tmp_path):
+    """A disk that was scanned once more after it got another name. The list "with copies in …" looks like a harmless filter."""
+    with window.session.catalog() as db:
+        db.execute("UPDATE root SET path = '/Volumes/data', name = 'old name'")
+        db.commit()
+        scan_tree(db, tmp_path / "data", "data")
+    window.session.catalog_changed.emit()
+    page = window.backup_check_page
+    page.folder_tab.copies_in.choose("old name")
+    window.check_folder("data:")
+    page.without_backup_tab.root_choice.choose("data")
+    page.without_backup_tab.backups_in.choose("old name")
+    page.without_backup_tab.check()
+    wait_for_quiet(window)
+    for tab in (page.folder_tab, page.without_backup_tab):
+        assert tab.verdict.property("tone") == "neutral", tab.verdict.text()
+    assert "probably no real copies" in page.folder_tab.verdict.text() and "both are gone" in page.folder_tab.remarks.text()
+    assert "Then they have no backup!" in page.without_backup_tab.remarks.text()
+
+
 def test_answers_disappear_when_the_catalog_changes(window, tmp_path):
     """Nobody should delete a folder because of an answer from before the latest scan."""
     check, finding = window.backup_check_page.folder_tab, window.find_file_page.places_tab

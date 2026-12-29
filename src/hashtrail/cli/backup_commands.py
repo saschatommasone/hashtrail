@@ -28,9 +28,9 @@ from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_count, format_size, parse_size, plural
 
-# `covered` ends with 1 if the folder must not be deleted. With this code, everything seems to be fine, but
-# not everything could be looked at. It isn't 0, so that "covered X && rm -r X" doesn't rely on old knowledge.
-EXIT_CODE_NOT_SEEN_NOW = 3
+# `covered` ends with 1 if the folder must not be deleted. With this code, everything seems to be fine, but not everything could be
+# looked at, or there are other doubts. It isn't 0, so that "covered X && rm -r X" doesn't rely on old knowledge.
+EXIT_CODE_NOT_SURE = 3
 VERDICT_COLORS = {"good": "green", "neutral": "yellow", "bad": "red"}
 
 
@@ -60,8 +60,9 @@ def covered(
     on the disk right now.
 
     Exit code 0: every file has a copy that is there right now. 3: the same, but only according to
-    the last scans, e.g. because a disk isn't connected. 1: a file has no copy, or nothing can be
-    said about it. (With --catalog-only, 0 also means: according to the last scans.)
+    the last scans, e.g. because a disk isn't connected, or because you have named a root with --in whose
+    files are probably no real copies. 1: a file has no copy, or nothing can be said about it. (With
+    --catalog-only, 0 also means: according to the last scans.)
     """
     with catalog_connection(ctx) as db:
         outside = _read_if_outside(db, folder_text)
@@ -80,8 +81,8 @@ def covered(
         print_rows(rows, columns, output_format)
     if not report.is_covered:
         raise typer.Exit(1)
-    if not (report.was_checked_completely or catalog_only):
-        raise typer.Exit(EXIT_CODE_NOT_SEEN_NOW)
+    if report.only_because_named or not (report.was_checked_completely or catalog_only):
+        raise typer.Exit(EXIT_CODE_NOT_SURE)
 
 
 def _read_if_outside(db: sqlite3.Connection, text: str) -> OutsideFolder | None:
@@ -336,7 +337,7 @@ def retire(
     if not plan.can_go:
         raise typer.Exit(1)
     if plan.tone != "good":
-        raise typer.Exit(EXIT_CODE_NOT_SEEN_NOW)
+        raise typer.Exit(EXIT_CODE_NOT_SURE)
 
 
 @app.command(rich_help_panel=BACKUPS)
