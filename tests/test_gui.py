@@ -37,6 +37,7 @@ from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.scan.scanner import scan_address  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
 from hashtrail.gui.pages import compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
+from hashtrail.gui.pages.roots_page import _part_meant  # noqa: E402
 from hashtrail.gui.root_dialogs import ScanOptionsDialog, SkippedNamesDialog, show_unreadable_files  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 from hashtrail.gui.tables import DataTable, PlacePainter  # noqa: E402
@@ -994,6 +995,19 @@ def test_nothing_is_cut_off_in_the_new_dialogs(window, tmp_path):
         assert cut_off_texts(window.retire_dialog) == []
     finally:
         QApplication.instance().setStyleSheet("")
+
+
+def test_folder_to_scan_can_be_pasted_in_any_way():
+    """Before, only a path inside of the root was understood. For a pasted path, the answer was that this folder doesn't exist."""
+    here = {"name": "nas", "path": "/Volumes/nas", "address": "/Volumes/nas"}
+    there = {"name": "server", "path": "/srv/data", "address": "ssh://me@server/srv/data"}
+    whole_disk = {"name": "disk", "path": "/", "address": "/"}
+    for text in ("Photos/2024", " Photos/2024/ ", "nas:Photos/2024", "/Volumes/nas/Photos/2024", "/Photos/2024"):
+        assert _part_meant(text, here) == "Photos/2024"
+    for text in ("x", "server:x", "/srv/data/x", "ssh://me@server/srv/data/x/"):
+        assert _part_meant(text, there) == "x"
+    assert {_part_meant(text, here) for text in ("", " ", "/", "nas:", "/Volumes/nas", "/Volumes/nas/")} == {""}
+    assert _part_meant("/Volumes/nas too/x", here) == "Volumes/nas too/x" and _part_meant("/x/y", whole_disk) == "x/y"
 
 
 def test_scan_with_options(window, tmp_path, monkeypatch):

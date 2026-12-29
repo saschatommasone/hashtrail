@@ -279,7 +279,7 @@ class RootsPage(QWidget):
         dialog = ScanOptionsDialog(self, root["name"], root["only_in_cloud"] > 0 and root["address"] == root["path"])
         if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        part = dialog.part.text().strip().strip("/")
+        part = _part_meant(dialog.part.text(), root)
         options = {
             "jobs": dialog.jobs.value(),
             "stop_after": dialog.stop_after.value(),
@@ -485,6 +485,16 @@ def _can_be_scanned(root: dict | None) -> bool:
 def _scan_again(address: str, root_name: str, **options) -> ScanRequest:
     """A scan of a root that is in the catalog already. (Another program can remove it before it is its turn.)"""
     return ScanRequest(address, root_name, root_must_exist=True, **options)
+
+
+def _part_meant(text: str, root: dict) -> str:
+    """The folder in a root that somebody has typed, or pasted from elsewhere: Photos/2024, nas:Photos/2024 or /Volumes/nas/Photos/2024."""
+    part = text.strip().rstrip("/") + "/"
+    for beginning in (f"{root['name']}:", f"{root['address'].rstrip('/')}/", f"{root['path'].rstrip('/')}/"):
+        if part.startswith(beginning):
+            part = part.removeprefix(beginning)
+            break
+    return part.strip("/")
 
 
 def _names_and_places(requests: Sequence[ScanRequest]) -> dict[str, str]:
