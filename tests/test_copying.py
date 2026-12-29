@@ -88,6 +88,15 @@ def test_names_that_are_taken(db, tmp_path):
     assert any("1 file is in" in remark and "already" in remark for remark in made.remarks)
 
 
+@needs_locked_files
+def test_file_in_the_way_that_cannot_be_read(db, tmp_path):
+    """Is it the same one? Nobody can say. Before, there was no answer at all, only an error."""
+    scan(db, tmp_path, usb={"a.jpg": "mine"}, nas={})
+    write_files(tmp_path / "nas", {"a.jpg": "mine"})
+    (tmp_path / "nas/a.jpg").chmod(0)
+    assert pairs(plan(db, "usb:", tmp_path / "nas")) == {"a.jpg": "a (from usb).jpg"}
+
+
 @pytest.mark.parametrize("root_name", ["old/usb", "line\nbreak", "ü" * 200])
 def test_name_of_a_root_that_no_file_can_have(db, tmp_path, root_name):
     long_name = "ä" * 120 + ".jpg"

@@ -311,12 +311,16 @@ class FreeNames:
         return is_free
 
     def _is_same(self, one: Path, other: Path) -> bool:
-        if one.stat().st_size != other.stat().st_size or os.path.samefile(one, other):
+        """False also if one of them can't be read: then nobody can rely on it."""
+        try:
+            if one.stat().st_size != other.stat().st_size or os.path.samefile(one, other):
+                return False
+            with open(one, "rb") as first, open(other, "rb") as second:
+                while block := first.read(BLOCK_SIZE):
+                    if self._should_stop():
+                        raise ScanCancelled("The comparison was cancelled.")
+                    if second.read(len(block)) != block:
+                        return False
+        except OSError:
             return False
-        with open(one, "rb") as first, open(other, "rb") as second:
-            while block := first.read(BLOCK_SIZE):
-                if self._should_stop():
-                    raise ScanCancelled("The comparison was cancelled.")
-                if second.read(len(block)) != block:
-                    return False
         return True
