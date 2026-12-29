@@ -189,7 +189,7 @@ def test_every_request_is_done_by_the_open_window(window, tmp_path, monkeypatch)
 
 
 def test_other_catalog_is_not_asked(window, tmp_path):
-    window.open_catalog(tmp_path / "other.db")
+    window.open_catalog(tmp_path / "other.db", may_be_new=True)
     wait_until(lambda: not window.session.is_busy())
     assert ask(window, WHERE, tmp_path / "two/a")
     assert window.session.catalog_path == tmp_path / "catalog.db" and window.find_file_page.places_tab.places.rowCount() == 2
@@ -197,7 +197,7 @@ def test_other_catalog_is_not_asked(window, tmp_path):
 
 def test_nothing_is_done_with_the_other_catalog_if_it_cannot_be_left(window, tmp_path, monkeypatch):
     """"Add to hashtrail" must not add the folder to an old copy of the catalog."""
-    window.open_catalog(tmp_path / "other.db")
+    window.open_catalog(tmp_path / "other.db", may_be_new=True)
     wait_until(lambda: not window.session.is_busy())
     told, added = [], []
     monkeypatch.setattr(main_window, "show_error", lambda parent, error: told.append(error.message))
@@ -288,7 +288,7 @@ def test_entries_are_switched_in_the_menu(window, services, tmp_path, monkeypatc
     window.finder_action.trigger()
     wait_until(lambda: not window.session.is_busy())
     assert not are_on() and not window.finder_action.isChecked()
-    window.open_catalog(tmp_path / "other.db")  # e.g. a backup, to look at it: the entries stay for much longer
+    window.open_catalog(tmp_path / "other.db", may_be_new=True)  # e.g. a backup, to look at it: the entries stay for much longer
     window.finder_action.trigger()
     wait_until(lambda: not window.session.is_busy())
     assert finder_actions._catalog_of(ACTIONS[0]) == tmp_path / "catalog.db"
