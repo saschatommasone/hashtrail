@@ -36,7 +36,7 @@ from hashtrail.backups import (
     switch,
 )
 from hashtrail.catalog.database import open_catalog
-from hashtrail.catalog.roots import forget_root, list_roots, rename_root, require_root, set_root_schedule
+from hashtrail.catalog.roots import forget_root, list_roots, rename_root, require_root, set_root_backup, set_root_note, set_root_schedule
 from hashtrail.catalog.scans import list_scans
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
@@ -154,9 +154,15 @@ def test_one_backup_a_day_if_there_is_anything_new(db, place):
     let_time_pass(place)
     back_up_if_due(db)
     assert len(names(folder_of(place))) == 2  # nothing is new since then
-    set_root_schedule(db, require_root(db, "data"), "week")  # what somebody has set counts, too
-    back_up_if_due(db)
-    assert len(names(folder_of(place))) == 3
+    # What somebody has set or written counts, too.
+    changes = [
+        lambda root: set_root_schedule(db, root, "week"), lambda root: set_root_note(db, root, "in the cellar"), lambda root: set_root_backup(db, root, True),
+    ]  # fmt: skip
+    for number, change in enumerate(changes, start=3):
+        change(require_root(db, "data"))
+        back_up_if_due(db)
+        assert len(names(folder_of(place))) == number
+        let_time_pass(place)
 
 
 def test_catalog_without_any_scan_needs_no_backup(db, tmp_path):

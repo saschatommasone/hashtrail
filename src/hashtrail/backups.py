@@ -228,7 +228,7 @@ def _is_due(db: sqlite3.Connection, status: BackupStatus, today: date) -> bool:
 def _describe_content(db: sqlite3.Connection) -> str:
     """A short text that is another one after every scan and import, and if anything about a root was changed."""
     scans = db.execute("SELECT COUNT(*), MAX(id), COUNT(finished_at), MAX(finished_at) FROM scan").fetchone()
-    roots = db.execute("SELECT id, name, path, host, excludes, schedule FROM root ORDER BY id").fetchall()
+    roots = db.execute("SELECT * FROM root ORDER BY id").fetchall()
     everything = json.dumps([list(scans), [list(root) for root in roots]])
     return hashlib.sha256(everything.encode()).hexdigest()[:16]
 
