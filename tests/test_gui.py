@@ -22,7 +22,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QMimeData, QPointF, QSettings, Qt, QTimer, QUrl  # noqa: E402  (needs the platform set first)
 from PyQt6.QtGui import QDragEnterEvent, QDropEvent, QFont, QFontMetrics  # noqa: E402
-from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox  # noqa: E402
+from PyQt6.QtWidgets import QAbstractButton, QApplication, QComboBox, QDialog, QFileDialog, QInputDialog, QMenu, QMessageBox, QWidget  # noqa: E402
 
 from hashtrail import __version__  # noqa: E402
 from hashtrail.analysis import disk_risks  # noqa: E402
@@ -962,6 +962,38 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
     assert f"Everything in {card}" in tab.verdict.text() and tab.verdict.property("tone") == "good"
     with window.session.catalog() as db:
         assert [root.name for root in list_roots(db)] == ["data"]
+
+
+def cut_off_texts(dialog: QDialog) -> list[str]:
+    """Texts in drop-down lists, boxes to tick and buttons for which there isn't enough room."""
+    dialog.show()
+    QApplication.processEvents()
+    widgets = [widget for kind in (QComboBox, QAbstractButton) for widget in dialog.findChildren(kind) if widget.isVisible()]
+    texts = [widget.currentText() if isinstance(widget, QComboBox) else widget.text() for widget in widgets]
+
+    def needs(widget: QWidget, text: str) -> int:
+        """A list says that it is big enough although it isn't, so its text is measured. 30 points are for the arrow and the edges."""
+        return QFontMetrics(widget.font()).horizontalAdvance(text) + 30 if isinstance(widget, QComboBox) else widget.sizeHint().width()
+
+    cut_off = [text for widget, text in zip(widgets, texts) if text and widget.width() < needs(widget, text)]
+    dialog.close()
+    return cut_off
+
+
+def test_nothing_is_cut_off_in_the_new_dialogs(window, tmp_path):
+    app.follow_system_style(QApplication.instance())  # as in the real window
+    try:
+        assert cut_off_texts(ScanOptionsDialog(window, "nas-photos", has_files_in_cloud=True)) == []
+        dialog = window.rebuild_dialog
+        dialog.ask("data:")
+        wait_for_quiet(window)
+        QApplication.processEvents()
+        assert "3 files" in dialog.state.currentText() and cut_off_texts(dialog) == []
+        window.retire_dialog.ask("this computer")
+        wait_for_quiet(window)
+        assert cut_off_texts(window.retire_dialog) == []
+    finally:
+        QApplication.instance().setStyleSheet("")
 
 
 def test_scan_with_options(window, tmp_path, monkeypatch):

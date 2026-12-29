@@ -1,6 +1,6 @@
 """The dialog for rebuilding a folder as it was before (see analysis/rebuilding.py), and saving a script for that."""
 
-from PyQt6.QtWidgets import QDialog, QFileDialog, QFormLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.analysis.copying import folder_for_copies
 from hashtrail.analysis.rebuilding import FolderState, RebuildPlan, folder_states, fullest, plan_rebuilding, state_after
@@ -36,6 +36,7 @@ class RebuildDialog(QDialog):
         self.folder.setPlaceholderText("A folder that was scanned once, e.g. usb:Photos/2019")
         self.folder.returnPressed.connect(self._look_at_another_folder)
         self.state = Choice()
+        self.state.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)  # it is filled when the dialog is open already
         self.state.currentIndexChanged.connect(self._choose_state)
         self.target_label = PathLabel()
         self.target_button = QPushButton("Choose folder…")

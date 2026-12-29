@@ -113,7 +113,7 @@ class ScanOptionsDialog(FormDialog):
         self.jobs = Choice([("1 file", 1), ("2 files", 2), ("4 files, as always", 4), ("8 files", 8)])
         self.jobs.choose(4)
         self.stop_after = Choice([("when it is done", None), *((plural(hours, "hour"), hours * 3600.0) for hours in (1, 2, 4, 8))])
-        self.verify = QCheckBox("Read every file again, also those that haven't changed (verify)")
+        self.verify = QCheckBox("Read every file again (verify)")
         self.from_cloud = QCheckBox("Also download files that are only in the cloud")
         self.form.addRow("Folder", self.part)
         self.form.addRow("Read at the same time", self.jobs)

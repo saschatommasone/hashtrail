@@ -174,6 +174,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   scan while that disk was gone. And 200 more random sequences of scans, removed roots, deleted logs, and catalogs that were replaced.
 - Scripts for cleaning up: on the same disks (there only in bash), and in bash, dash and zsh after 480 more random changes, and with files whose names
   are commands.
+- The scripts that rebuild folders and replace damaged files: killed at random moments in about 100 more random worlds each, and in bash, dash and zsh. No content got
+  lost, and every new file had the right one.
 - Finding files by name in a catalog with a million files (1 second), and adding up the waste of its folders (2 seconds).
 - The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
   through a link. The automatic tests inside of it (apart from those that start Python itself or read the source code), and 30,000 random clicks there,
@@ -187,6 +189,7 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - Real notifications of macOS. The tests use a stand-in for them.
 - The entries in the menu of the Finder itself, and what happens after a click there in the app. Apple's program `automator` was used to run them, with a
   stand-in for hashtrail.
+- Real memory cards, and which volumes are on the same disk (`disk_behind`) on a Mac with several disks, or on Linux.
 - Downloading real files from iCloud or another cloud (`--download`). Other files stood in for them.
 - Moving files to the real Trash with a script for cleaning up, and starting the script with a double-click. The tests use a stand-in for the Trash.
 - The pages and dialogs of the app that are new since version 1.0.0, on a real screen and by a person.
