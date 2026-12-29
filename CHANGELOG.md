@@ -54,6 +54,9 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **More places where a copy doesn't last:** the recycle bins of Linux, Samba (e.g. TrueNAS), Unraid and others, more kinds of snapshots, the former versions that Syncthing
+  and Nextcloud keep for a while, caches, and backups of Time Machine, which deletes the oldest ones by itself. Before, a folder could seem safe to delete because of a
+  copy in there. "Where else is this file?" says so, too.
 - "Copy these first…" (and `hashtrail rescue`) said "Nothing has to be copied" in green, although there were new or unreadable files in the folder, or some with a
   line break in the name: only a remark below mentioned them. Now the answer is "Don't delete … yet". It also notices if both folders are on two volumes of
   one disk, or on two shares of one NAS.

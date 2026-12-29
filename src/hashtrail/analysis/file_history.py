@@ -15,6 +15,7 @@ from hashtrail.catalog.roots import is_connected, is_gone, list_roots
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import join, location, split
+from hashtrail.scan.excludes import can_be_gone_tomorrow
 from hashtrail.scan.hashing import sha256_of_file
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import local_path, resolve_location
@@ -37,6 +38,7 @@ class FileVersion:
 
 # Is a content still in a place where the catalog has seen it?
 THERE = "there"  # it was seen there just now
+IN_BIN = "there, but in a recycle bin or the like"  # or in a snapshot or a cache: it can be gone tomorrow
 SAME_FILE = "the same file"  # as in another one of these places, only reached in another way, e.g. through a link: no copy
 LAST_SEEN = "there at the last scan"  # its disk isn't connected, or it is on another machine
 IN_MANIFEST = "in a manifest"  # no scan has ever seen it there, only an imported list says so
@@ -121,9 +123,11 @@ def sightings_of_content(
         location = Location(root.name, root.path, join(row["folder"], row["name"]), row["mtime_ns"] is None)
         copy = Copy(row["id"], root, location, row["size"], row["mtime_ns"], row["inode"], row["added_at"])
         state = places.state_of(copy) if row["removed_at"] is None else GONE
+        if state == THERE and can_be_gone_tomorrow(location.disk_path.parent.as_posix()):
+            state = IN_BIN
         note = (root.note or "") if state == LAST_SEEN else ""
         sightings.append(Sighting(location, state, row["added_at"], row["removed_at"], note))
-    same_files = places.find_same_files(sighting.location for sighting in sightings if sighting.state == THERE)
+    same_files = places.find_same_files(sighting.location for sighting in sightings if sighting.state in (THERE, IN_BIN))
     return [replace(sighting, state=SAME_FILE) if sighting.location in same_files else sighting for sighting in sightings]
 
 
@@ -172,6 +176,7 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
     remarks = [
         f"{counts[state]:,} of them {remark}"
         for state, remark in (
+            (IN_BIN, "in a recycle bin, a snapshot or a cache"),
             (LAST_SEEN, "only according to the last scan"),
             (IN_MANIFEST, "only according to an imported manifest"),
             (IN_CLOUD, "only in the cloud"),
@@ -195,7 +200,7 @@ def describe_copies(db: sqlite3.Connection, sha256: bytes) -> str:
     for sighting in sightings_of_content(db, sha256):
         if sighting.state == THERE:
             copies.append(sighting.location.label)
-        elif sighting.state in (LAST_SEEN, IN_MANIFEST, IN_CLOUD):
+        elif sighting.state in (IN_BIN, LAST_SEEN, IN_MANIFEST, IN_CLOUD):
             copies.append(f"{sighting.location.label} ({sighting.state})")
     return ", ".join(copies) or "none"
 

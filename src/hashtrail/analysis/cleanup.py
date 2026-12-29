@@ -35,7 +35,7 @@ from hashtrail.catalog.sql import within_folder
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join
-from hashtrail.scan.excludes import ExcludeRules, is_in_bin
+from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_time_machine
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.settings import is_backup_folder_name
 from hashtrail.shell_scripts import fits_into_script
@@ -235,8 +235,11 @@ def _shortest_path_first(file: Copy) -> tuple[int, str]:
 def why_needed_there(place: Location) -> str:
     """Why a file is needed exactly where it is, also if there is a copy of it. "" if nothing speaks for that."""
     disk_path = place.disk_path
-    if is_in_bin(disk_path.parent.as_posix()):
-        return "it is in a recycle bin or a snapshot"
+    folder = disk_path.parent.as_posix()
+    if can_be_gone_tomorrow(folder):
+        return "it is in a recycle bin, a snapshot or a cache"
+    if is_in_time_machine(folder):
+        return "it is in a backup of Time Machine"
     if any(name.startswith(".") for name in place.path.split("/")):
         return "it is hidden, so a program may need it there"
     if _USUAL_CLUTTER.matches_any_part(place.path):

@@ -13,6 +13,7 @@ from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, 
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.coverage import check_coverage
+from hashtrail.analysis.file_history import IN_BIN, THERE, sightings_of_content
 from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import require_root, set_root_excludes
@@ -20,7 +21,7 @@ from hashtrail.catalog.scans import list_scans
 
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
-from hashtrail.scan.excludes import ExcludeRules
+from hashtrail.scan.excludes import FOLDERS_THAT_DO_NOT_LAST, ExcludeRules
 
 from helpers import (
     FIXED_MTIME,
@@ -480,22 +481,45 @@ def test_copies_are_found_however_the_disk_writes_their_names(db, tmp_path, monk
 
 
 @pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
-@pytest.mark.parametrize("bin_name", [".Trash", ".Trashes", "@Recycle", "#recycle", "$RECYCLE.BIN", ".Trash-1000", "@Recently-Snapshot"])
+@pytest.mark.parametrize("bin_name", [*FOLDERS_THAT_DO_NOT_LAST, ".Trash-1000", ".SNAPSHOT/hourly.0", "home/me/.local/share/Trash/files"])
 @pytest.mark.parametrize("is_root", [True, False])
 def test_copy_in_a_recycle_bin_is_no_copy(db, tmp_path, bin_name, is_root):
-    """It is gone as soon as somebody empties the bin. Usually, scans skip it. But it can be a root itself."""
+    """It is gone as soon as somebody empties the bin. Usually, scans skip the most common ones. But it can be a root itself."""
     write_files(tmp_path, {"old/a.jpg": "photo", f"nas/{bin_name}/501/a.jpg": "photo"})
     scan_tree(db, tmp_path / "old", "old")
     scan_tree(db, tmp_path / "nas" / (bin_name if is_root else ""), "nas", use_default_excludes=False)
     old = require_root(db, "old")
     for copy_roots in ([], ["nas"]):
         report = check_coverage(db, old, "", copy_roots)
-        assert not report.is_covered and "it is in a recycle bin or a snapshot" in report.uncovered[0].note
+        assert not report.is_covered and "it is in a recycle bin, a snapshot or a cache" in report.uncovered[0].note
         assert len(files_without_copy_in_other_roots(db, old, copy_roots)) == 1
     [file] = plan_cleanup(db, old, "").left_alone
-    assert "it is in a recycle bin or a snapshot" in file.note
+    assert "it is in a recycle bin, a snapshot or a cache" in file.note
+    states = {it.location.root_name: it.state for it in sightings_of_content(db, sha256("photo"))}
+    assert states == {"old": THERE, "nas": IN_BIN}
     nas = require_root(db, "nas")  # the other way round, all is well: the bin can be emptied
     assert check_coverage(db, nas, "").is_covered and files_without_copy_in_other_roots(db, nas) == []
+
+
+def test_folders_that_only_have_similar_names_last(db, tmp_path):
+    places = ["Trash", "Caches", "share/Trash", "Recycle", "my.snapshots", "snapshot", "x.cache", "2026-12-24-120000", "2026-12-24.backup"]
+    scan(db, tmp_path, "nas", {f"{place}/a.jpg": place for place in places})
+    scan(db, tmp_path, "usb", {f"{number}.jpg": place for number, place in enumerate(places)})
+    assert check_coverage(db, require_root(db, "usb"), "").tone == "good"
+
+
+@pytest.mark.parametrize("place", ["Backups.backupdb/Mac/2019-12-24-120000/Disk", "2026-12-24-120000.backup/Data", "2026-12-24-120000.previous"])
+def test_backup_of_time_machine_does_not_last_either(db, tmp_path, place):
+    """It deletes the oldest ones by itself. Until then, it is a good backup, but not if the file is deleted from the Mac."""
+    scan(db, tmp_path, "mac", {"old/a.jpg": "photo"})
+    scan(db, tmp_path, "tm", {f"{place}/old/a.jpg": "photo"})
+    mac = require_root(db, "mac")
+    [file] = check_coverage(db, mac, "old").uncovered
+    assert "it is in a backup of Time Machine, which deletes the oldest ones by itself" in file.note
+    report = check_coverage(db, mac, "old", ["tm"])  # if the user knows better: maybe that disk isn't used anymore
+    assert (report.tone, report.is_covered) == ("neutral", True) and "gone there some day, too" in report.remarks[0]
+    assert plan_cleanup(db, mac, "").files == ()
+    assert files_without_copy_in_other_roots(db, mac) == []  # if the disk of the Mac breaks, it is there
 
 
 def test_copy_that_is_only_in_the_cloud_is_no_copy(db, tmp_path, monkeypatch):

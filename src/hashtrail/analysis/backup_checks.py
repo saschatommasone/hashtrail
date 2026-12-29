@@ -23,7 +23,7 @@ from hashtrail.catalog.roots import Root, is_gone, list_roots, require_root
 from hashtrail.catalog.sql import named_list
 from hashtrail.catalog.unreadable import unreadable_version_ids
 from hashtrail.paths import join
-from hashtrail.scan.excludes import ExcludeRules, is_in_bin
+from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow
 
 
 @dataclass(frozen=True)
@@ -97,12 +97,12 @@ def files_without_copy_in_other_roots(
 
 
 def folders_in_bins(db: sqlite3.Connection, roots: Sequence[Root]) -> list[int]:
-    """The recycle bins and snapshots in these roots (the ids of their folders): what is in there is no backup."""
+    """The recycle bins, snapshots and caches in these roots (the ids of their folders): what is in there is no backup."""
     folders = []
     for root in roots:
-        is_bin_itself = is_in_bin(root.path.as_posix())
+        is_bin_itself = can_be_gone_tomorrow(root.path.as_posix())
         rows = db.execute("SELECT id, path FROM folder WHERE root_id = ?", (root.id,))
-        folders += [folder_id for folder_id, path in rows if is_bin_itself or is_in_bin(path)]
+        folders += [folder_id for folder_id, path in rows if is_bin_itself or can_be_gone_tomorrow(path)]
     return folders
 
 

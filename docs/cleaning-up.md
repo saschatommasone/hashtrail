@@ -28,6 +28,7 @@ folders only know what the last scans have found. For each place, the answer say
 - "the same file": it is one of the others, only reached in another way, e.g. through a link. So it is no copy.
 - "there at the last scan": its disk isn't connected, or it is on another machine.
 - "gone or changed" since the last scan, or "can't be read".
+- "there, but in a recycle bin or the like": it can be gone tomorrow.
 - "only in the cloud", and not on this Mac.
 - "in a manifest": only an imported list says so.
 - "gone": it was there once, but a scan has already recorded that it isn't anymore.
@@ -65,7 +66,8 @@ two scripts that clean up two folders in both directions do no harm: the second 
 - **Some files are left alone, although there is a copy,** because they may be needed exactly where they are: everything in apps, photo libraries and
   other packages, in hidden folders, in the folders of the system and of programs (such as `node_modules`), and in backups
   of hashtrail's catalog. They don't count as the copy that stays
-  either, nor do files on other machines, on disks that aren't connected, in recycle bins, or that are only in the cloud.
+  either, nor do files on other machines, on disks that aren't connected, in recycle bins, snapshots, caches and backups of Time Machine, or that are only in the
+  cloud.
 - Hard links are left alone. They take no extra space.
 
 hashtrail can't know whether a program needs a file in its place, e.g. a music player whose collection is a normal folder. So only clean up folders that
@@ -148,7 +150,10 @@ replaced. These are *not* copies, and the answer says why:
 - Files that are gone or were changed since the last scan, or whose root was deleted.
 - Files that the last scan couldn't read anymore, e.g. because the disk is failing.
 - Files that are only in the cloud, and not on this Mac.
-- Files in a recycle bin or in a snapshot: they can be gone tomorrow. (Scans skip them, unless you have switched that off, or have scanned a recycle bin itself.)
+- Files in a recycle bin, in a snapshot, in a cache, or among the former versions that Syncthing or Nextcloud keep for a while: they can be gone tomorrow. (Scans
+  skip the most common ones, unless you have switched that off. The full list is in [`scan/excludes.py`](../src/hashtrail/scan/excludes.py).)
+- Files in a backup of Time Machine. It is a good backup, but it deletes the oldest ones by itself when its disk is full. So what you delete from the Mac is gone
+  there some day, too. (If you name that root, they count, but the answer isn't green.)
 - Files that are only known from imported lists: they may be gone.
 - The same file, reached in another way: through a symbolic link, or because a share was scanned both as a network disk and over SSH, or is
   mounted twice. This is judged by the inode numbers and places of the files. If hashtrail is wrong about that, name the root whose copies

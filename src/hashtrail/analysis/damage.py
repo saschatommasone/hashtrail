@@ -16,7 +16,7 @@ from pathlib import Path
 
 from hashtrail.analysis.copying import name_with
 from hashtrail.analysis.disk_check import Copy, DiskCheck
-from hashtrail.analysis.file_history import THERE, describe_copies, sightings_of_content
+from hashtrail.analysis.file_history import IN_BIN, THERE, describe_copies, sightings_of_content
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import sha256_before_damage
@@ -140,7 +140,8 @@ class _RepairFinder:
             return None, "it is gone or was changed since: scan it again"
         place = self._disk.place_of(file.location)
         sightings = sightings_of_content(self._db, intact_sha256, self._should_stop)
-        there = [(it.location, self._disk.place_of(it.location)) for it in sightings if it.state == THERE]
+        # Also one in a recycle bin helps right now, if there is no better one.
+        there = [(it.location, self._disk.place_of(it.location)) for state in (THERE, IN_BIN) for it in sightings if it.state == state]
         copy = next(((location, path) for location, path in there if fits_into_script(path)), None)
         if copy is None:
             return None, "no intact copy is known" if not sightings else "no intact copy can be reached right now"

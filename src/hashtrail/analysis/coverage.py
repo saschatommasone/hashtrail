@@ -12,7 +12,8 @@ folders because of this answer, so it is careful:
   name, because hashtrail can be wrong. But somebody who only wants to know whether the copies are in a
   certain root doesn't know that. So the answer is never good then, and says why.
 - A copy that the last scan couldn't read is no copy, nor is one in a root whose folder was
-  deleted or moved away, or one in a recycle bin.
+  deleted or moved away, or one in a recycle bin, a snapshot or a cache. A copy in a backup of Time
+  Machine isn't one either: when the file is gone from the Mac, it is gone there some day, too.
 - Files without a known content are reported: those that couldn't be read, and those that
   scans skip because of patterns the user added for the root.
 - If the folder can't be looked at right now, a scan of it must have got to its end once.
@@ -55,7 +56,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import is_on_system_disk
 from hashtrail.paths import is_within, join, split
 from hashtrail.scan.compare import compare_folder
-from hashtrail.scan.excludes import ExcludeRules, is_in_bin, own_files
+from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_time_machine, own_files
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
@@ -397,6 +398,7 @@ def _compare_with_disk(
 # Why a copy is probably none.
 _LOOKALIKE = "probably the same file, not a copy"  # because its root looks like the same folder
 _ONLY_LISTED = "only listed in an imported manifest"
+_TIME_MACHINE = "it is in a backup of Time Machine, which deletes the oldest ones by itself"
 _SAME_FILE = "probably the same file, reached in another way, not a copy"
 
 
@@ -467,6 +469,8 @@ class _CopyFinder:
                 what = f"{name} looks like the same folder as {self._root.name}, reached in another way. Then these are no copies: if you delete one, both are gone!"
             elif doubt == _ONLY_LISTED:
                 what = f"{plural(count, 'file')} in {name} {'is' if one else 'are'} only known from an imported list. Nobody knows whether that is still true."
+            elif doubt == _TIME_MACHINE:
+                what = f"The copies in {name} are in a backup of Time Machine. It deletes the oldest ones by itself, so what you delete is gone there some day, too."
             else:
                 what = f"{plural(count, 'file')} in {name} {'is probably the same one' if one else 'are probably the same ones'}, reached in another way, and no {'copy' if one else 'copies'}."
             sentences.append(f"{what} That only counts because you have named {name}.")
@@ -525,8 +529,8 @@ class _CopyFinder:
             return f"the folder of {copy.root.name} doesn't exist anymore"
         if copy.version_id in self._unreadable_ids:
             return "the last scan could not read the copy"
-        if is_in_bin(copy.location.disk_path.parent.as_posix()):
-            return "it is in a recycle bin or a snapshot, so it can be gone tomorrow"
+        if can_be_gone_tomorrow(copy.location.disk_path.parent.as_posix()):
+            return "it is in a recycle bin, a snapshot or a cache, so it can be gone tomorrow"
         if copy.root.id == self._root.id and copy.inode is not None and copy.inode == file.inode and file.links == 1:
             return "the same file under another name, not a copy"  # hard links have more than one link
         return ""
@@ -534,6 +538,8 @@ class _CopyFinder:
     def _doubt_in_catalog(self, file: CatalogFile, where: Location, copy: Copy) -> str:
         if copy.mtime_ns is None:
             return _ONLY_LISTED
+        if is_in_time_machine(copy.location.disk_path.parent.as_posix()):
+            return _TIME_MACHINE
         if copy.root.id != self._root.id and copy.inode is not None and copy.inode == file.inode and not self._is_certainly_another_name(where, copy):
             return _SAME_FILE
         if copy.root.name in self._possible_shares and _is_in_same_place(file, where, copy):

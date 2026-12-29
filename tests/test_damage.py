@@ -108,6 +108,15 @@ def test_file_that_can_be_read_again_but_is_damaged(db, tmp_path):
     assert (file.location.label, file.copies, file.intact_sha256) == ("usb:a", "nas:a", sha256("good"))
 
 
+def test_copy_in_a_recycle_bin_helps_if_there_is_no_better_one(db, tmp_path):
+    scan(db, tmp_path, usb={"a": "good"}, nas={".recycle/a": "good"})
+    damage(tmp_path / "usb/a", "bad!")
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    assert find_damaged_files(db).files[0].repair.copy.label == "nas:.recycle/a"
+    scan(db, tmp_path, zip={"a": "good"})
+    assert find_damaged_files(db).files[0].repair.copy.label == "zip:a"
+
+
 def test_another_file_in_the_place_of_a_file_is_not_damaged(db, tmp_path):
     """It has the same size and date, but another inode number. An ordinary scan reads it because of that."""
     scan(db, tmp_path, usb={"a": "good", "b": "b"})

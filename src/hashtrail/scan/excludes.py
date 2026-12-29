@@ -61,19 +61,47 @@ DEFAULT_EXCLUDE_PATTERNS = (
 )
 
 
-# Whatever is in here can be gone tomorrow: somebody empties the recycle bin, and old snapshots are deleted. So it is no backup.
-BINS_AND_SNAPSHOTS = (
-    ".Trash", ".Trashes", ".Trash-*", "$RECYCLE.BIN", "@Recycle", "#recycle", "@Recently-Snapshot", "#snapshot", ".zfs",
+# Whatever is in one of these folders can be gone tomorrow, so it is no backup: somebody empties the recycle bin, old snapshots and versions are
+# deleted, and a system cleans up its caches.
+FOLDERS_THAT_DO_NOT_LAST = (
+    # recycle bins: of a Mac, Linux, Windows, QNAP, Synology, Samba (e.g. on TrueNAS), Unraid, Buffalo, Nextcloud
+    ".Trash", ".Trashes", ".Trash-*", ".local/share/Trash", "$RECYCLE.BIN", "RECYCLER", "RECYCLED", "@Recycle", "#recycle", ".recycle",
+    ".Recycle.Bin", "trashbox", "files_trashbin",
+    # snapshots: of QNAP, Synology, ZFS, Btrfs, NetApp, and of old Macs
+    "@Recently-Snapshot", "#snapshot", ".zfs", ".snapshots", ".snapshot", "~snapshot", ".MobileBackups",
+    # former versions: of Syncthing, Resilio Sync, Nextcloud
+    ".stversions", ".sync/Archive", "files_versions",
+    # caches
+    "Library/Caches", ".cache", ".dropbox.cache",
 )  # fmt: skip
-_BIN_OR_SNAPSHOT = re.compile("|".join(map(fnmatch.translate, BINS_AND_SNAPSHOTS)), re.IGNORECASE)
 
 
-def is_in_bin(folder: str) -> bool:
-    """True if a folder (its path, separated by "/") is a recycle bin or a snapshot, or lies in one.
+def _somewhere_in_path(*patterns: str) -> re.Pattern[str]:
+    names = "|".join(re.escape(pattern).replace(r"\*", "[^/]*") for pattern in patterns)
+    return re.compile(f"(?:^|/)(?:{names})(?:/|$)", re.IGNORECASE)
 
-    Usually, scans skip them. But the user can have switched that off, or have scanned a recycle bin as a root.
+
+_DOES_NOT_LAST = _somewhere_in_path(*FOLDERS_THAT_DO_NOT_LAST)
+_TIME_MACHINE = re.compile(
+    r"(?:^|/)(?:[^/]+\.backupdb|\.timemachine|\d{4}-\d\d-\d\d-\d{6}\.(?:backup|previous|interrupted|inprogress))(?:/|$)", re.IGNORECASE
+)
+
+
+def can_be_gone_tomorrow(folder: str) -> bool:
+    """True if a folder (its path, separated by "/") is a recycle bin, a snapshot, a cache or the like, or lies in one.
+
+    Usually, scans skip the most common ones. But the user can have switched that off, or have scanned a recycle bin as a root.
     """
-    return any(map(_BIN_OR_SNAPSHOT.match, folder.split("/")))
+    return _DOES_NOT_LAST.search(folder) is not None
+
+
+def is_in_time_machine(folder: str) -> bool:
+    """True if a folder lies in a backup that Time Machine has made.
+
+    That is a good backup of what is on the Mac. But it deletes the oldest ones by itself when its disk is full. So what was deleted
+    from the Mac is gone there some day, too, and nobody notices.
+    """
+    return _TIME_MACHINE.search(folder) is not None
 
 
 class ExcludeRules:
