@@ -15,13 +15,14 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
+from hashtrail import copy_script
 from hashtrail.analysis import copying
 from hashtrail.analysis.copying import CopyPlan, plan_copying
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import create_root, require_root
 from hashtrail.cli import app
-from hashtrail.copy_script import save_script
+from hashtrail.copy_script import save_script, what_next
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import DiskBehind
 from hashtrail.scan.targets import resolve_location
@@ -426,6 +427,20 @@ def test_copying_really_helps(db, tmp_path, seed):
         scan_tree(db, target, target.name)
     report = check_coverage(db, require_root(db, "usb"), "old")
     assert report.is_covered, (report.verdict, report.remarks, pairs(made))
+
+
+def test_advice_to_eject_the_disk_with_the_copies(db, tmp_path, monkeypatch):
+    """What was written a moment ago is still in the memory. So neither the script nor the next scan notice if the disk has not stored it well."""
+    scan(db, tmp_path, usb={"old/a": "a"}, nas={"b": "b"})
+    kinds = {"system": True, "network": False}
+    monkeypatch.setattr(copy_script, "is_on_system_disk", lambda folder: kinds["system"])
+    monkeypatch.setattr(copy_script, "is_on_network_disk", lambda folder: kinds["network"])
+    plan = plan_copying(db, require_root(db, "usb"), "old", tmp_path / "nas")
+    assert what_next(plan).startswith("Now scan nas, and then check once more")
+    kinds.update(system=False)
+    assert what_next(plan).startswith("If the disk with the copies can be ejected, eject it now, and connect it again: then the next scan reads what is really on it. Now scan nas")
+    kinds.update(network=True)
+    assert what_next(plan).startswith("Now scan nas")
 
 
 def test_rescue_command(tmp_path):

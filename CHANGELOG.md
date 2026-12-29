@@ -54,6 +54,8 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **Copies that are really on the disk:** after "Copy these first…", hashtrail advises to eject the disk with the copies and connect it again before the next scan. Else, the system answers
+  from its memory, and nobody notices if the disk hasn't stored them well. And all scripts wait until everything is written.
 - If only a folder of a root was scanned, the result says so: "nas:Photos is scanned", and not "nas is scanned".
 - **Placeholders aren't files:** before macOS 14, iCloud Drive left small hidden files such as `.photo.jpg.icloud` for what was only in the cloud. A copy of the placeholder on a NAS
   seemed to be a copy of the photo. Now they count as "only in the cloud", and so do those of Nextcloud. And a `.gdoc` of Google Drive or a `.paper` of Dropbox is only a link to a

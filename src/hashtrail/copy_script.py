@@ -17,6 +17,7 @@ import structlog
 
 from hashtrail.analysis.copying import CopyPlan
 from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import is_on_network_disk, is_on_system_disk
 from hashtrail.shell_scripts import READ_ANSWER, fill_in, for_comment, quoted, save
 from hashtrail.units import format_size, plural
 
@@ -66,6 +67,9 @@ finish() {
     if [ $how = check ]; then
         printf '\n%s would be copied, %s there already, %s not possible. Nothing was changed.\n' "$copied" "$there_already" "$left_out"
         return
+    fi
+    if [ "$copied" -gt 0 ]; then
+        sync # until now, the last copies can be only in the memory of the computer
     fi
     printf '\n%s copied, %s there already, %s not copied.\n' "$copied" "$there_already" "$left_out"
     if [ $((copied + there_already)) -gt 0 ]; then
@@ -145,8 +149,11 @@ def save_script(plan: CopyPlan, file: Path) -> None:
 
 def what_next(plan: CopyPlan) -> str:
     """What to do after the script was run."""
-    place = plan.target_root or str(plan.target)
-    return f"Now scan {place}, and then check once more whether {plan.folder.label} can be deleted: only then the copies count."
+    place, first = plan.target_root or str(plan.target), ""
+    if not is_on_system_disk(plan.target) and not is_on_network_disk(plan.target):
+        # The system remembers what was written a moment ago, and doesn't read it from the disk.
+        first = "If the disk with the copies can be ejected, eject it now, and connect it again: then the next scan reads what is really on it. "
+    return f"{first}Now scan {place}, and then check once more whether {plan.folder.label} can be deleted: only then the copies count."
 
 
 def script_for(plan: CopyPlan, name: str) -> bytes:

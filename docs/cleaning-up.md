@@ -112,7 +112,9 @@ a folder of your choice:
    a folder on another disk that you have scanned, too. (On the page "Similar folders", right-click a pair: "Copy to B what is only in A…". On the command
    line: `hashtrail rescue usb:old /Volumes/nas/old -o copy.sh`.)
 2. **Save the script, look through it, and run it yourself.** It is made like the one for [cleaning up](#many-files-at-once).
-3. **Scan the folder with the copies, and check the first one once more.** Only then the copies count. If the answer is green now, you can delete it.
+3. **Scan the folder with the copies, and check the first one once more.** Only then the copies count. If the answer is green now, you can delete it. If the copies are on a
+   disk that can be ejected, eject it and connect it again before the scan. Until then, the system still remembers what was written, and doesn't read it from the disk: so nobody would
+   notice if the disk hasn't stored it well.
 
 - **The script never replaces or deletes a file.** If there is something else with the same name, the copy is called e.g. `a (from usb).jpg`. The same goes for
   a folder, if there is a file or a link with its name. Each copy is compared with the file, byte by byte, and only then gets its name. So you can also stop

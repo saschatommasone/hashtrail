@@ -67,6 +67,9 @@ finish() {
         printf '\n%s could be rebuilt, %s there already, %s not possible. Nothing was changed.\n' "$rebuilt" "$there_already" "$left_out"
         return
     fi
+    if [ "$rebuilt" -gt 0 ]; then
+        sync # until now, the last files can be only in the memory of the computer
+    fi
     printf '\n%s rebuilt, %s there already, %s not possible.\n' "$rebuilt" "$there_already" "$left_out"
     if [ $((rebuilt + there_already)) -gt 0 ]; then
         printf '%s\n' @WHAT_NEXT@

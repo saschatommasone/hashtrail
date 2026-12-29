@@ -63,6 +63,9 @@ finish() {
         printf '\n%s could be replaced, %s are fine already, %s would be left alone. Nothing was changed.\n' "$repaired" "$fine_already" "$left_alone"
         return
     fi
+    if [ "$repaired" -gt 0 ]; then
+        sync # until now, the last files can be only in the memory of the computer
+    fi
     printf '\n%s replaced, %s are fine already, %s left alone.\n' "$repaired" "$fine_already" "$left_alone"
     if [ $((repaired + fine_already)) -gt 0 ]; then
         printf '%s\n' @WHAT_NEXT@
