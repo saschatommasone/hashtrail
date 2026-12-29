@@ -86,18 +86,19 @@ class CompleteScan:
     subtree: str  # the scanned part of the root ("" = all of it)
     started_at: str
     own_patterns: tuple[str, ...]  # names it skipped because of the user (older versions didn't store them)
+    is_verify: bool = False  # it has read every file, not only new and changed ones
 
 
 def complete_scans(db: sqlite3.Connection, root_id: int) -> list[CompleteScan]:
     """All complete scans of a root, the most recent first."""
     rows = db.execute(
-        "SELECT subtree, started_at, stats FROM scan WHERE root_id = ? AND status = ? ORDER BY id DESC",
+        "SELECT subtree, started_at, stats, kind FROM scan WHERE root_id = ? AND status = ? ORDER BY id DESC",
         (root_id, COMPLETE),
     )
     scans = []
     for row in rows:
         stats = json.loads(row["stats"] or "{}")
-        scans.append(CompleteScan(row["subtree"], row["started_at"], tuple(stats.get("own_patterns", ()))))
+        scans.append(CompleteScan(row["subtree"], row["started_at"], tuple(stats.get("own_patterns", ())), row["kind"] == "verify"))
     return scans
 
 

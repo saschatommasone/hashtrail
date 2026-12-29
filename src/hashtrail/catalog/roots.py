@@ -163,7 +163,7 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
 
     `last_scan` is when all of it was last scanned to the end. If that has never happened (lists that are
     imported can be about a part each), it is the last scan of a part. `is_finished` is False if a later scan
-    didn't get to its end, and was not repeated. For `only_in_cloud` and `unreadable` see `count_unreadable`.
+    didn't get to its end, and was not repeated. `last_verify` is when all of its files were last read again. For `only_in_cloud` and `unreadable` see `count_unreadable`.
     `is_being_scanned` is True if a scan is running right now, maybe in another program.
     """
     not_read = count_unreadable(db)
@@ -174,6 +174,8 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
                SUM(c.size) AS bytes,
                (SELECT s.started_at FROM scan AS s WHERE s.root_id = r.id AND s.status = 'complete'
                 ORDER BY s.subtree = '' DESC, s.id DESC LIMIT 1) AS last_scan,
+               (SELECT s.started_at FROM scan AS s WHERE s.root_id = r.id AND s.status = 'complete' AND s.kind = 'verify'
+                AND s.subtree = '' ORDER BY s.id DESC LIMIT 1) AS last_verify,
                EXISTS (SELECT 1 FROM scan AS s WHERE s.root_id = r.id AND s.status = 'running') AS seems_to_be_scanned
         FROM root AS r
         LEFT JOIN folder       AS f ON f.root_id = r.id

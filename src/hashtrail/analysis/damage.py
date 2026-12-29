@@ -19,10 +19,11 @@ from hashtrail.analysis.file_history import THERE, describe_copies, sightings_of
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import sha256_before_damage
-from hashtrail.catalog.roots import is_connected, list_roots
+from hashtrail.catalog.roots import is_connected, list_roots, root_summaries
 from hashtrail.paths import join
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.shell_scripts import fits_into_script
+from hashtrail.timestamps import format_day
 from hashtrail.units import format_size, plural
 
 
@@ -53,10 +54,20 @@ class DamagedFile:
 @dataclass(frozen=True)
 class DamageReport:
     files: tuple[DamagedFile, ...]  # sorted by their places
+    verified: tuple[tuple[str, str | None], ...] = ()  # (root, when all of its files were last read again)
 
     @property
     def repairable(self) -> tuple[DamagedFile, ...]:
         return tuple(file for file in self.files if file.repair is not None)
+
+    @property
+    def remark(self) -> str:
+        """How far the answer goes: damage in files that nobody has read again is unknown."""
+        never = [name for name, moment in self.verified if moment is None]
+        dates = [f"{name} {format_day(moment)}" for name, moment in sorted(self.verified, key=lambda one: one[1] or "") if moment]
+        text = "Only a verify finds damage, because it reads every file again."
+        text += f" Last ones: {', '.join(dates)}." if dates else ""
+        return text + (f" Never verified: {', '.join(never)}." if never else "")
 
     @property
     def verdict(self) -> str:
@@ -102,7 +113,8 @@ def find_damaged_files(
         repair, problem = finder.find(file, intact)
         copies = describe_copies(db, intact)
         files.append(DamagedFile(place, row["size"], row["started_at"], row["sha256"], intact, copies, repair, problem))
-    return DamageReport(tuple(files))
+    verified = tuple((summary["name"], summary["last_verify"]) for summary in root_summaries(db) if summary["id"] in roots and summary["host"])
+    return DamageReport(tuple(files), verified)
 
 
 class _RepairFinder:

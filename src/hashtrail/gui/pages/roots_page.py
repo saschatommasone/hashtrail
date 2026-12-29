@@ -43,11 +43,11 @@ from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.scanner import RootsToScan, roots_to_scan_again
 from hashtrail.scan.schedule import SCHEDULES, describe_schedule
 from hashtrail.scan.targets import find_root_containing, roots_inside
-from hashtrail.timestamps import format_local
+from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, plural
 
 LOOK_AGAIN_AFTER_MS = 30_000  # if a disk hasn't answered: it may only have been asleep
-NOTE_COLUMN = 7  # only shown if there is a note
+CLOUD_COLUMN, NOTE_COLUMN = 4, 8  # only shown if there is something in them
 
 
 class RootsPage(QWidget):
@@ -90,6 +90,7 @@ class RootsPage(QWidget):
                 Column("bytes", "Size", format_size, align_right=True),
                 Column("only_in_cloud", "Only in cloud", format_count, align_right=True),
                 Column("last_scan", "Last scan", format_local),
+                Column("last_verify", "Verified", lambda moment: format_day(moment) or "never"),
                 Column("schedule_text", "Schedule"),
                 Column("note", "Note", lambda note: note or ""),
                 Column("state", "State"),
@@ -138,6 +139,7 @@ class RootsPage(QWidget):
     def _show_roots(self, summaries: list[dict]) -> None:
         self._summaries = {summary["name"]: summary for summary in summaries}
         self.table.set_rows(summaries, keys=list(self._summaries))
+        self.table.setColumnHidden(CLOUD_COLUMN, not any(summary["only_in_cloud"] for summary in summaries))
         self.table.setColumnHidden(NOTE_COLUMN, not any(summary["note"] for summary in summaries))
         if len(summaries) == 1:
             self.table.selectRow(0)

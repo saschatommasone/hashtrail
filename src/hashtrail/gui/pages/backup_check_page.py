@@ -364,9 +364,9 @@ class _DamagedFilesTab(_CheckTab):
 
     def _show_report(self, report: DamageReport) -> None:
         self._report = report
-        remarks = ["Only “Verify every file…” finds damage (right-click a root), because only that reads every file again."]
+        remarks = [f"{report.remark} (Right-click a root, “Verify every file…”.)"]
         if report.files:
-            remarks = ["Their content has changed, but not their date: they may be damaged, or a program kept the old date on purpose."]
+            remarks.insert(0, "Their content has changed, but not their date: they may be damaged, or a program kept the old date on purpose.")
         rows = [
             {
                 "location": file.location.label,

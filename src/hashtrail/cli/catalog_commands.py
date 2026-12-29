@@ -36,7 +36,7 @@ from hashtrail.restoring import find_backup, restore
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
 from hashtrail.scan.schedule import SCHEDULES, describe_schedule, is_due
 from hashtrail.scan.targets import local_path
-from hashtrail.timestamps import format_local, to_utc_text
+from hashtrail.timestamps import format_day, format_local, to_utc_text
 from hashtrail.units import format_count, format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -79,6 +79,7 @@ def roots(
         Column("bytes", "Size", format_size, align_right=True),
         Column("only_in_cloud", "Only in cloud", format_count, align_right=True),
         Column("last_scan", "Last scan", format_local),
+        Column("last_verify", "Verified", lambda moment: format_day(moment) or "never"),
         Column("schedule", "Schedule", describe_schedule),
         Column("unreadable"),
         Column("state", "State"),

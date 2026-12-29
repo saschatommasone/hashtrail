@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **When was a disk last verified?** The page "Roots" (and `hashtrail roots`) shows it in the column "Verified", the "Backup check" says it about the copies, and
+  "Damaged files" about all roots. The column "Only in cloud" only appears if there are such files.
 - **Wanted copies:** mark a root as a backup (right-click it, or `hashtrail wanted usb on`), and "Duplicates" and "Similar folders" only show what is really too
   much. "Clean up" doesn't remove a file just because the backup has a copy, unless you say so. What the "Backup check" says doesn't change.
 - **Notes about disks:** right-click a root, "Note, e.g. where its disk is…" (or `hashtrail note`). The note is shown whenever that disk is needed, but isn't

@@ -57,7 +57,7 @@ from hashtrail.scan.excludes import ExcludeRules, is_in_bin, own_files
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
-from hashtrail.timestamps import format_local
+from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_size, plural
 
 StopCheck = Callable[[], bool]
@@ -72,6 +72,7 @@ class CopyPlace:
     checked_now: bool  # True: the copies were looked at just now; False: known from the last scan
     last_seen: str  # when scans have last seen the copies (if not all at once: the longest time ago)
     is_in_doubt: bool  # known from the last scan, but a later one didn't get to its end: they may be gone
+    last_verified: str | None = None  # when all of the copies were last read again; None if some of them never were
     name_with_note: str = ""  # with what the user has written about the root, e.g. where its disk is
 
 
@@ -160,6 +161,7 @@ class CoverageReport:
         remarks = []
         for place in self.copy_places:
             seen = "seen on the disk just now" if place.checked_now else f"last seen {format_local(place.last_seen)}"
+            seen += f", last verified {format_day(place.last_verified)}" if place.last_verified else ""
             remarks.append(f"{plural(place.file_count, 'file')} with a copy in {place.root_name} ({seen}).")
         not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now]
         if not_seen_now and not self.catalog_only:
@@ -415,12 +417,17 @@ class _CopyFinder:
         """The root that holds these copies."""
         root = copies[0].root
         scans = complete_scans(self._db, root.id)
+        verifies = [scan for scan in scans if scan.is_verify]
         parts_in_doubt = unfinished_parts(self._db, root.id)
         is_connected_now = root.name in self._connected
 
         def last_seen(copy: Copy) -> str:
             last_scan = last_scan_of(copy.location.path, scans)
             return max(copy.found_at, last_scan.started_at) if last_scan else copy.found_at
+
+        def last_verified(copy: Copy) -> str:
+            last_verify = last_scan_of(copy.location.path, verifies)
+            return last_verify.started_at if last_verify else ""
 
         def is_in_doubt(copy: Copy) -> bool:
             return any(is_within(copy.location.path, part) for part in parts_in_doubt)
@@ -431,6 +438,7 @@ class _CopyFinder:
             checked_now=is_connected_now,
             last_seen=min(map(last_seen, copies)),
             is_in_doubt=not is_connected_now and any(map(is_in_doubt, copies)),
+            last_verified=min(map(last_verified, copies)) or None,
             name_with_note=root.name_with_note,
         )
 

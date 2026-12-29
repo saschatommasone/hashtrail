@@ -408,8 +408,7 @@ def damaged(
     if output_format is not OutputFormat.table:
         return
     say(report.verdict, style="red" if report.files else "green")
-    if not report.files:
-        say("Only a scan with --verify finds damage, because only that reads every file again.", style="dim")
+    say(f"{report.remark} (hashtrail scan ROOT --verify)", style="dim")
     if len(shown) < len(report.files):
         say(f"The first {len(shown):,} are shown (--limit 0 shows all).")
     if output is not None:

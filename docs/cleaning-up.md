@@ -210,7 +210,8 @@ exit code 1. (To look for such copies again later: `hashtrail where OLD_HASH`. I
 shows.) A verify takes as long as a first scan.
 
 - Verify your backups from time to time, and always before you delete the original because of them: only a verify notices that a copy has
-  been damaged since it was read.
+  been damaged since it was read. When that was done last is on the page "Roots", in the column "Verified", and the answer of the "Backup check" says it for the
+  copies.
 - To check files right after copying them, eject the disk and connect it again first. Otherwise the system may answer from its memory,
   without reading the disk.
 

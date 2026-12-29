@@ -83,6 +83,11 @@ def from_nanoseconds(number: int | None) -> str | None:
     return text
 
 
+def format_day(moment: str | None) -> str:
+    """Only the day of a time in the catalog, as it was here: "2026-12-26". Unknown (None) -> ""."""
+    return format_local(moment)[:10]
+
+
 def format_local(text: str | None, with_seconds: bool = False) -> str:
     """Show catalog text as local time for people, e.g. "2026-12-05 15:03"."""
     if not text:
