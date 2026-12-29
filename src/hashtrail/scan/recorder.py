@@ -15,6 +15,8 @@ three steps:
    Moved files are recognised by their inode and don't have to be read (see known_files.py), and
    a file with several names (hard links) is read only once. The inode also tells if a file was
    replaced by another one with the same size and modification time.
+   A file that isn't there anymore when it should be read was deleted in the meantime. But if its folder still lists it, it is
+   tried once more, and then counts as unreadable: some network disks list files that they can't open.
 3. Finish: the files that are gone are marked as removed. For a moved file, that is done as soon as its new place is stored: if the
    scan was stopped before the end, it would be in both places, like two copies. If only a part of the root is scanned, a file can
    have come from another part. Then the disk is asked whether it is still there.
@@ -46,6 +48,7 @@ from hashtrail.catalog import files as catalog_files
 from hashtrail.catalog import scans
 from hashtrail.catalog.roots import Root
 from hashtrail.catalog.unreadable import (
+    NOT_FOUND,
     ONLY_IN_CLOUD,
     SAME_NAME_REASON,
     UnreadablePath,
@@ -139,7 +142,7 @@ def record_snapshot(
     `is_still_there` is asked at the end if files have disappeared or couldn't be read: whether the
     folder itself still exists. If it doesn't, its disk was probably unplugged, and the scan fails.
     `find_gone` says which files of the root (their paths) are certainly not there anymore. It is asked about some outside of
-    `subtree` that seem to have been moved into it.
+    `subtree` that seem to have been moved into it, and about those that weren't there anymore when they should be read.
     `download_to` is the folder, if there can be files in the listings that are only in the cloud. Reading them
     downloads them, so there has to be enough space.
 
@@ -173,9 +176,10 @@ def record_snapshot(
                 recorder.refuse_full_disk(download_to)
             before_reading()
             recorder.read()
-            if (recorder.stats.vanished or recorder.unreadable) and not is_still_there():
-                raise FolderDisappeared(source)
-            recorder.finish()
+            for next_step in (recorder.read_what_is_still_listed, recorder.finish):
+                if (recorder.stats.vanished or recorder.unreadable) and not is_still_there():
+                    raise FolderDisappeared(source)
+                next_step()
         except BaseException as error:  # BaseException: also Ctrl-C (KeyboardInterrupt)
             reason = error.message if isinstance(error, HashtrailError) else str(error) or type(error).__name__
             if isinstance(error, sqlite3.Error):
@@ -345,6 +349,8 @@ class SnapshotRecorder:
         self._hasher = hasher
         self._waiting: deque[tuple[_FileToStore, Future[HashOutcome]]] = deque()
         self._max_files_waiting = max_files_waiting
+        self._not_there: list[_FileToStore] = []  # when they should be read
+        self._is_second_try = False  # for these
         self._files_read = 0
         self._reading_since: float | None = None
 
@@ -576,6 +582,23 @@ class SnapshotRecorder:
                 self._on_progress(self._progress())
             self._work_off_list()
 
+    def read_what_is_still_listed(self) -> None:
+        """Try those files once more that weren't there when they should be read, although their folder still lists them.
+
+        Many programs save a file by deleting it, and giving another one its name. Then it is there again a moment later. But a
+        network disk can also list files that it can't open, e.g. if an umlaut in the name was written in another way on the NAS.
+        Nobody knows what is in them, and that has to be said.
+        """
+        if not self._not_there:
+            return
+        gone = set(self._find_gone([item.path for item in self._not_there]))
+        still_listed = [item for item in self._not_there if item.path not in gone]
+        self.stats.vanished -= len(still_listed)
+        self._files_to_read += len(still_listed)
+        self._to_do.extend(still_listed)
+        self._is_second_try = True
+        self._work_off_list()
+
     def _work_off_list(self) -> None:
         while self._to_do or self._waiting:
             if self._to_do and len(self._waiting) < self._max_files_waiting:
@@ -616,10 +639,14 @@ class SnapshotRecorder:
             # nothing about the other names, so they have to be read themselves.
             self._to_do.extend(other_names)
             other_names = []
+        if outcome.vanished and self._is_second_try:
+            self._note_unreadable(item.path, NOT_FOUND)
+            return
         if outcome.vanished:
-            # Deleted since the folder was listed: the next scan records that.
+            # Probably deleted since the folder was listed: the next scan records that.
             log.debug("file.vanished", path=item.path)
             self.stats.vanished += 1
+            self._not_there.append(item)
             return
         if outcome.error is not None:
             reason = f"{ONLY_IN_CLOUD}, and can't be downloaded: {outcome.error}" if observed.is_in_cloud else outcome.error

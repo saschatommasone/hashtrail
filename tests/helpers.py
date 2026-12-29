@@ -1,5 +1,6 @@
 """Helpers for tests: building folder trees, scanning them and reading back the catalog."""
 
+import errno
 import hashlib
 import os
 import shutil
@@ -17,7 +18,7 @@ from hashtrail.analysis import disk_check
 from hashtrail.paths import catalog_name, join
 from hashtrail.remote import helper
 from hashtrail.remote.helper import InodeNumbers
-from hashtrail.scan import walker
+from hashtrail.scan import hashing, walker
 from hashtrail.scan.results import ScanResult
 from hashtrail.scan.scanner import scan_address
 
@@ -51,6 +52,19 @@ def interrupt_question(script: Path, shell: str, how: signal.Signals, question: 
             assert process.wait(timeout=10) != 0
         finally:
             process.kill()
+
+
+def cannot_open(monkeypatch, *names: str) -> None:
+    """Files with these names are listed by their disk, but can't be opened: some network disks do that, e.g. if an umlaut is written in
+    another way on the NAS. (`cannot_open(monkeypatch)`: that is over.)
+    """
+
+    def open_most_files(path, *arguments, **options):
+        if Path(path).name in names:
+            raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), str(path))
+        return open(path, *arguments, **options)
+
+    monkeypatch.setattr(hashing, "open", open_most_files, raising=False)
 
 
 def write_files(folder: Path, files: dict[str, str | bytes]) -> None:

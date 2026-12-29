@@ -66,6 +66,8 @@ that.
   there.
 - If a disk is unplugged during a scan, the scan ends with an error. It never says that all is well after reading only a part.
 - If a file changes while it is read, or if less can be read than its size says, it gets no hash, and is listed as unreadable.
+- Some network disks list files that they can't open ("No such file or directory"), mostly because of an umlaut that was written in another way by another
+  program. They are listed as unreadable, too. Scan such a folder [over SSH](other-machines.md), or rename the files on the NAS itself.
 
 ## Skipped names
 

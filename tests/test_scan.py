@@ -15,7 +15,7 @@ from hashtrail.analysis.duplicates import find_duplicates
 from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import list_roots, require_root
 from hashtrail.catalog.scans import ABORTED, list_scans
-from hashtrail.catalog.unreadable import list_unreadable
+from hashtrail.catalog.unreadable import UnreadablePath, hints_for, list_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.remote import helper
 from hashtrail.remote.helper import InodeNumbers, names_in
@@ -32,6 +32,7 @@ from hashtrail.scan.walker import walk_folders
 from helpers import (
     FIXED_MTIME,
     OddStat,
+    cannot_open,
     catalog_state,
     copy_folder,
     give_own_times,
@@ -286,7 +287,9 @@ def record_with(db, tree, hasher=None, listings=None, **options):
     """Scan `tree` with another hasher, or record other listings of it."""
     root = resolve_scan_target(db, tree, "test").root
     listings = listings or walk_folders(tree, "", ExcludeRules())
-    return record_snapshot(db, root, "", listings, kind="scan", source="test", hasher=hasher, **options)
+    return record_snapshot(
+        db, root, "", listings, kind="scan", source="test", hasher=hasher, find_gone=lambda paths: helper.find_gone(str(tree), paths), **options
+    )
 
 
 def test_interrupted_scan_keeps_its_work(db, tree):
@@ -800,6 +803,47 @@ def test_files_that_disappear_during_the_scan_are_mentioned(db, tree):
 
     result = record_with(db, tree, FakeHasher(delete_first))
     assert result.notes == ("1 file disappeared while the scan was running, so it was not read. Scan again to be up to date.",)
+
+
+def test_files_that_are_listed_but_cannot_be_opened_are_unreadable(db, tree, monkeypatch):
+    """They haven't disappeared. Else, "Files without backup" would say that all is well, and nobody would ever hear of them."""
+    scan_tree(db, tree)
+    write_files(tree, {"photos/Übung.jpg": "new", "photos/other.jpg": "other"})
+    cannot_open(monkeypatch, "Übung.jpg")
+    result = scan_tree(db, tree)
+    problem = UnreadablePath("photos/Übung.jpg", "No such file or directory")
+    assert (result.unreadable, result.stats.vanished, result.notes, result.stats.added) == ((problem,), 0, (), 1)
+    root = require_root(db, "test")
+    assert list_unreadable(db, root.id) == [problem] and "written in another way" in hints_for(result.unreadable)[0]
+    cannot_open(monkeypatch, "a.txt", "Übung.jpg")  # one that was read before
+    assert len(scan_tree(db, tree, verify=True).unreadable) == 2
+    cannot_open(monkeypatch)
+    assert scan_tree(db, tree).stats.added == 1 and list_unreadable(db, root.id) == []
+
+
+def test_file_that_is_there_again_a_moment_later_is_read(db, tree):
+    """Many programs save a file by deleting it, and giving another one its name."""
+
+    file_was_there = iter([True])
+
+    def save_first(file):
+        if file.name == "b.jpg" and next(file_was_there, False):
+            (tree / "photos/b.jpg").unlink()
+        elif file.name == "c.jpg":
+            write_files(tree, {"photos/b.jpg": "saved"})
+
+    result = record_with(db, tree, FakeHasher(save_first), jobs=1)
+    assert result.unreadable == () and result.stats.vanished == 0
+    assert catalog_state(db, "test")["photos/b.jpg"] == sha256("saved")
+
+
+def test_disk_that_is_unplugged_right_before_the_end_is_an_error(db, tree, monkeypatch):
+    """After the last file was read, while those are tried once more that weren't there."""
+    cannot_open(monkeypatch, "b.jpg")
+    answers = iter([True, False])
+    with pytest.raises(FolderDisappeared):
+        record_with(db, tree, FakeHasher(), is_still_there=lambda: next(answers))
+    assert list_scans(db)[-1]["status"] == ABORTED
 
 
 def test_small_root_stays_where_it_was_if_the_new_folder_is_the_wrong_one(db, tmp_path):

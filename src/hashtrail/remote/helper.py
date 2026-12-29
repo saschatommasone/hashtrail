@@ -193,13 +193,22 @@ def names_in(folder):
                 name = unicodedata.normalize("NFC", entry.name).encode("utf-8", "backslashreplace").decode("utf-8")
                 if entry.is_dir(follow_symlinks=False):
                     subfolders[name] = entry.path
-                elif entry.is_file(follow_symlinks=False):
+                elif entry.is_file(follow_symlinks=False) or cannot_be_found(entry):
                     files.add(name)
     except (FileNotFoundError, NotADirectoryError):
         return {}, set()
     except OSError:
         return None
     return subfolders, files
+
+
+def cannot_be_found(entry):
+    """True if a folder lists something that the system can't find then. Some network disks do that with odd names."""
+    try:
+        entry.stat(follow_symlinks=False)
+    except OSError:
+        return True
+    return False
 
 
 def has_content(folder):
@@ -324,9 +333,10 @@ def list_folder(folder, is_excluded, inode_numbers):
                 if entry.is_dir(follow_symlinks=False):
                     subfolders.append(entry.name)
                     continue
-                if not entry.is_file(follow_symlinks=False):
+                is_file = entry.is_file(follow_symlinks=False)
+                info = entry.stat(follow_symlinks=False)  # an error if it can't be found. Then it isn't a file for Python
+                if not is_file:
                     continue  # socket, named pipe, device, ...
-                info = entry.stat(follow_symlinks=False)
             except OSError as error:
                 unreadable.append([entry.name, describe(error)])
                 continue

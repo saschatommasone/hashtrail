@@ -7,6 +7,8 @@ Most of them are a problem, e.g. a failing disk. Files that are only in the clou
 fine, but reading them would download them. So these two are counted and explained separately.
 """
 
+import errno
+import os
 import sqlite3
 import sys
 from collections import defaultdict
@@ -19,6 +21,9 @@ from hashtrail.units import plural
 
 # The reason for a file that could be read, but isn't recorded (see FolderComparison.name_clashes).
 SAME_NAME_REASON = "another one has the same name, only with umlauts written differently"
+
+# The reason for a file that its folder lists, but that can't be opened, in the words of the system.
+NOT_FOUND = os.strerror(errno.ENOENT)
 
 # How the reason begins for a file that isn't on the Mac, but only in iCloud, or in another cloud such as Dropbox.
 ONLY_IN_CLOUD = "only in the cloud"
@@ -72,6 +77,12 @@ def hints_for(problems: Iterable[UnreadablePath]) -> list[str]:
         hints.append(
             "macOS protects some of these files. To allow reading them, add the program you run hashtrail with (e.g. "
             "Terminal) in System Settings > Privacy & Security > Full Disk Access."
+        )
+    if NOT_FOUND in reasons:
+        hints.append(
+            f"“{NOT_FOUND}” means that the disk lists a file, but can't open it. On a network disk, that is mostly because of an umlaut or "
+            "another special character in the name, which was written in another way by another program. Scan the folder over SSH, or rename the file on "
+            "the NAS itself."
         )
     in_cloud = {reason for reason in reasons if is_only_in_cloud(reason)}
     if in_cloud:

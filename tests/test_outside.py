@@ -20,7 +20,7 @@ from hashtrail.scan.hashing import read_and_hash
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import folder_outside
 
-from helpers import FIXED_MTIME, scan_tree, set_mtime, sha256, unplug, write_files
+from helpers import FIXED_MTIME, cannot_open, scan_tree, set_mtime, sha256, unplug, write_files
 
 
 def scan(db, tmp_path: Path, **roots: dict[str, str]) -> None:
@@ -43,6 +43,27 @@ def files_read(monkeypatch) -> list[str]:
     names: list[str] = []
     monkeypatch.setattr("hashtrail.scan.hashing.read_and_hash", lambda path, count: names.append(path.name) or read_and_hash(path, count))
     return names
+
+
+def test_file_that_is_listed_but_cannot_be_opened(db, tmp_path, monkeypatch):
+    """It was left out without a word, and the answer about the rest was green."""
+    scan(db, tmp_path, nas={"1.jpg": "photo 1", "2.jpg": "photo 2"})
+    write_files(tmp_path / "share", {"1.jpg": "photo 1", "Übung.jpg": "photo 3"})
+    cannot_open(monkeypatch, "Übung.jpg")
+    report = check(db, tmp_path / "share")
+    assert report.tone == "bad" and [(problem.path, problem.reason) for problem in report.unreadable] == [("Übung.jpg", "No such file or directory")]
+    cannot_open(monkeypatch)
+    assert without_copy(check(db, tmp_path / "share")) == ["Übung.jpg"]
+
+
+def test_file_that_is_deleted_while_the_folder_is_read(db, tmp_path, monkeypatch):
+    scan(db, tmp_path, nas={"1.jpg": "photo 1", "2.jpg": "photo 2"})
+    write_files(tmp_path / "CARD", {"1.jpg": "photo 1", "2.jpg": "photo 2"})
+    monkeypatch.setattr(
+        "hashtrail.scan.hashing.read_and_hash", lambda path, count: (tmp_path / "CARD/2.jpg").unlink(missing_ok=True) or read_and_hash(path, count)
+    )
+    report = check(db, tmp_path / "CARD")
+    assert (report.tone, report.file_count, report.unreadable) == ("good", 1, [])
 
 
 def test_card_that_was_copied(db, tmp_path):

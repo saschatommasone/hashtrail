@@ -97,9 +97,10 @@ def _entry_from(entry: os.DirEntry) -> Entry:
             return Entry(entry.name, False, False, *_NOTHING_KNOWN)
         if entry.is_dir(follow_symlinks=False):
             return Entry(entry.name, True, False, *_NOTHING_KNOWN)
-        if not entry.is_file(follow_symlinks=False):
+        is_file = entry.is_file(follow_symlinks=False)
+        stat = entry.stat(follow_symlinks=False)  # an error if it can't be found. Then it isn't a file for Python, whatever it is
+        if not is_file:
             return Entry(entry.name, False, False, *_NOTHING_KNOWN)  # socket, named pipe, device, ...
-        stat = entry.stat(follow_symlinks=False)
     except OSError as error:
         return Entry(entry.name, False, False, error.errno or -1, *_NOTHING_KNOWN[1:])
     flags = getattr(stat, "st_flags", 0)

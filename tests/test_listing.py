@@ -1,5 +1,6 @@
 """Tests of listing folders on network disks: several at a time, and all files of a folder at once. The result must be the usual one."""
 
+import errno
 import os
 import random
 import sys
@@ -8,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from hashtrail.remote import helper
 from hashtrail.scan import walker
 from hashtrail.scan.bulk_listing import Entry, NotPossible, list_at_once
 from hashtrail.scan.excludes import ExcludeRules
@@ -101,6 +103,25 @@ def test_wrong_answers_are_noticed(tmp_path, monkeypatch, network_disk):
 
     monkeypatch.setattr(walker, "list_at_once", not_possible)
     assert list(walk_folders(tmp_path / "data", "", ExcludeRules())) and network_disk[-1] == "Operation not supported"
+
+
+def test_name_that_the_system_cannot_find_is_no_socket(tmp_path, monkeypatch):
+    """If a disk doesn't say of what kind something is, Python looks. If it can't be found then, it says that it isn't a file."""
+
+    class Unknown:
+        name, path = "Übung.jpg", str(tmp_path / "Übung.jpg")
+
+        def is_symlink(self) -> bool:
+            return False
+
+        is_dir = is_file = lambda self, follow_symlinks: False
+
+        def stat(self, follow_symlinks: bool):
+            return os.lstat(self.path)
+
+    assert walker._entry_from(Unknown()).error == errno.ENOENT and helper.cannot_be_found(Unknown())
+    os.mkfifo(tmp_path / "Übung.jpg")
+    assert walker._entry_from(Unknown()).error == 0 and not helper.cannot_be_found(Unknown())
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")

@@ -17,9 +17,10 @@ from pathlib import Path
 from hashtrail.analysis.locations import PlaceOutside
 from hashtrail.catalog.files import CatalogFile
 from hashtrail.catalog.roots import Root, current_host, suggest_root_name
-from hashtrail.catalog.unreadable import SAME_NAME_REASON, UnreadablePath
+from hashtrail.catalog.unreadable import NOT_FOUND, SAME_NAME_REASON, UnreadablePath
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import join
+from hashtrail.remote.helper import find_gone
 from hashtrail.scan.excludes import ExcludeRules, own_files
 from hashtrail.scan.hashing import HashOutcome, LocalHasher
 from hashtrail.scan.listing import ObservedFile
@@ -100,15 +101,35 @@ def read_outside_folder(
                 to_read.append((listing.path, observed))
                 bytes_to_read += observed.size
 
+    def store(path: str, observed: ObservedFile, outcome: HashOutcome) -> None:
+        if outcome.sha256 is not None and (outcome.size, outcome.mtime_ns) == observed.size_and_time:
+            outside.files[path][observed.name] = _file(observed, outcome.sha256)
+            return
+        del outside.files[path][observed.name]
+        reason = NOT_FOUND if outcome.vanished else outcome.error or "changed while it was read"
+        outside.unreadable.append(UnreadablePath(join(path, observed.name), reason))
+
+    def report() -> None:
+        on_progress(ReadingProgress(hasher.bytes_read, bytes_to_read))
+
+    not_there: list[tuple[str, ObservedFile]] = []  # when they should be read
     hasher = LocalHasher(JOBS)
     try:
-        for path, observed, outcome in _read(hasher, to_read, lambda: on_progress(ReadingProgress(hasher.bytes_read, bytes_to_read)), should_stop):
-            if outcome.sha256 is not None and (outcome.size, outcome.mtime_ns) == observed.size_and_time:
-                outside.files[path][observed.name] = _file(observed, outcome.sha256)
+        for path, observed, outcome in _read(hasher, to_read, report, should_stop):
+            if outcome.vanished:
+                not_there.append((path, observed))
             else:
+                store(path, observed, outcome)
+        # Were they deleted? Some network disks also list files that they can't open: see SnapshotRecorder.read_what_is_still_listed.
+        gone = set(find_gone(str(folder), [join(path, observed.name) for path, observed in not_there]))
+        still_listed: deque[tuple[str, ObservedFile]] = deque()
+        for path, observed in not_there:
+            if join(path, observed.name) in gone:
                 del outside.files[path][observed.name]
-                if not outcome.vanished:
-                    outside.unreadable.append(UnreadablePath(join(path, observed.name), outcome.error or "changed while it was read"))
+            else:
+                still_listed.append((path, observed))
+        for path, observed, outcome in _read(hasher, still_listed, report, should_stop):
+            store(path, observed, outcome)
     finally:
         hasher.close()
     if not outside.unreadable and not any(outside.files.values()):
