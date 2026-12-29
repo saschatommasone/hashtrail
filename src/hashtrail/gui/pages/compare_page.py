@@ -1,5 +1,7 @@
 """Page "Compare folders": what is different in two folders, file by file. The same as `hashtrail compare`."""
 
+from dataclasses import dataclass
+
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QWidget
 
@@ -8,7 +10,7 @@ from hashtrail.analysis.locations import Location
 from hashtrail.gui.dialogs import add_place_actions, error_text
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import TabChoice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BusyLine, TabChoice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.paths import put_into
 from hashtrail.scan.targets import resolve_location
@@ -16,6 +18,48 @@ from hashtrail.units import format_size
 
 MAX_ROWS = 5000  # more differences than this are counted, but not listed
 OUTDATED = "The catalog has changed since. Please compare again."
+
+
+@dataclass(frozen=True)
+class _Shown:
+    """What the list of one kind shows."""
+
+    count: int  # of all differences of this kind
+    rows: list[Difference]  # at most MAX_ROWS of them
+
+    @property
+    def remark(self) -> str:
+        if self.count <= len(self.rows):
+            return ""
+        of_each = ", some of each kind" if len({it.kind for it in self.rows}) > 1 else ""
+        return f"{len(self.rows):,} of {self.count:,} differences are listed{of_each}."
+
+
+@dataclass(frozen=True)
+class _Answer:
+    """What the page shows of a comparison. Two big folders can have a million differences: to count them all takes a while, so that is done in the background."""
+
+    folder_a: Location
+    folder_b: Location
+    verdict: str
+    tone: str
+    remarks: list[str]
+    lists: dict[str, _Shown]  # for each kind, and "" for all
+
+
+def _answer_from(comparison: Comparison) -> _Answer:
+    lists = {}
+    for kind in ("", *KINDS):
+        wanted = [it for it in comparison.differences if not kind or it.belongs_to(kind)]
+        lists[kind] = _Shown(len(wanted), some_of_each_kind(wanted, MAX_ROWS))
+    return _Answer(
+        comparison.folder_a,
+        comparison.folder_b,
+        comparison.verdict,
+        "good" if comparison.are_same and not comparison.doubts else "neutral",
+        [comparison.describe(), *(f"But: {doubt}" for doubt in comparison.doubts)],
+        lists,
+    )
 
 
 class ComparePage(QWidget):
@@ -27,7 +71,9 @@ class ComparePage(QWidget):
         super().__init__()
         self.session = session
         self._search = LatestSearch(session)
-        self._comparison: Comparison | None = None  # what the page shows
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self._show_message(STOPPED))
+        self._answer: _Answer | None = None  # what the page shows
         self.setAcceptDrops(True)
 
         layout = page_layout(
@@ -55,6 +101,7 @@ class ComparePage(QWidget):
         answer_row = row_of(self.verdict, self.compare_button)
         answer_row.setStretchFactor(self.verdict, 1)
         layout.addLayout(answer_row)
+        layout.addWidget(self.busy_line)
         self.remarks = hint_label()
         self.kind = TabChoice([("All differences", ""), *((kind[0].upper() + kind[1:], kind) for kind in KINDS)])
         self.kind.currentChanged.connect(self._list_differences)
@@ -71,8 +118,8 @@ class ComparePage(QWidget):
         self.table.set_row_menu(self._add_file_actions)
         self.check_a_button = QPushButton("Can A be deleted?")
         self.check_b_button = QPushButton("Can B be deleted?")
-        self.check_a_button.clicked.connect(lambda: self.check_wanted.emit(self._comparison.folder_a.label))
-        self.check_b_button.clicked.connect(lambda: self.check_wanted.emit(self._comparison.folder_b.label))
+        self.check_a_button.clicked.connect(lambda: self.check_wanted.emit(self._answer.folder_a.label))
+        self.check_b_button.clicked.connect(lambda: self.check_wanted.emit(self._answer.folder_b.label))
         layout.addWidget(self.remarks)
         layout.addWidget(self.kind)
         layout.addWidget(self.table, stretch=1)
@@ -103,11 +150,11 @@ class ComparePage(QWidget):
         if not text_a.strip() or not text_b.strip():
             return
 
-        def work(db, report_progress, should_stop) -> Comparison:  # runs in the background
-            return compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b), should_stop)
+        def work(db, report_progress, should_stop) -> _Answer:  # runs in the background
+            return _answer_from(compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b), should_stop))
 
         self._show_message("Comparing…")
-        self._search.start(work, self._show_comparison, on_failure=lambda error: self._show_message(error_text(error), "bad"))
+        self._search.start(work, self._show_answer, on_failure=lambda error: self._show_message(error_text(error), "bad"))
 
     def _drop_old_answer(self) -> None:
         self._search.drop()
@@ -115,33 +162,28 @@ class ComparePage(QWidget):
             self._show_message(OUTDATED)
 
     def _show_message(self, text: str, tone: str = "neutral") -> None:
-        self._comparison = None
+        self._answer = None
         self.kind.show_numbers({})
         self.verdict.show_verdict(text, tone)
         self._list_differences()
 
-    def _show_comparison(self, comparison: Comparison) -> None:
-        self._comparison = comparison
-        self.kind.show_numbers({"": len(comparison.differences), **{kind: comparison.count(kind) for kind in KINDS}})
-        self.verdict.show_verdict(comparison.verdict, "good" if comparison.are_same and not comparison.doubts else "neutral")
+    def _show_answer(self, answer: "_Answer") -> None:
+        self._answer = answer
+        self.kind.show_numbers({kind: shown.count for kind, shown in answer.lists.items()})
+        self.verdict.show_verdict(answer.verdict, answer.tone)
         self._list_differences()
 
     def _list_differences(self) -> None:
         """Show those of the chosen kind."""
-        comparison = self._comparison
-        kind = self.kind.value()
-        wanted = [it for it in comparison.differences if not kind or it.belongs_to(kind)] if comparison else []
-        remarks = [comparison.describe(), *(f"But: {doubt}" for doubt in comparison.doubts)] if comparison else []
-        if len(wanted) > MAX_ROWS:
-            of_each = ", some of each kind" if len({it.kind for it in wanted}) > 1 else ""
-            remarks.append(f"{MAX_ROWS:,} of {len(wanted):,} differences are listed{of_each}.")
+        answer = self._answer
+        shown = answer.lists[self.kind.value()] if answer else _Shown(0, [])
+        remarks = [*answer.remarks, *filter(None, [shown.remark])] if answer else []
         self.remarks.setText("\n".join(remarks))
         self.remarks.setVisible(bool(remarks))
-        shown = some_of_each_kind(wanted, MAX_ROWS)
-        self.table.set_empty_text("There are no such differences." if comparison else "")
-        self.table.set_rows([vars(difference) for difference in shown], keys=shown)
+        self.table.set_empty_text("There are no such differences." if answer else "")
+        self.table.set_rows([vars(difference) for difference in shown.rows], keys=shown.rows)
         for button in (self.check_a_button, self.check_b_button):
-            button.setEnabled(comparison is not None)
+            button.setEnabled(answer is not None)
 
     def _choose_folder(self, field: QLineEdit) -> None:
         chosen = QFileDialog.getExistingDirectory(self, "Choose a folder")
@@ -153,8 +195,8 @@ class ComparePage(QWidget):
 
     def _add_file_actions(self, menu: QMenu, difference: Difference) -> None:
         for name, folder, path in (
-            ("A", self._comparison.folder_a, difference.path_a),
-            ("B", self._comparison.folder_b, difference.path_b),
+            ("A", self._answer.folder_a, difference.path_a),
+            ("B", self._answer.folder_b, difference.path_b),
         ):
             if path is not None:
                 menu.addSection(f"File in {name}")

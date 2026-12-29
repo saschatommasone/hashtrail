@@ -137,6 +137,9 @@ it didn't work. Click it to see all backups, to make one now, to go back to one,
   "Backup check". (Or: `hashtrail wanted usb on`.)
 - **Where is that disk?** Right-click a root, "Note, e.g. where its disk is…", and write "the blue one, in the drawer". It is shown whenever this disk is needed, but
   isn't connected: when you find a file on it, or when copies on it would have to be looked at. (Or: `hashtrail note usb "the blue one, in the drawer"`.)
+- **A check that takes long** shows for how long it has been running and what it is doing, e.g. "Looking for copies: 12,400 of 38,212 files", or that a disk doesn't
+  answer yet. On a slow network disk, that can take minutes. You can go on working on other pages meanwhile, or press "Stop": nothing is changed by that, there is
+  just no answer.
 - **Thrown away on purpose?** Right-click a file or folder in any list, "Discarded on purpose…", or click that button on the tab "Lost files". Then "Lost files" doesn't
   list it anymore, and no check asks for a copy of it. The menu "Roots", "Discarded on purpose…", shows what was marked, and takes marks back. See
   [Discarded on purpose](cleaning-up.md#discarded-on-purpose).

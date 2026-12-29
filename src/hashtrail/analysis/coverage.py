@@ -68,6 +68,7 @@ from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_ti
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
+from hashtrail.steps import tell
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_size, plural
 
@@ -383,10 +384,12 @@ def _find_copies(
     """Look for a copy of each file, and note in the report what was found."""
     copies_by_place: dict[str, list[Copy]] = defaultdict(list)
     discarded, marks = discarded_hashes(copy_finder.db), {mark.id: mark.label for mark in list_discards(copy_finder.db)}
+    total = sum(map(len, files_by_folder.values()))
     for folder_path, files in files_by_folder.items():
         for file in files.values():
             if should_stop():
                 raise ScanCancelled("The check was cancelled.")
+            tell("Looking for copies", report.file_count, total)
             report.file_count += 1
             report.total_bytes += file.size or 0
             where = place_of(join(folder_path, file.name))
@@ -450,9 +453,12 @@ def _compare_with_disk(
     to_read: list[tuple[int, Path, CatalogFile, str]] = []  # files that were touched
     rules = ExcludeRules.from_text(root.excludes)
     without_own_patterns = ExcludeRules(use_defaults=rules.use_defaults)
+    seen, in_catalog = 0, sum(map(len, files_by_folder.values()))
     for listing in walk_folders(top, folder, without_own_patterns, skip_files=own_files(db), before_deleting=True):
         if should_stop():
             raise ScanCancelled("The check was cancelled.")
+        seen += len(listing.files)
+        tell(f"Looking what is in {report.folder.label} right now", seen, in_catalog)
         if listing.error is not None:
             report.unreadable.append(UnreadablePath(listing.path, listing.error))
             continue
@@ -482,7 +488,8 @@ def _compare_with_disk(
             version = known.version_id, known.added_in_scan_id
             if touched.is_touched(root.id, listing.path, *version, file.size, file.touched_ns, was_not_readable=path in problems_in_last_scan):
                 to_read.append((file.size, Path(file.disk_path), known, path))
-    for size, place, known, path in sorted(to_read, key=lambda it: it[0]):  # the small ones first, so that few are left
+    for number, (size, place, known, path) in enumerate(sorted(to_read, key=lambda it: it[0])):  # the small ones first, so that few are left
+        tell("Reading files again that were touched since the last scan", number, len(to_read))
         problem = touched.problem_with(place, size, known.sha256, Location(root.name, root.path, path))
         if problem == CHANGED_WITH_OLD_DATE:
             report.changed_since_scan.append(path)

@@ -11,7 +11,7 @@ from hashtrail.catalog.roots import forget_root, require_root
 from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import BestBefore, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BestBefore, BusyLine, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.units import format_count, format_size
 
@@ -64,7 +64,10 @@ class RetireDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(12)
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self._show(STOPPED, "neutral", None))
         layout.addWidget(self.verdict)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.table, stretch=1)
         layout.addWidget(self.remarks_area, stretch=1)
         layout.addWidget(hint_label(STEPS))

@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from PyQt6.QtCore import QSize, Qt, QTimer, pyqtSignal
+from PyQt6.QtCore import QElapsedTimer, QSize, Qt, QTimer, pyqtSignal
 from PyQt6.QtGui import QDropEvent, QPainter
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -23,10 +23,14 @@ from PyQt6.QtWidgets import (
 )
 
 from hashtrail.catalog.roots import list_roots
-from hashtrail.gui.session import Session
+from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.scan.progress import ScanProgress
+from hashtrail.steps import Step
+from hashtrail.units import format_duration
 
 PROGRESS_STEPS = 1000  # how finely the progress bar moves
+STOP = "Stop"
+STOPPED = "Stopped, so there is no answer."
 
 
 def page_layout(page: QWidget, title: str, subtitle: str) -> QVBoxLayout:
@@ -202,6 +206,83 @@ class BestBefore(QTimer):
         if not 0 <= time.time() - self._given_at < 60 * self.MINUTES:
             self.stop()
             self._verdict.show_verdict(f"That was true at {datetime.fromtimestamp(self._given_at):%H:%M}. {self._what_to_do}")
+
+
+class BusyLine(QWidget):
+    """Shows that a search is still running: something moves, the time, and what it is doing right now. And it can be stopped.
+
+    On a slow disk, that can take minutes, and without this line nobody could tell it from a program that hangs. It only appears after a
+    moment, because most answers are there at once.
+    """
+
+    stopped = pyqtSignal()  # by the user. There won't be an answer, and the page has to say that
+    SHOW_AFTER_MS = 400
+
+    def __init__(self, search: LatestSearch, again: Callable[[], None] | None = None):
+        """`again`: for a page that searches by itself. After "Stop", its button begins a new search. (Others have a button for that anyway.)"""
+        super().__init__()
+        self._search, self._again = search, again
+        self._since = QElapsedTimer()
+        self._step = Step("")
+        self._bar = QProgressBar()
+        self._bar.setTextVisible(False)
+        self._bar.setFixedWidth(120)
+        self._text = PathLabel()  # it can be long, and must not make the window wider
+        self.button = QPushButton(STOP)
+        self.button.clicked.connect(self._stop_or_search_again)
+        layout = row_of(self._bar, self._text, self.button, spacing=12)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setStretchFactor(self._text, 1)
+        self.setLayout(layout)
+        self._clock = QTimer(self)
+        self._clock.timeout.connect(self._tick)
+        search.began.connect(self._begin)
+        search.stepped.connect(self._show_step)
+        search.ended.connect(self._end)
+        self.hide()
+
+    def text(self) -> str:
+        return self._text.text()
+
+    def _begin(self) -> None:
+        self._step = Step("")
+        self._since.start()
+        self._bar.setRange(0, 0)  # a bar that just moves, as long as nobody knows how much there is
+        self._bar.show()
+        self.button.setText(STOP)
+        self.hide()  # it can still say that the last search was stopped
+        self._clock.start(self.SHOW_AFTER_MS)
+
+    def _tick(self) -> None:
+        self._show_text()
+        self.show()
+        self._clock.start(1000)
+
+    def _show_step(self, step: Step) -> None:
+        self._step = step
+        self._bar.setRange(0, step.total)
+        self._bar.setValue(min(step.done, step.total))
+        self._show_text()
+
+    def _show_text(self) -> None:
+        self._text.setText("  ·  ".join(filter(None, [format_duration(self._since.elapsed() / 1000), self._step.describe()])))
+
+    def _end(self) -> None:
+        self._clock.stop()
+        self.hide()
+
+    def _stop_or_search_again(self) -> None:
+        if not self._search.is_running():
+            if self._again is not None:
+                self._again()
+            return
+        self._search.drop()
+        self.stopped.emit()
+        if self._again is not None:
+            self._bar.hide()
+            self._text.setText("The search was stopped.")
+            self.button.setText("Search again")
+            self.show()
 
 
 def set_tone(widget: QWidget, tone: str) -> None:

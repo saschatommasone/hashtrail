@@ -11,8 +11,10 @@ from pathlib import PurePath
 from typing import TypeVar
 
 from hashtrail.remote.helper import PLACES_OF_DISKS
+from hashtrail.steps import tell
 
 SECONDS_TO_WAIT = 20.0  # a disk that sleeps needs some time, too
+SECONDS_UNTIL_TOLD = 1.0  # whoever waits longer than that wants to know why
 
 Answer = TypeVar("Answer")
 
@@ -45,7 +47,11 @@ def ask_disk(ask: Callable[[str], Answer], folder: str, if_silent: Answer) -> An
         _hanging.pop(disk, None)
     question = _Question(ask, folder)
     question.start()
-    question.join(SECONDS_TO_WAIT)
+    question.join(min(SECONDS_UNTIL_TOLD, SECONDS_TO_WAIT))
+    if question.is_alive():
+        tell(f"Waiting for {disk}, which doesn't answer yet")
+        question.join(max(SECONDS_TO_WAIT - SECONDS_UNTIL_TOLD, 0))
+        tell("")
     if question.is_alive():
         _hanging[disk] = question
         return if_silent

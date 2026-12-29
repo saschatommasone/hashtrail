@@ -7,7 +7,7 @@ from hashtrail.analysis.rebuilding import FolderState, RebuildPlan, folder_state
 from hashtrail.gui.dialogs import error_text, save_script_with_dialog
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import Choice, PathLabel, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BusyLine, Choice, PathLabel, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.rebuild_script import save_script, what_next
 from hashtrail.scan.targets import resolve_location
@@ -70,7 +70,10 @@ class RebuildDialog(QDialog):
         layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(12)
         layout.addLayout(form)
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self._show(STOPPED, "neutral", None))
         layout.addWidget(self.verdict)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.remarks)
         layout.addWidget(self.table, stretch=1)
         layout.addWidget(
@@ -145,10 +148,11 @@ class RebuildDialog(QDialog):
         self._plan = plan
         self.verdict.show_verdict(verdict, tone)
         remarks = list(plan.remarks) if plan else []
-        rows = [{"path": file.path, "size": file.size, "problem": file.why} for file in plan.missing] if plan else []
-        rows += [{"path": file.path, "size": file.size, "copy": file.copy.label, "problem": ""} for file in plan.files] if plan else []
-        if len(rows) > MAX_ROWS:
-            remarks.append(f"The first {MAX_ROWS:,} of {len(rows):,} files are listed. The script has all that can be brought back.")
+        rows = [{"path": file.path, "size": file.size, "problem": file.why} for file in plan.missing[:MAX_ROWS]] if plan else []
+        rows += [{"path": file.path, "size": file.size, "copy": file.copy.label, "problem": ""} for file in plan.files[:MAX_ROWS]] if plan else []
+        count = len(plan.missing) + len(plan.files) if plan else 0
+        if count > MAX_ROWS:
+            remarks.append(f"The first {MAX_ROWS:,} of {count:,} files are listed. The script has all that can be brought back.")
         self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
         self.remarks.setVisible(bool(remarks))
         self.table.set_rows(rows[:MAX_ROWS])

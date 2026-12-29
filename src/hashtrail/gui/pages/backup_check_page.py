@@ -11,7 +11,7 @@ from typing import Any
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
-from hashtrail.analysis.backup_checks import LostContent, describe_losses, files_without_copy_in_other_roots, find_lost_contents
+from hashtrail.analysis.backup_checks import describe_losses, files_without_copy_in_other_roots, find_lost_contents
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
@@ -33,7 +33,9 @@ from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import (
+    STOPPED,
     BestBefore,
+    BusyLine,
     RootChoice,
     VerdictLabel,
     dropped_paths,
@@ -91,6 +93,8 @@ class _CheckTab(QWidget):
         super().__init__()
         self.session = session
         self._search = LatestSearch(session)
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self._show(STOPPED, "neutral"))
         self.verdict = VerdictLabel()
         self.best_before = BestBefore(self.verdict, "Please check again before you delete anything.")  # only used by answers that allow it
         self.remarks = hint_label()
@@ -104,6 +108,7 @@ class _CheckTab(QWidget):
         self.verdict_row = row_of(self.verdict)
         self.verdict_row.setStretchFactor(self.verdict, 1)
         layout.addLayout(self.verdict_row)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.remarks)
         layout.addWidget(self.table, stretch=1)
         self._show("", "neutral")
@@ -126,12 +131,17 @@ class _CheckTab(QWidget):
         remarks: Sequence[str] = (),
         rows: Sequence[dict] = (),
         places: Sequence[Location] = (),
+        count: int | None = None,
     ) -> None:
-        """Show an answer. `rows` are the files to list, and `places` says where they are."""
+        """Show an answer. `rows` are the files to list, and `places` says where they are.
+
+        If there are more than MAX_ROWS, only that many are needed, and `count` says how many there are. (To make a million rows takes a while.)
+        """
         self.best_before.stop()
         self.verdict.show_verdict(verdict, tone)
-        if len(rows) > MAX_ROWS:
-            remarks = [*remarks, f"The first {MAX_ROWS:,} of {len(rows):,} files are listed."]
+        count = len(rows) if count is None else count
+        if count > MAX_ROWS:
+            remarks = [*remarks, f"The first {MAX_ROWS:,} of {count:,} files are listed."]
         self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
         self.remarks.setVisible(bool(remarks))
         self.table.set_rows(rows[:MAX_ROWS], keys=places[:MAX_ROWS])
@@ -219,8 +229,9 @@ class _FolderTab(_CheckTab):
             report.verdict,
             report.tone,
             report.remarks + hints_for(report.unreadable),
-            [{"location": file.location.label, "size": file.size, "note": file.note} for file in report.uncovered],
-            [file.location for file in report.uncovered],
+            [{"location": file.location.label, "size": file.size, "note": file.note} for file in report.uncovered[:MAX_ROWS]],
+            [file.location for file in report.uncovered[:MAX_ROWS]],
+            len(report.uncovered),
         )
         # The folder has to stay, but only until these files are copied, and not all that is in it.
         self.copy_button.setVisible(bool(report.uncovered) and report.checked_now)
@@ -264,26 +275,23 @@ class _WithoutBackupTab(_CheckTab):
         if not root_name:
             return
 
-        def work(db, report_progress, should_stop) -> tuple[list[FileInfo], list[str]]:  # runs in the background
+        def work(db, report_progress, should_stop) -> tuple:  # runs in the background
             others = [backup_root] if backup_root else []
             with one_moment(db):
                 root = require_root(db, root_name)
                 doubts = doubts_about_same_disk(db, root, others) + doubts_about_backups(db, root, others)
-                return files_without_copy_in_other_roots(db, root, others), doubts
-
-        def show(result: tuple[list[FileInfo], list[str]]) -> None:
-            files, doubts = result
+                files = files_without_copy_in_other_roots(db, root, others)
             where = backup_root or "another root"
             if files:
                 total = format_size(sum(file.size or 0 for file in files))
                 verdict = f"{plural(len(files), 'file')} of {root_name} ({total}) without a copy in {where}."
             else:
                 verdict = f"Every file of {root_name} also exists in {where}."
-            rows = [{"location": file.location.label, "size": file.size} for file in files]
+            rows = [{"location": file.location.label, "size": file.size} for file in files[:MAX_ROWS]]
             tone = "bad" if files else "neutral" if doubts else "good"
-            self._show(verdict, tone, doubts, rows, places=[file.location for file in files])
+            return verdict, tone, doubts, rows, [file.location for file in files[:MAX_ROWS]], len(files)
 
-        self.start_check(work, show)
+        self.start_check(work, lambda answer: self._show(*answer))
 
 
 class _LostFilesTab(_CheckTab):
@@ -321,13 +329,10 @@ class _LostFilesTab(_CheckTab):
         root_name = self.root_choice.value()
         include_changed = self.include_changed.isChecked()
 
-        def work(db, report_progress, should_stop) -> tuple[list[LostContent], list[str]]:  # runs in the background
+        def work(db, report_progress, should_stop) -> tuple:  # runs in the background
             root_names = [root_name] if root_name else []
             with one_moment(db):
-                return find_lost_contents(db, root_names, include_changed=True), doubts_about_losses(db, root_names)
-
-        def show(result: tuple[list[LostContent], list[str]]) -> None:
-            everything, doubts = result
+                everything, doubts = find_lost_contents(db, root_names, include_changed=True), doubts_about_losses(db, root_names)
             contents, verdict, remarks = describe_losses(everything, include_changed)
             rows: list[dict[str, Any]] = [
                 {
@@ -336,13 +341,13 @@ class _LostFilesTab(_CheckTab):
                     "gone_since": content.gone_since,
                     "how": content.how,
                 }
-                for content in contents
+                for content in contents[:MAX_ROWS]
             ]
-            places = [content.last_location for content in contents]
+            places = [content.last_location for content in contents[:MAX_ROWS]]
             is_uncertain = doubts or any(content.may_be_skipped for content in everything)
-            self._show(verdict, "bad" if contents else "neutral" if is_uncertain else "good", doubts + remarks, rows, places)
+            return verdict, "bad" if contents else "neutral" if is_uncertain else "good", doubts + remarks, rows, places, len(contents)
 
-        self.start_check(work, show)
+        self.start_check(work, lambda answer: self._show(*answer))
 
 
 class _DamagedFilesTab(_CheckTab):
@@ -473,7 +478,10 @@ class _DisksTab(_CheckTab):
             self._files.drop()
             return
 
+        self.table.set_empty_text("Looking which files these are…")
+
         def show(files: list[FileInfo]) -> None:
+            self.table.set_empty_text("")
             self.table.set_rows([{"location": file.location.label, "size": file.size} for file in files], keys=[file.location for file in files])
 
         self._files.start(lambda db, report_progress, should_stop: files_only_on(db, risk.name, MAX_ROWS), show, lambda error: self._show(error_text(error), "bad"))

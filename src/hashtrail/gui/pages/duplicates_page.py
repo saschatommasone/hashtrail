@@ -68,6 +68,7 @@ class DuplicatesPage(SearchPage):
         self.empty_files_label = hint_label()  # "any size" doesn't include them
         self.empty_files_label.hide()
         layout.addWidget(self.empty_files_label)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.doubts_label)
         self.tree = _GroupTree()
         self.folders = DataTable(

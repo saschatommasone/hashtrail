@@ -64,16 +64,19 @@ class Session(QObject):
         on_failure: Callable[[Exception], None],
         on_progress: Callable[[Any], None] | None = None,
         collects: bool = False,
+        on_step: Callable[[Any], None] | None = None,
     ) -> BackgroundJob:
         """Start `work` in a background thread (see jobs.py). The callbacks run in the GUI thread.
 
-        `collects` marks work that changes the catalog, such as a scan or an import.
+        `collects` marks work that changes the catalog, such as a scan or an import. `on_step` hears what an analysis is doing (see steps.py).
         """
         job = BackgroundJob(self.catalog_path, work, collects)
         job.succeeded.connect(on_success)
         job.failed.connect(on_failure)
         if on_progress is not None:
             job.progress.connect(on_progress)
+        if on_step is not None:
+            job.step.connect(on_step)
         # Keep a reference while the thread runs: Qt crashes if a running thread is deleted.
         self._running_jobs.add(job)
         job.finished.connect(lambda: self._forget(job))
@@ -138,14 +141,21 @@ class Session(QObject):
         job.deleteLater()
 
 
-class LatestSearch:
+class LatestSearch(QObject):
     """Runs searches of which only the latest one counts.
 
     Starting a search drops the one before: it is asked to stop, and its result is ignored.
     So the results on the screen always belong to what the user asked for last.
+
+    A search on a slow disk can take minutes. A `BusyLine` (widgets.py) shows that it is still running, from these signals.
     """
 
+    began = pyqtSignal()
+    stepped = pyqtSignal(object)  # what it is doing right now, see steps.py
+    ended = pyqtSignal()  # it is done, has failed, or was dropped
+
     def __init__(self, session: Session):
+        super().__init__()
         self._session = session
         self._job: BackgroundJob | None = None
 
@@ -162,6 +172,7 @@ class LatestSearch:
             def deliver(outcome: Any) -> None:
                 if self._job is job:
                     self._job = None
+                    self.ended.emit()
                     callback(outcome)
 
             return deliver
@@ -170,8 +181,13 @@ class LatestSearch:
             if self._job is job:
                 on_progress(progress)
 
-        job = self._session.run_in_background(work, if_latest(on_success), if_latest(on_failure), show_progress)
+        def show_step(step: Any) -> None:
+            if self._job is job:
+                self.stepped.emit(step)
+
+        job = self._session.run_in_background(work, if_latest(on_success), if_latest(on_failure), show_progress, on_step=show_step)
         self._job = job
+        self.began.emit()
 
     def is_running(self) -> bool:
         return self._job is not None
@@ -181,3 +197,4 @@ class LatestSearch:
         if self._job is not None:
             self._job.request_stop()
             self._job = None
+            self.ended.emit()

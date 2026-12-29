@@ -58,6 +58,7 @@ class SimilarFoldersPage(SearchPage):
         self.count_label = QLabel()
         self.count_label.setObjectName("SectionTitle")
         layout.addWidget(self.count_label)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.doubts_label)
         self.table = DataTable(
             [

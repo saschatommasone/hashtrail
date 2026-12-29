@@ -10,7 +10,7 @@ from hashtrail.copy_script import save_script, what_next
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import PathLabel, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BusyLine, PathLabel, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.units import format_size, plural
@@ -56,7 +56,10 @@ class CopyDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(12)
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self._show_message(STOPPED))
         layout.addWidget(self.verdict)
+        layout.addWidget(self.busy_line)
         target_row = row_of(self.target_label, self.target_button)
         target_row.setStretchFactor(self.target_label, 1)
         layout.addLayout(target_row)

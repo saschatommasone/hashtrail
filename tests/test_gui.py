@@ -5,6 +5,7 @@ Skipped if PyQt6 (the `gui` extra) is not installed.
 
 import gc
 import os
+import re
 import shutil
 import signal
 import sys
@@ -27,17 +28,18 @@ from PyQt6.QtWidgets import QAbstractButton, QApplication, QComboBox, QDialog, Q
 
 from hashtrail import __version__  # noqa: E402
 from hashtrail.analysis import disk_risks  # noqa: E402
+from hashtrail.analysis.comparing import Comparison, Difference  # noqa: E402
 from hashtrail.catalog import roots  # noqa: E402
 from hashtrail.catalog.database import open_catalog  # noqa: E402
 from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noqa: E402
 from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.mounted_disks import DiskBehind  # noqa: E402
-from hashtrail.gui import app, dialogs, discard_dialogs, log_view, main_window, retire_dialog, scan_runner, session, widgets  # noqa: E402
+from hashtrail.gui import app, copy_dialog, dialogs, discard_dialogs, log_view, main_window, rebuild_dialog, retire_dialog, scan_runner, session, widgets  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.scan.scanner import scan_address  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
-from hashtrail.gui.pages import compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
+from hashtrail.gui.pages import backup_check_page, cleanup_page, compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
 from hashtrail.gui.pages.roots_page import _part_meant  # noqa: E402
 from hashtrail.gui.root_dialogs import ScanOptionsDialog, SkippedNamesDialog, show_unreadable_files  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
@@ -48,6 +50,7 @@ from hashtrail.remote import connection  # noqa: E402
 from hashtrail.scan import hashing, results  # noqa: E402
 from hashtrail.scan.excludes import ExcludeRules  # noqa: E402
 from hashtrail.scan.results import ScanCancelled  # noqa: E402
+from hashtrail.steps import tell  # noqa: E402
 from hashtrail.timestamps import format_day  # noqa: E402
 
 from helpers import (  # noqa: E402
@@ -796,6 +799,138 @@ def test_similar_folders_page_finds_the_copied_folder(window, tmp_path):
     assert "Everything in data:x" in window.backup_check_page.folder_tab.verdict.text()
 
 
+class Waiting:
+    """Lets an analysis wait, like one on a slow disk."""
+
+    def __init__(self, monkeypatch, module, name: str):
+        self.is_waiting, self.may_go_on = threading.Event(), threading.Event()
+        original = getattr(module, name)
+
+        def wait_first(*arguments, **options):
+            tell("Looking for copies", 1200, 5000)
+            self.is_waiting.set()
+            assert self.may_go_on.wait(20)
+            return original(*arguments, **options)
+
+        monkeypatch.setattr(module, name, wait_first)
+
+
+def begin_and_wait(line, waiting: Waiting, begin) -> None:
+    begin()
+    assert line.isHidden()  # most answers are there at once
+    wait_until(lambda: not line.isHidden() and "5,000" in line.text())
+    assert waiting.is_waiting.is_set()
+
+
+def test_slow_check_shows_that_it_is_running_and_can_be_stopped(window, monkeypatch):
+    waiting, tab = Waiting(monkeypatch, backup_check_page, "check_coverage"), window.backup_check_page.folder_tab
+    window.show_page(window.backup_check_page)
+    begin_and_wait(tab.busy_line, waiting, lambda: window.backup_check_page.check_folder("data:"))
+    assert re.fullmatch(r"\d+ seconds?  ·  Looking for copies: 1,200 of 5,000 files", tab.busy_line.text()) and tab.verdict.text() == "Checking…"
+    tab.busy_line.button.click()
+    assert tab.busy_line.isHidden() and tab.verdict.text() == "Stopped, so there is no answer."
+    waiting.may_go_on.set()
+    wait_for_quiet(window)
+    assert tab.verdict.text() == "Stopped, so there is no answer." and window.session.could_go == []  # what comes now, nobody has asked for
+    tab.check()
+    wait_for_quiet(window)
+    assert "can't be found anywhere else" in tab.verdict.text() and tab.busy_line.isHidden()
+
+
+def test_slow_search_can_be_stopped_and_begun_again(window, monkeypatch):
+    waiting, page = Waiting(monkeypatch, similar_folders_page, "find_similar_folders"), window.similar_folders_page
+    begin_and_wait(page.busy_line, waiting, page.find)
+    page.busy_line.button.click()
+    assert not page.busy_line.isHidden() and (page.busy_line.text(), page.busy_line.button.text()) == ("The search was stopped.", "Search again")
+    assert "because the search was stopped" in page.table.empty_text() and not page.is_searching()
+    waiting.may_go_on.set()
+    wait_for_quiet(window)
+    assert "because the search was stopped" in page.table.empty_text()
+    page.busy_line.button.click()
+    assert page.is_searching() and page.busy_line.isHidden() and page.busy_line.button.text() == "Stop"
+    wait_for_quiet(window)
+    assert page.table.empty_text() == "No similar folders found." and page.busy_line.isHidden()
+
+
+def test_every_page_and_dialog_that_waits_can_be_stopped(window, monkeypatch, tmp_path):
+    """Compare, clean up, where else, and the dialogs."""
+    find, compare, clean_up = window.find_file_page.places_tab, window.compare_page, window.cleanup_page
+    window.copy_dialog._target = str(tmp_path / "copies")
+    window.rebuild_dialog._target = str(tmp_path / "copies")
+    for module, name, page, thing, begin in (
+        (compare_page, "compare_folders", compare, compare, lambda: compare.look_up("data:", "data:b")),
+        (cleanup_page, "plan_cleanup", clean_up, clean_up, lambda: clean_up.look_up("data:")),
+        (find_file_page, "sightings_of_content", window.find_file_page, find, lambda: window.find_file_page.look_up("data:a.txt")),
+        (copy_dialog, "plan_copying", None, window.copy_dialog, lambda: window.copy_dialog.ask("data:", target=str(tmp_path / "copies"))),
+        (rebuild_dialog, "plan_rebuilding", None, window.rebuild_dialog, lambda: window.rebuild_dialog.ask("data:")),
+        (retire_dialog, "plan_retiring", None, window.retire_dialog, lambda: window.retire_dialog.ask("disk")),
+    ):
+        waiting = Waiting(monkeypatch, module, name)
+        if page is not None:
+            window.show_page(page)
+        begin_and_wait(thing.busy_line, waiting, begin)
+        thing.busy_line.button.click()
+        assert thing.verdict.text() == "Stopped, so there is no answer." and thing.busy_line.isHidden(), name
+        waiting.may_go_on.set()
+        wait_for_quiet(window)
+        assert thing.verdict.text() == "Stopped, so there is no answer.", name
+        if page is None:
+            thing.close()
+
+
+def test_nothing_that_takes_long_runs_in_the_thread_of_the_window(window, tmp_path, monkeypatch):
+    """With a million files, already counting them takes a moment, and in that time the window wouldn't react."""
+    write_files(tmp_path / "data", {**{f"x/{number}": f"x{number}" for number in range(30)}, "gone": "gone"})
+    scan_again(window)
+    (tmp_path / "data/gone").unlink()
+    scan_again(window)
+    monkeypatch.setattr(compare_page, "MAX_ROWS", 5)
+    monkeypatch.setattr(backup_check_page, "MAX_ROWS", 5)
+    in_window: list[str] = []
+
+    def watch(owner, name: str) -> None:
+        original = getattr(owner, name)
+
+        def watched(*arguments, **options):
+            if threading.current_thread() is threading.main_thread():
+                in_window.append(name)
+            return original(*arguments, **options)
+
+        monkeypatch.setattr(owner, name, watched)
+
+    for owner, name in (
+        (compare_page, "some_of_each_kind"), (Comparison, "describe"), (Difference, "belongs_to"), (backup_check_page, "describe_losses"),
+        (backup_check_page, "find_lost_contents"), (backup_check_page, "files_without_copy_in_other_roots"),
+    ):  # fmt: skip
+        watch(owner, name)
+    made: list[int] = []
+    original = DataTable.set_rows
+    monkeypatch.setattr(DataTable, "set_rows", lambda table, rows, *arguments, **options: made.append(len(rows)) or original(table, rows, *arguments, **options))
+    show = backup_check_page._CheckTab._show
+    monkeypatch.setattr(
+        backup_check_page._CheckTab,
+        "_show",
+        lambda tab, verdict, tone, remarks=(), rows=(), *others: made.append(len(rows)) or show(tab, verdict, tone, remarks, rows, *others),
+    )
+    page = window.backup_check_page
+    window.show_page(window.compare_page)
+    window.compare_page.look_up("data:x", "data:b")
+    wait_for_quiet(window)
+    for kind in ("only in A", "only in B", ""):
+        window.compare_page.kind.choose(kind)
+    assert "5 of 31 differences are listed" in window.compare_page.remarks.text() and window.compare_page.kind.tabText(1) == "Only in A (30)"
+    window.show_page(page)
+    page.check_folder("data:")
+    wait_for_quiet(window)
+    assert "The first 5 of 33 files are listed." in page.folder_tab.remarks.text()
+    for tab, verdict in ((page.without_backup_tab, "33 files of data"), (page.lost_tab, "1 content exists nowhere anymore")):
+        page.tabs.setCurrentWidget(tab)
+        tab.check()
+        wait_for_quiet(window)
+        assert verdict in tab.verdict.text()
+    assert in_window == [] and max(made) == 5
+
+
 def test_two_folders_are_compared(window, tmp_path, monkeypatch):
     write_files(tmp_path / "data", {"x/1": "one", "x/2": "two", "x/3": "three", "y/1": "one", "y/2": "other", "y/4": "three", "y/5": "five"})
     scan_again(window)
@@ -818,8 +953,10 @@ def test_two_folders_are_compared(window, tmp_path, monkeypatch):
     assert column_texts(page.table) == ["different"] and column_texts(page.table, 1) == ["2"]
     page.kind.choose("only in B")
     assert column_texts(page.table, 2) == ["5", "2"]
-    monkeypatch.setattr(compare_page, "MAX_ROWS", 2)
     page.kind.choose("")
+    monkeypatch.setattr(compare_page, "MAX_ROWS", 2)  # the lists are prepared together with the answer
+    page.compare()
+    wait_for_quiet(window)
     assert column_texts(page.table) == ["only in B", "different"] and "2 of 3 differences are listed" in page.remarks.text()
     monkeypatch.setattr(compare_page, "MAX_ROWS", 5000)
     page.kind.choose("different")

@@ -36,7 +36,7 @@ from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
 from hashtrail.gui.pages.file_search_tab import FileSearchTab
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import BestBefore, VerdictLabel, hint_label, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BestBefore, BusyLine, VerdictLabel, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, with_note
@@ -104,7 +104,10 @@ class FilePlacesTab(QWidget):
         self.best_before = BestBefore(self.verdict, "Press “Find” to look again.")
         self.doubts_label = hint_label()  # why the file may not be in all of these places, and whether it was discarded on purpose
         self.doubts_label.hide()
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self.verdict.show_verdict(STOPPED))
         layout.addWidget(self.verdict)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.doubts_label)
 
         self.places = DataTable(

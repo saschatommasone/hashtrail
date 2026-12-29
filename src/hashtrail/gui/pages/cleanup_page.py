@@ -13,7 +13,7 @@ from hashtrail.gui.desktop import file_manager_name
 from hashtrail.gui.dialogs import error_text, save_script_with_dialog, show_on_disk
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import Choice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BusyLine, Choice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.scan.targets import resolve_location
@@ -86,7 +86,10 @@ class CleanupPage(QWidget):
         self.save_button = QPushButton("Save the script…")
         self.save_button.clicked.connect(self.save)
         self.save_hint = hint_label()
+        self.busy_line = BusyLine(self._search)
+        self.busy_line.stopped.connect(lambda: self._show_message(STOPPED))
         layout.addWidget(self.verdict)
+        layout.addWidget(self.busy_line)
         layout.addWidget(self.remarks)
         layout.addWidget(self.table, stretch=1)
         footer = row_of(self.save_hint, self.save_button)

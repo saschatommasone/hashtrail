@@ -8,7 +8,8 @@ A task is a function `work(db, report_progress, should_stop)`:
     should_stop      returns True once the user asked to cancel
 
 The task's return value, its progress reports, or the exception it raised arrive in the
-GUI thread through the signals `succeeded`, `progress` and `failed`.
+GUI thread through the signals `succeeded`, `progress` and `failed`. And `step` says what an
+analysis is doing right now (see steps.py).
 """
 
 import sqlite3
@@ -22,6 +23,7 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
+from hashtrail.steps import listening
 
 log = structlog.get_logger(__name__)
 
@@ -32,6 +34,7 @@ class BackgroundJob(QThread):
     """One piece of work in a thread of its own, with its own connection to the catalog."""
 
     progress = pyqtSignal(object)
+    step = pyqtSignal(object)
     succeeded = pyqtSignal(object)
     failed = pyqtSignal(object)
 
@@ -51,7 +54,7 @@ class BackgroundJob(QThread):
 
         For jobs whose page is about to be deleted: PyQt would crash if a result reached it then.
         """
-        for signal in (self.progress, self.succeeded, self.failed, self.finished):
+        for signal in (self.progress, self.step, self.succeeded, self.failed, self.finished):
             if self.receivers(signal) > 0:
                 signal.disconnect()
 
@@ -60,7 +63,8 @@ class BackgroundJob(QThread):
         try:
             db = open_catalog(self._catalog_path, must_exist=True)
             try:
-                result = self._work(db, self.progress.emit, self._stop_requested.is_set)
+                with listening(self.step.emit):
+                    result = self._work(db, self.progress.emit, self._stop_requested.is_set)
             finally:
                 db.close()
         except Exception as error:  # handed to the GUI, which shows it

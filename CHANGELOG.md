@@ -7,6 +7,9 @@
 - **Discarded on purpose:** say once that you have thrown away a file, a folder or a content (by its hash), and "Lost files" doesn't list it anymore. Right-click it in any list, or `hashtrail discard`.
   hashtrail recognises the contents wherever they turn up again, under any name, and no check asks for a copy of them. What still exists somewhere else isn't marked, because you may want that
   copy. A mark can be taken back. See [Discarded on purpose](docs/cleaning-up.md#discarded-on-purpose). (The catalog gets a new format for that. A copy of it is saved before, as always.)
+- **You can see that a page is still working.** With a slow network disk or many files, "Similar folders", "Compare folders", the "Backup check" and others only said "Searching…" or "Checking…",
+  sometimes for minutes, as if the window was frozen. Now something moves, and you see for how long it has been running and what it is doing, e.g. "Looking for copies: 12,400 of 38,212 files", or
+  which disk doesn't answer yet. "Stop" ends it at once. And with very many files, the window doesn't stand still anymore for a moment when the answer arrives.
 - **Network disks are listed faster:** several folders at the same time, and on a Mac, the details of all files in a folder at once. That shortens the first step of
   every scan ("Looking for changes"). How much depends on the NAS.
 - **Scan with options…** in the menu of a root: only a folder in it, more or fewer files at the same time, and stop after some hours. The next scan goes on from

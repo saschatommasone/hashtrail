@@ -57,6 +57,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `finder_actions.py`, `gui/requests.py` | entries in the menu of the Finder, and the way from there to an open window |
 | `notifications.py` | telling the user about problems that nobody would notice otherwise |
 | `installation.py` | is this the app or Python, and how can it be started once more? |
+| `steps.py` | what a long check is doing right now, for whoever waits for it: `tell` in the analysis, `BusyLine` in the window |
 | `silent_disks.py`, `watchdog.py` | disks that don't answer anymore: asking without waiting forever, and noticing that a scan hangs |
 | `remote/` | the SSH helper (runs on the other machine) and the connection to it. The scanner on this computer uses two parts of the helper, too, so that both judge alike |
 | `analysis/duplicates.py`, `analysis/wasted_space.py` | duplicate files, and the folders with the most of them |
@@ -193,6 +194,9 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
   through a link. The automatic tests inside of it (apart from those that start Python itself or read the source code), and 30,000 random clicks there,
   without a screen.
+
+- The pages while they wait, without a screen. With an invented slow disk (a library that delays every question to it by 5 to 100 milliseconds), the window never stood still for more
+  than 0.03 seconds, and with a million files for 0.13 seconds.
 
 **Not tested yet:**
 

@@ -13,7 +13,7 @@ from hashtrail.catalog.roots import list_roots, names_without_backups
 from hashtrail.gui.dialogs import error_text
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
-from hashtrail.gui.widgets import Choice, RootChoice, hint_label
+from hashtrail.gui.widgets import BusyLine, Choice, RootChoice, hint_label
 
 FILTER_DELAY_MS = 300  # wait for the user to finish changing the filters
 
@@ -24,7 +24,7 @@ class SearchPage(QWidget):
     It searches when it is shown for the first time, when a filter changes, and when the
     catalog has changed. A new search replaces the one before.
 
-    Subclasses implement the methods below that raise NotImplementedError, put `doubts_label` into their
+    Subclasses implement the methods below that raise NotImplementedError, put `busy_line` and `doubts_label` into their
     layout, and call `watch_filters` when their widgets are ready.
     """
 
@@ -41,6 +41,8 @@ class SearchPage(QWidget):
         self.doubts_label = hint_label()  # why files in the results may not be there anymore
         self.doubts_label.hide()
         self._search = LatestSearch(session)
+        self.busy_line = BusyLine(self._search, again=self.find)
+        self.busy_line.stopped.connect(lambda: self.show_message("There are no results, because the search was stopped."))
         self._is_outdated = True  # there are no results yet, or the catalog has changed since
         self._filter_timer = QTimer(self)
         self._filter_timer.setSingleShot(True)
