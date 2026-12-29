@@ -58,6 +58,8 @@
   copy again.
 - "Similar folders" and `hashtrail dirs` say if one of the two folders is only known from an imported list. Before, "all of A is also in B" sounded as if A could go.
 - "Retire this disk…" notices a root with nothing but files that scans skip because of your own patterns. Before, it counted as empty.
+- "Lost files" also mentions what is only left in a recycle bin or a cache if the original is still there, but can't be read anymore. And "Damaged files" says that nobody has verified files
+  that scans skip because of your own patterns.
 - Before you delete an old home folder, "Can I delete a folder?" says if the catalog of another hashtrail is in it. Scans skip that, so before, nobody was told. The same goes for files in
   `lost+found`, where Linux puts what it has found after a crash.
 - **Copies that are really on the disk:** after "Copy these first…", hashtrail advises to eject the disk with the copies and connect it again before the next scan. Else, the system answers

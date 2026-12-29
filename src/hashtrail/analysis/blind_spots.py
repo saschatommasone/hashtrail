@@ -50,13 +50,13 @@ def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) 
     # A file that is gone can still be listed in any root. Then its content doesn't seem to be lost.
     roots = list_roots(db)
     old = _folders_not_scanned_for_long(db, roots)
-    old_folders = [folder_id for _, folder_ids in old.values() for folder_id in folder_ids]
+    old_folders, bins = [folder_id for _, folder_ids in old.values() for folder_id in folder_ids], folders_in_bins(db, roots)
+    in_bins = "in a recycle bin, a snapshot or a cache, and can be gone tomorrow"
+    not_seen = f"where no scan has looked for a long time, so nobody knows whether they are still there: {_names_and_days(old)}"
     return doubts_about_places(db) + _existing(
         _contents_not_readable_anymore(db, root_names),
-        _contents_only_left_in(db, folders_in_bins(db, roots), "in a recycle bin, a snapshot or a cache, and can be gone tomorrow", root_names),
-        _contents_only_left_in(
-            db, old_folders, f"where no scan has looked for a long time, so nobody knows whether they are still there: {_names_and_days(old)}", root_names
-        ),
+        _contents_only_left_in(db, bins, in_bins, root_names),
+        _contents_only_left_in(db, old_folders, not_seen, root_names, or_in=bins),
     )
 
 
@@ -349,31 +349,43 @@ def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[
     )
 
 
-def _contents_only_left_in(db: sqlite3.Connection, folder_ids: Sequence[int], where: str, root_names: Sequence[str]) -> str:
-    """Contents that were somewhere else before, and are only left in these folders. `where`: what that means."""
+def _contents_only_left_in(
+    db: sqlite3.Connection, folder_ids: Sequence[int], where: str, root_names: Sequence[str], or_in: Sequence[int] = ()
+) -> str:
+    """Contents that were somewhere else before, or are there, but can't be read anymore, and are only left in these folders.
+
+    `where`: what that means. `or_in`: folders that are no better.
+    """
     if not folder_ids:
         return ""
     rows = db.execute(
         """
         WITH there AS MATERIALIZED (SELECT value AS folder_id FROM json_each(:folder_ids)),
+        no_better AS MATERIALIZED (SELECT value AS folder_id FROM json_each(:no_better)),
+        unreadable AS MATERIALIZED (SELECT value AS version_id FROM json_each(:unreadable)),
         left_there AS MATERIALIZED (
             SELECT DISTINCT v.content_id FROM file_version AS v JOIN content AS c ON c.id = v.content_id
-            WHERE v.folder_id IN there AND v.removed_in_scan_id IS NULL AND c.size > 0
+            WHERE v.folder_id IN there AND v.removed_in_scan_id IS NULL AND c.size > 0 AND v.id NOT IN unreadable
         )
-        SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name, MAX(v.removed_in_scan_id)
+        SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name, MAX(COALESCE(v.removed_in_scan_id, 1e18))
         FROM left_there
-        JOIN file_version AS v ON v.content_id = left_there.content_id AND v.removed_in_scan_id IS NOT NULL AND v.folder_id NOT IN there
+        JOIN file_version AS v ON v.content_id = left_there.content_id AND v.folder_id NOT IN no_better
+             AND (v.removed_in_scan_id IS NOT NULL OR v.id IN unreadable)
         JOIN folder       AS f ON f.id = v.folder_id
         JOIN root         AS r ON r.id = f.root_id
         WHERE NOT EXISTS (
             SELECT 1 FROM file_version AS other
             WHERE other.content_id = left_there.content_id AND other.removed_in_scan_id IS NULL AND other.mtime_ns IS NOT NULL
-              AND other.folder_id NOT IN there
+              AND other.folder_id NOT IN no_better AND other.id NOT IN unreadable
         )
         GROUP BY left_there.content_id
         ORDER BY r.name, f.path, v.name
         """,
-        {"folder_ids": json.dumps(folder_ids)},
+        {
+            "folder_ids": json.dumps(folder_ids),
+            "no_better": json.dumps([*folder_ids, *or_in]),
+            "unreadable": json.dumps(list(unreadable_version_ids(db))),
+        },
     )
     files = [
         Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"]))

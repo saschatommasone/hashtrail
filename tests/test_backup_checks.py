@@ -25,7 +25,7 @@ from hashtrail.analysis.file_history import IN_BIN, THERE, sightings_of_content
 from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.backups import back_up
 from hashtrail.catalog.database import open_catalog
-from hashtrail.catalog.roots import require_root, set_root_excludes
+from hashtrail.catalog.roots import forget_root, require_root, set_root_excludes
 from hashtrail.catalog.scans import list_scans
 
 from hashtrail.errors import HashtrailError
@@ -35,6 +35,7 @@ from hashtrail.scan.excludes import FOLDERS_THAT_DO_NOT_LAST, ExcludeRules
 from helpers import (
     FIXED_MTIME,
     copy_folder,
+    let_days_pass,
     move_to_cloud,
     scan_tree,
     set_mtime,
@@ -405,6 +406,22 @@ def test_what_is_only_left_in_a_recycle_bin_is_nearly_lost(db, tmp_path):
     assert doubt.startswith("2 contents are only left in a recycle bin") and doubt.endswith("e.g. home:a.jpg.")
     scan(db, tmp_path, "nas", {"a.jpg": "a", "b.jpg": "b"})
     assert doubts_about_losses(db) == [] == doubts_about_losses(db, ["nas"])
+    # A file that is still there, but can't be read anymore, is no better. Nor is a root that nobody has scanned for a long time.
+    db.execute("INSERT INTO unreadable SELECT id, 'a.jpg', 'Input/output error' FROM root WHERE name = 'nas'")
+    [doubt] = doubts_about_losses(db)
+    assert doubt.startswith("1 content is only left in a recycle bin")
+    db.execute("DELETE FROM unreadable")
+    scan(db, tmp_path, "usb", {"c.jpg": "c", ".cache/c.jpg": "c"})
+    assert doubts_about_losses(db) == []
+    db.execute("INSERT INTO unreadable SELECT id, 'c.jpg', 'Input/output error' FROM root WHERE name = 'usb'")
+    [doubt] = doubts_about_losses(db)
+    assert doubt.startswith("1 content is only left in a recycle bin") and doubt.endswith("e.g. usb:c.jpg.")
+    db.commit()
+    forget_root(db, require_root(db, "usb"))
+    let_days_pass(db, 200)
+    scan_tree(db, tmp_path / "home", "home")
+    [doubt] = doubts_about_losses(db)
+    assert doubt.startswith("2 contents are only left where no scan has looked for a long time") and "nas (last scan" in doubt
 
 
 def test_nothing_is_lost_apart_from_what_was_changed(db, tmp_path):
