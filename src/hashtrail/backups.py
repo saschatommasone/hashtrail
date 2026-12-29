@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Sequence
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote
 
@@ -40,6 +40,8 @@ import structlog
 
 from hashtrail.catalog.database import catalog_file, copy_into
 from hashtrail.errors import HashtrailError
+from hashtrail.mounted_disks import disk_behind
+from hashtrail.remote.helper import folder_is_gone
 from hashtrail.scan.targets import find_root_containing, path_as_on_disk
 from hashtrail.settings import (
     BACKUP_FOLDER_NAME,
@@ -149,7 +151,7 @@ class Backup:
 
 
 def back_up_if_due(db: sqlite3.Connection) -> str:
-    """Make a backup if there is anything new since the last one, but not twice on one day.
+    """Make a backup if there is anything new since the last one, or if somebody has deleted it. But not twice on one day.
 
     To be called after a scan or an import. That went well, so a backup that isn't possible is no error here: the reason is
     returned, in a sentence. "" if there is no problem.
@@ -222,7 +224,20 @@ def _is_due(db: sqlite3.Connection, status: BackupStatus, today: date) -> bool:
         return False
     if status.made_at and datetime.fromisoformat(status.made_at).astimezone().date() == today:
         return False
-    return _describe_content(db) != status.content
+    return _describe_content(db) != status.content or _is_last_one_gone(db, status)
+
+
+def _is_last_one_gone(db: sqlite3.Connection, status: BackupStatus) -> bool:
+    """Somebody can have deleted the backups. Then there is none, although nothing is new since the last one.
+
+    False if nobody can tell, because their disk isn't connected.
+    """
+    if status.folder is not None and not ask_disk(os.path.isdir, status.folder, if_silent=False):
+        return ask_disk(folder_is_gone, status.folder, if_silent=False)
+    folder = Path(status.folder) if status.folder is not None else _own_folder_in(db, catalog_file(db).parent)
+    backups = list_backups(folder, catalog_file(db).name)
+    # Of a day, only one is left. So the last one can be some hours older than the moment that was noted.
+    return not backups or backups[0].made_at.astimezone() < datetime.fromisoformat(status.made_at) - timedelta(days=2)
 
 
 def _describe_content(db: sqlite3.Connection) -> str:
@@ -633,13 +648,12 @@ def describe_last_backup(catalog: Path) -> tuple[str, bool]:
 def _is_on_same_disk(catalog: Path, folder: Path) -> bool:
     """True if the backups are lost together with the catalog if a disk breaks. False if that can't be told.
 
-    What is in iCloud Drive, or in the folder of another cloud, is also somewhere else.
+    Two volumes can be on one disk, and two shares on one NAS. What is in iCloud Drive, or in the folder of another cloud, is also somewhere else.
     """
     home = Path.home() / "Library"
     if any(folder.is_relative_to(home / cloud) for cloud in ("Mobile Documents", "CloudStorage")):
         return False
     place = folder if folder.exists() else folder.parent
-    try:
-        return place.stat().st_dev == catalog.stat().st_dev
-    except OSError:
+    if not place.exists() or not catalog.exists():
         return False
+    return disk_behind(place, is_there=True).key == disk_behind(catalog, is_there=True).key

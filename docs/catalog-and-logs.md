@@ -42,11 +42,11 @@ hashtrail never deletes history or logs. There is no time limit, and nothing get
 
 ## Backups
 
-hashtrail makes a backup of the catalog and the log by itself: once a day, if something was scanned or imported since the last one. Each one is a
-folder with both files, e.g. `hashtrail.backups/2026-01-31-154933`.
+hashtrail makes a backup of the catalog and the log by itself: once a day, if something was scanned or imported since the last one, or if somebody has deleted that. Each one is
+a folder with both files, e.g. `hashtrail.backups/2026-01-31-154933`.
 
 **Choose a folder on another disk for them.** At first, they are next to the catalog. That helps if something goes wrong with it, but not if the disk
-breaks, and the history can't be rebuilt. In the window: click "Last backup: …" below the pages, then "Choose another folder…". On the command line:
+breaks, and the history can't be rebuilt. (Another volume of the same disk is no other disk.) In the window: click "Last backup: …" below the pages, then "Choose another folder…". On the command line:
 
 ```bash
 hashtrail backup --folder /Volumes/usb-disk     # from now on, keep them in /Volumes/usb-disk/hashtrail.backups

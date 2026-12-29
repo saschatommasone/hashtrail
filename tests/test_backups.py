@@ -41,6 +41,7 @@ from hashtrail.catalog.scans import list_scans
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.logging_setup import configure_logging
+from hashtrail.mounted_disks import DiskBehind
 
 from helpers import catalog_state, scan_tree, unplug, write_files
 
@@ -163,6 +164,53 @@ def test_one_backup_a_day_if_there_is_anything_new(db, place):
         back_up_if_due(db)
         assert len(names(folder_of(place))) == number
         let_time_pass(place)
+
+
+@pytest.mark.parametrize("on_another_disk", [False, True])
+def test_backups_that_somebody_has_deleted_are_made_again(db, place, on_another_disk):
+    """Nothing was new since the last one, so it was never missed: the window went on saying "Last backup: …", although there was none."""
+    folder = folder_of(place)
+    if on_another_disk:
+        (place / "disks/usb").mkdir(parents=True)
+        write_files(place / "disks/usb", {"something else": "x"})
+        folder = choose_folder(db, place / "disks/usb").folder.parent
+    else:
+        back_up(db)
+    let_time_pass(place, folder=folder)
+    assert back_up_if_due(db) == "" and len(names(folder)) == 1  # all is well
+    shutil.rmtree(folder / names(folder)[0])
+    assert back_up_if_due(db) == "" and len(names(folder)) == 1
+    let_time_pass(place, folder=folder)
+    shutil.rmtree(folder)
+    problem = back_up_if_due(db)
+    if on_another_disk:  # it is never made there again without asking: maybe this is only the empty place of another disk
+        assert "isn't there" in problem and describe_last_backup(place / "catalog.db")[1] is True
+        unplug(place / "disks/usb")
+        assert back_up_if_due(db) == ""  # nothing is new, and the backup may be on that disk
+    else:
+        assert problem == "" and len(names(folder)) == 1
+
+
+def test_only_the_last_backup_was_deleted(db, place):
+    for _ in range(3):
+        scan_something_new(db, place)
+        back_up_if_due(db)
+        for _ in range(4):
+            let_time_pass(place)
+    folder = folder_of(place)
+    assert len(names(folder)) == 3 and back_up_if_due(db) == "" and len(names(folder)) == 3
+    shutil.rmtree(folder / names(folder)[-1])
+    assert back_up_if_due(db) == "" and len(names(folder)) == 3
+
+
+def test_two_volumes_of_one_disk_are_one_disk(db, place, monkeypatch):
+    (place / "disks/usb").mkdir(parents=True)
+    keys = {"usb": "disk:4"}
+    monkeypatch.setattr(backups, "disk_behind", lambda folder, is_there: DiskBehind(keys["usb"] if "usb" in folder.parts else "disk:4", "x"))
+    choose_folder(db, place / "disks/usb")
+    assert look_at_backups(db).is_on_same_disk
+    keys["usb"] = "disk:5"
+    assert not look_at_backups(db).is_on_same_disk
 
 
 def test_catalog_without_any_scan_needs_no_backup(db, tmp_path):
