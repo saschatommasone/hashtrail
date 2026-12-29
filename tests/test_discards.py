@@ -15,7 +15,7 @@ from hashtrail.analysis.blind_spots import doubts_about_backups
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage, check_outside_folder
 from hashtrail.analysis.discarding import mark_as_discarded, plan_discarding
-from hashtrail.analysis.disk_risks import doubts_about_risks, files_only_on, what_if_disks_die
+from hashtrail.analysis.disk_risks import doubts_about_risks, doubts_about_same_disk, files_only_on, what_if_disks_die
 from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.analysis.retiring import plan_retiring
 from hashtrail.catalog.discards import contents_of, describe_mark, list_discards, take_back
@@ -217,6 +217,30 @@ def test_lists_of_files_without_backup(db, tmp_path, monkeypatch):
     plan = plan_retiring(db, "usb")
     assert (plan.can_go, plan.tone) == (True, "neutral") and "apart from 1 file that you have discarded on purpose" in plan.verdict
     assert "apart from 1 file that you have discarded on purpose" in plan.roots[0].state
+
+
+def test_doubtful_copy_of_a_discarded_file_is_still_doubtful(db, tmp_path, monkeypatch):
+    """It was thrown away, and is there again. It needs no copy, but "every file has a backup" isn't true without a word."""
+    scan(db, tmp_path, usb={"a": "a"}, nas={"x": "x"})
+    discard(db, "usb:a")
+    scan(db, tmp_path, nas={"a": "a"})  # now it has a copy
+    usb = require_root(db, "usb")
+
+    def doubts(*others: str) -> list[str]:
+        assert files_without_copy_in_other_roots(db, usb, others) == []
+        return doubts_about_same_disk(db, usb, others) + doubts_about_backups(db, usb, others)
+
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, root.name))
+    assert doubts() == []
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind("the only disk", "the only disk"))
+    assert doubts()[0].startswith("1 file of usb only has a copy on the same disk, in nas.") and len(doubts()) == 1
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, root.name))
+    let_days_pass(db, 400)
+    scan_tree(db, tmp_path / "usb", "usb")
+    assert any(doubt.startswith("1 file of usb only has a copy where no scan has looked for a long time: nas") for doubt in doubts())
+    (tmp_path / "list").write_text(f"{sha256('a').hex()}  /old/a\n")
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    assert any(doubt.startswith("1 file of usb only counts as backed up because you have named old.") for doubt in doubts("old"))
 
 
 def test_mark_stays_when_the_root_is_removed(db, tmp_path):

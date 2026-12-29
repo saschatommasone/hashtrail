@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
+from hashtrail.analysis.backup_checks import files_with_doubtful_copy, folders_in_bins
 from hashtrail.analysis.blind_spots import doubts_about_old_scans, doubts_about_places, doubts_about_unknown_files
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
@@ -121,8 +121,7 @@ def doubts_about_same_disk(db: sqlite3.Connection, root: Root, other_roots: Sequ
     if disk is None or not neighbours:
         return []
     rows = db.execute("SELECT id FROM folder WHERE root_id IN (SELECT value FROM json_each(?))", (json.dumps(list(neighbours)),))
-    elsewhere = files_without_copy_in_other_roots(db, root, other_roots, without_folders=[folder_id for (folder_id,) in rows])
-    count = len(elsewhere) - len(files_without_copy_in_other_roots(db, root, other_roots))
+    count = files_with_doubtful_copy(db, root, other_roots, without_folders=[folder_id for (folder_id,) in rows])
     if not count:
         return []
     where = f"machine ({disk.name})" if disk.is_machine else "disk"

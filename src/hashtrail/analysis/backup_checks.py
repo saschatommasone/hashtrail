@@ -15,6 +15,7 @@ import sqlite3
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
@@ -114,6 +115,15 @@ def files_without_copy_in_other_roots(
         {"root_id": root.id, "min_size": min_size, **root_params},
     )
     return [FileInfo(Location(root.name, root.path, join(row["folder"], row["name"])), row["size"]) for row in rows]
+
+
+def files_with_doubtful_copy(db: sqlite3.Connection, root: Root, other_roots: Sequence[str], **stricter: Any) -> int:
+    """How many files of `root` only have copies that don't count with these stricter arguments of `files_without_copy_in_other_roots`.
+
+    Files that were discarded on purpose are counted, too: they need no copy, but if one of them has a doubtful one, no answer may be good without a word.
+    """
+    without = [files_without_copy_in_other_roots(db, root, other_roots, also_discarded=True, **options) for options in (stricter, {})]
+    return len(without[0]) - len(without[1])
 
 
 def folders_in_bins(db: sqlite3.Connection, roots: Sequence[Root]) -> list[int]:

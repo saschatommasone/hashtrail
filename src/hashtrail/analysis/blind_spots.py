@@ -10,7 +10,7 @@ import sqlite3
 from collections.abc import Iterable, Sequence
 from datetime import datetime, timedelta, timezone
 
-from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
+from hashtrail.analysis.backup_checks import files_with_doubtful_copy, files_without_copy_in_other_roots, folders_in_bins
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.synced_folders import is_link_to_document
 from hashtrail.catalog.database import about_one_moment
@@ -221,9 +221,7 @@ def _doubtful_copies_in_named_roots(db: sqlite3.Connection, root: Root, other_ro
     """If the user names roots, everything in them counts, because hashtrail can be wrong. But then the user has to know."""
     if not other_roots:
         return ""
-    count = len(files_without_copy_in_other_roots(db, root, other_roots, only_real_copies=True)) - len(
-        files_without_copy_in_other_roots(db, root, other_roots)
-    )
+    count = files_with_doubtful_copy(db, root, other_roots, only_real_copies=True)
     if not count:
         return ""
     names, one = ", ".join(require_root(db, name).name for name in other_roots), count == 1
@@ -273,7 +271,7 @@ def _copies_not_seen_for_long(db: sqlite3.Connection, root: Root, other_roots: S
     folders = [folder_id for _, folder_ids in old.values() for folder_id in folder_ids]
     if not folders:
         return ""
-    count = len(files_without_copy_in_other_roots(db, root, names, without_folders=folders)) - len(files_without_copy_in_other_roots(db, root, names))
+    count = files_with_doubtful_copy(db, root, names, without_folders=folders)
     if not count:
         return ""
     return (
