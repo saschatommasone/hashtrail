@@ -130,7 +130,8 @@ it didn't work. Click it to see all backups, to make one now, to go back to one,
 ## Handy
 
 - **Scan with options:** right-click a root, "Scan with options…", to scan only one folder in it, to read more or fewer files at the same time, or to stop after some
-  hours. What was read until then is kept, and the next scan goes on from there: so a big NAS can be read in several nights.
+  hours. What was read until then is kept, and the next scan goes on from there: so a big NAS can be read in several nights. (Not if every file is verified: that
+  begins from the start each time. Do one folder after the other instead.)
 - **Copies that you want:** right-click a root that is a backup, "Backup: copies in here are wanted". Then "Duplicates" and "Similar folders" leave it out, and only
   show what is really too much. "Clean up" doesn't take its copies as a reason to remove a file, unless you name that root. It never changes the answers of the
   "Backup check". (Or: `hashtrail wanted usb on`.)

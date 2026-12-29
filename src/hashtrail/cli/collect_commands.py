@@ -4,15 +4,18 @@ import os
 import shlex
 import sqlite3
 import time
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Optional
 
 import structlog
 import typer
 
+from hashtrail.analysis.damage import damage_found_since
 from hashtrail.analysis.file_history import describe_copies
 from hashtrail.backups import back_up_if_due
 from hashtrail.catalog.roots import get_root, root_summaries
+from hashtrail.catalog.scans import highest_scan_id
 from hashtrail.catalog.unreadable import describe_unreadable, hints_for, problems_first
 from hashtrail.cli.app import COLLECT, app, catalog_connection
 from hashtrail.cli.options import AllowMassRemovalOption, DefaultExcludesOption, ExcludeOption
@@ -22,7 +25,7 @@ from hashtrail.importing.manifest import import_manifests
 from hashtrail.keep_awake import keep_awake
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside
 from hashtrail.remote.connection import SshSettings, is_ssh_address
-from hashtrail.scan.results import NoLongerDue, ScanCancelled, ScanResult, TimeIsUp, time_limit
+from hashtrail.scan.results import NoLongerDue, ScanCancelled, ScanResult, SilentChange, TimeIsUp, how_it_goes_on, time_limit
 from hashtrail.scan.scanner import RootsToScan, roots_to_scan_again, scan_address
 from hashtrail.scan.targets import FolderNotFound, address_to_scan, local_path
 from hashtrail.units import parse_duration, plural
@@ -63,8 +66,8 @@ def scan(
         typer.Option(
             "--verify",
             help="Read every file again, also unchanged ones, and report files whose content changed "
-            "without being saved, e.g. through bit rot. Ends with exit code 1 if there are any, or if a file "
-            "could not be read.",
+            "without being saved, e.g. through bit rot. Ends with exit code 1 if there are any, if a file "
+            "could not be read, or if it was stopped by --stop-after.",
         ),
     ] = False,
     download: Annotated[
@@ -83,7 +86,10 @@ def scan(
     ] = 4,
     stop_after: Annotated[
         Optional[str],
-        typer.Option(help="Stop after this time, e.g. 6h or 90m. What was read is kept, and the next scan goes on from there."),
+        typer.Option(
+            help="Stop after this time, e.g. 6h or 90m. What was read is kept, and the next scan goes on from there. (With --verify, it begins from "
+            "the start: then better verify one folder after the other.)"
+        ),
     ] = None,
     remote_python: Annotated[
         str, typer.Option(help="The Python on the other machine, for ssh:// folders (e.g. /usr/local/bin/python3).")
@@ -179,22 +185,29 @@ def _scan_those(ctx: typer.Context, db: sqlite3.Connection, roots: RootsToScan, 
 
 
 def _scan_and_report(ctx: typer.Context, db: sqlite3.Connection, address: str, options: dict) -> bool:
-    """Scan one folder and print the result. Returns False if a verify found files that are, or may be, damaged."""
-    roots_before = {root["name"] for root in root_summaries(db)}
+    """Scan one folder and print the result. Returns False if a verify found files that are, or may be, damaged, or if it was stopped."""
+    roots_before, scans_before = {root["name"] for root in root_summaries(db)}, highest_scan_id(db)
     end = options.get("end")
     options = {name: value for name, value in options.items() if name != "end"}
     try:
         with keep_awake(), ScanDisplay(ctx.obj.verbose) as display, time_limit(end and end - time.monotonic(), display.should_stop) as should_stop:
             result = scan_address(db, address, on_progress=display.show, should_stop=should_stop, **options)
-    except TimeIsUp:
-        say_aside("The time is up. Everything read so far is kept: the next scan goes on from there.")
-        raise typer.Exit() from None
-    except ScanCancelled:
-        say_aside("Stopped. Everything read so far is kept: scan again to continue.")
-        raise typer.Exit(EXIT_CODE_STOPPED) from None
+    except HashtrailError as error:
+        for root_name, changes in damage_found_since(db, scans_before).items():  # nobody will hear of them again
+            _print_silent_changes(db, root_name, changes)
+        if not isinstance(error, ScanCancelled):
+            raise
+        is_verify, is_late = options["verify"], isinstance(error, TimeIsUp)
+        if is_verify:
+            say_aside(f"{'The time is up' if is_late else 'Stopped'}, so not all files were verified. {how_it_goes_on(verify=True)}")
+        elif is_late:
+            say_aside("The time is up. Everything read so far is kept: the next scan goes on from there.")
+        else:
+            say_aside("Stopped. Everything read so far is kept: scan again to continue.")
+        raise typer.Exit(int(is_verify) if is_late else EXIT_CODE_STOPPED) from None
     _print_result(result)
     if result.silent_changes:
-        _print_silent_changes(db, result)
+        _print_silent_changes(db, result.root_name, result.silent_changes)
     if result.root_name not in roots_before:
         say("Next: scan more folders and disks, then find duplicates with: hashtrail dupes, or: hashtrail dirs", style="dim")
     return not (options["verify"] and (result.silent_changes or result.unreadable or result.stats.vanished))
@@ -214,10 +227,10 @@ def _print_result(result: ScanResult) -> None:
             say(hint, style="yellow")
 
 
-def _print_silent_changes(db: sqlite3.Connection, result: ScanResult) -> None:
+def _print_silent_changes(db: sqlite3.Connection, root_name: str, changes: Sequence[SilentChange]) -> None:
     """List files that changed without a new modification time, with copies of their old content."""
     say(
-        f"{plural(len(result.silent_changes), 'file')} changed without being saved: damaged, or a program kept "
+        f"{plural(len(changes), 'file')} changed without being saved: damaged, or a program kept "
         "the old modification time. Copies of the old content:",
         style="red",
     )
@@ -227,7 +240,7 @@ def _print_silent_changes(db: sqlite3.Connection, result: ScanResult) -> None:
             "old_content": change.old_sha256.hex(),
             "copies": describe_copies(db, change.old_sha256),
         }
-        for change in result.silent_changes
+        for change in changes
     ]
     columns = [
         Column("path", "File"),
@@ -235,7 +248,7 @@ def _print_silent_changes(db: sqlite3.Connection, result: ScanResult) -> None:
         Column("copies", "Copies of the old content"),
     ]
     print_rows(rows, columns, OutputFormat.table)
-    say(f"To replace them by intact copies: hashtrail damaged --root {shlex.quote(result.root_name)} -o repair.sh", style="dim")
+    say(f"To replace them by intact copies: hashtrail damaged --root {shlex.quote(root_name)} -o repair.sh", style="dim")
 
 
 @app.command("import", rich_help_panel=COLLECT)

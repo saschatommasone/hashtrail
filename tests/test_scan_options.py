@@ -1,7 +1,10 @@
 """Tests of scans that are only given so much time: they keep what they have read, and the next one goes on from there."""
 
 import itertools
+import os
 import time
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -9,7 +12,7 @@ from typer.testing import CliRunner
 from hashtrail.catalog.scans import list_scans
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
-from hashtrail.scan import recorder
+from hashtrail.scan import hashing, recorder, results
 from hashtrail.scan.results import ScanCancelled, TimeIsUp, time_limit
 from hashtrail.units import parse_duration
 
@@ -27,6 +30,11 @@ def test_time_limit(monkeypatch):
             now[0] += 7199
             assert not should_stop()
             now[0] += 1
+            assert should_stop()
+            raise ScanCancelled("The scan was cancelled.")
+    with pytest.raises(TimeIsUp, match="The next verify begins from the start"):
+        with time_limit(7200, verify=True) as should_stop:
+            now[0] += 7200
             assert should_stop()
             raise ScanCancelled("The scan was cancelled.")
     with pytest.raises(ScanCancelled) as caught:
@@ -52,6 +60,49 @@ def test_big_disk_is_read_in_several_nights(db, tmp_path, monkeypatch):
             assert next(clock) < 20, "it doesn't get on"
     assert 1 < nights and catalog_state(db, "nas") == disk_state(tmp_path / "nas")
     assert [scan["status"] for scan in list_scans(db)] == ["aborted"] * (nights - 1) + ["complete"]
+
+
+def stop_after_reading(monkeypatch, name: str) -> None:
+    """The time is up right after this file was read."""
+    read = hashing.read_and_hash
+
+    def read_and_let_time_pass(path, *arguments):
+        outcome = read(path, *arguments)
+        if path.name == name:
+            monkeypatch.setattr(results, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+        return outcome
+
+    monkeypatch.setattr(hashing, "read_and_hash", read_and_let_time_pass)
+
+
+def damage(file: Path) -> None:
+    """With the same size and date, as a failing disk does."""
+    details = file.stat()
+    with open(file, "r+b") as stream:
+        stream.write(b"BAD")
+    os.utime(file, ns=(details.st_atime_ns, details.st_mtime_ns))
+
+
+def test_verify_that_is_stopped_says_what_it_has_found(tmp_path, monkeypatch):
+    """It has no result. And the next one doesn't report that again: the damaged content is in the catalog then."""
+
+    def run(*arguments):
+        return CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), *arguments], env={"COLUMNS": "250"})
+
+    write_files(tmp_path / "nas", {"a": "good one", "b": "b", "c": "c"})
+    run("scan", str(tmp_path / "nas"))
+    damage(tmp_path / "nas/a")
+    with monkeypatch.context() as patch:
+        stop_after_reading(patch, "a")
+        result = run("scan", "nas", "--verify", "--jobs", "1", "--stop-after", "6h")
+    assert result.exit_code == 1 and "1 file changed without being saved" in result.stdout and "│ a " in result.stdout
+    assert "The time is up, so not all files were verified. The next verify begins from the start." in result.stderr
+    result = run("scan", "nas", "--verify")
+    assert result.exit_code == 0 and "changed without being saved" not in result.stdout
+    with monkeypatch.context() as patch:
+        stop_after_reading(patch, "a")
+        result = run("scan", "nas", "--verify", "--jobs", "1", "--stop-after", "6h")
+    assert result.exit_code == 1 and "changed without being saved" not in result.stdout  # nothing new, but it wasn't done either
 
 
 def test_durations():

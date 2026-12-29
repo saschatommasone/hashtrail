@@ -147,11 +147,19 @@ class TimeIsUp(ScanCancelled):
     """The scan was stopped because the time is over that the user gave it."""
 
 
+def how_it_goes_on(verify: bool) -> str:
+    """What the next scan does after one that was stopped."""
+    if verify:  # it reads everything, whatever was read before
+        return "The next verify begins from the start. To verify a big root in several parts, do one folder after the other."
+    return "The next scan goes on from there."
+
+
 @contextmanager
-def time_limit(seconds: float | None, should_stop: Callable[[], bool] = lambda: False) -> Iterator[Callable[[], bool]]:
+def time_limit(seconds: float | None, should_stop: Callable[[], bool] = lambda: False, verify: bool = False) -> Iterator[Callable[[], bool]]:
     """Gives a scan so much time, and not more. Yields what to pass as its `should_stop`. None: no limit.
 
-    A scan that is stopped keeps everything it has read, so the next one goes on from there: a big disk can be read in several nights.
+    A scan that is stopped keeps everything it has read, so the next one goes on from there: a big disk can be read in several nights. But
+    not if it is a `verify`.
     """
     end = float("inf") if seconds is None else time.monotonic() + seconds
     is_late = False
@@ -166,4 +174,4 @@ def time_limit(seconds: float | None, should_stop: Callable[[], bool] = lambda: 
     except ScanCancelled as error:
         if not is_late or isinstance(error, TimeIsUp):
             raise
-        raise TimeIsUp(f"Stopped after {format_duration(seconds or 0)}, as you wanted. The next scan goes on from there.") from error
+        raise TimeIsUp(f"Stopped after {format_duration(seconds or 0)}, as you wanted. {how_it_goes_on(verify)}") from error

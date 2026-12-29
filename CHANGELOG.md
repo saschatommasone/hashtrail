@@ -54,6 +54,9 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- **A verify that is stopped tells you which damaged files it has found so far.** Before, nobody heard of them, because the next verify doesn't report them again. (They were only
+  on the tab "Damaged files".) It also doesn't claim anymore that the next one goes on from there: a verify always begins from the start. To verify a big NAS on several days,
+  do one folder after the other ("Scan with options…"): the column "Verified" counts that now. `hashtrail scan --verify --stop-after` ends with exit code 1 if the time was up.
 - **"Damaged files" is only green if somebody has looked:** not if a root was never verified, or if its last verify was more than a year ago. It also mentions files that
   can't be read (anymore): a disk that fails mostly begins with that. And the page "Roots" shows in the column "State" if there are damaged files, not only when the
   root was verified.

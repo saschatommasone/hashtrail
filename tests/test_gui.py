@@ -44,7 +44,7 @@ from hashtrail.gui.tables import DataTable, PlacePainter  # noqa: E402
 from hashtrail.importing.manifest import import_manifests  # noqa: E402
 from hashtrail.output import Column  # noqa: E402
 from hashtrail.remote import connection  # noqa: E402
-from hashtrail.scan import hashing  # noqa: E402
+from hashtrail.scan import hashing, results  # noqa: E402
 from hashtrail.scan.excludes import ExcludeRules  # noqa: E402
 from hashtrail.scan.results import ScanCancelled  # noqa: E402
 
@@ -1095,6 +1095,42 @@ def test_disk_is_retired(window, tmp_path, monkeypatch):
     with window.session.catalog() as db:
         assert [root.name for root in list_roots(db)] == ["data"]
     assert not dialog.isVisible() and (tmp_path / "usb 1/1").exists()
+
+
+@pytest.mark.parametrize("why", ["time is up", "cancelled", "failed"])
+def test_verify_that_is_stopped_shows_the_damage_that_it_has_found(window, tmp_path, monkeypatch, notified, why):
+    """The next one wouldn't report that again: the damaged content is in the catalog then."""
+    page = window.roots_page
+    details = (tmp_path / "data/a.txt").stat()
+    (tmp_path / "data/a.txt").write_text("BAD!")
+    os.utime(tmp_path / "data/a.txt", ns=(details.st_atime_ns, details.st_mtime_ns))
+    read = hashing.read_and_hash
+
+    def read_and_stop(path, *arguments):
+        outcome = read(path, *arguments)
+        if path.name == "a.txt" and why == "time is up":
+            monkeypatch.setattr(results, "time", SimpleNamespace(monotonic=lambda: float("inf")))
+        elif path.name == "a.txt" and why == "cancelled":
+            page.scans._job.request_stop()
+        elif path.name != "a.txt" and why == "failed" and (tmp_path / "data").exists():
+            (tmp_path / "data").rename(tmp_path / "unplugged")
+        return outcome
+
+    monkeypatch.setattr(hashing, "read_and_hash", read_and_stop)
+    monkeypatch.setattr(scan_runner, "is_somebody_looking", lambda: False)
+    page.scans.run([ScanRequest(str(tmp_path / "data"), "data", verify=True, jobs=1, stop_after=3600.0 if why == "time is up" else None)])
+    wait_for_quiet(window)
+    [dialog] = [widget for widget in QApplication.topLevelWidgets() if isinstance(widget, dialogs.ListDialog) and widget.isVisible()]
+    assert column_texts(dialog.table) == ["a.txt"] and ("Damaged files in data?", "1 file has changed without being saved, e.g. a.txt") in notified
+    assert why == "failed" or "The next verify begins from the start." in page.scans.card._details.text()
+    dialog.close()
+
+
+def test_hint_about_stopping_a_verify(window):
+    dialog = ScanOptionsDialog(window, "nas", has_files_in_cloud=False)
+    assert dialog.stop_hint.text() == "What was read until then is kept. The next scan goes on from there."
+    dialog.verify.setChecked(True)
+    assert dialog.stop_hint.text().startswith("The next verify begins from the start.")
 
 
 def test_no_remark_about_a_disk_is_left_out(window, tmp_path, monkeypatch):

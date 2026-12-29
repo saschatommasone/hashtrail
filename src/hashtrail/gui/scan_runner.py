@@ -3,6 +3,7 @@
 More scans can be added while one is running: they wait in line.
 """
 
+import sqlite3
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 
@@ -11,8 +12,11 @@ from PyQt6.QtCore import QObject
 from PyQt6.QtWidgets import QApplication, QWidget
 
 from hashtrail import notifications
+from hashtrail.analysis.damage import damage_found_since
 from hashtrail.catalog.lock import CatalogBusy
+from hashtrail.catalog.scans import highest_scan_id
 from hashtrail.catalog.unreadable import UnreadablePath, describe_unreadable
+from hashtrail.errors import HashtrailError
 from hashtrail.gui.desktop import is_somebody_looking
 from hashtrail.gui.dialogs import confirm_mass_removal, error_text
 from hashtrail.gui.jobs import BackgroundJob
@@ -31,7 +35,9 @@ from hashtrail.scan.results import (
     NoLongerDue,
     ScanCancelled,
     ScanResult,
+    SilentChange,
     TimeIsUp,
+    how_it_goes_on,
     time_limit,
 )
 from hashtrail.scan.scanner import scan_address
@@ -72,6 +78,9 @@ class _Report:
     has_failures: bool = False
     was_cancelled: bool = False
     time_is_up: bool = False  # a scan was stopped, because the user gave it only so much time
+    was_verify: bool = False  # the scan that was cancelled
+    # Damaged files that a scan has found before it was stopped, or failed: (root, files). It has no result then.
+    damage: list[tuple[str, Sequence[SilentChange]]] = field(default_factory=list)
     was_asked_for: bool = False  # False if all of these scans were automatic
 
 
@@ -124,7 +133,7 @@ class ScanRunner(QObject):
     def _start(self, request: ScanRequest) -> None:
         def work(db, report_progress, should_stop) -> ScanResult:  # runs in the background
             with keep_awake(only_if_plugged_in=request.is_automatic):
-                with time_limit(request.stop_after, should_stop) as should_stop:
+                with time_limit(request.stop_after, should_stop, request.verify) as should_stop:
                     return scan_address(
                         db,
                         request.address,
@@ -144,6 +153,7 @@ class ScanRunner(QObject):
                     )
 
         self._current = request
+        self._scans_before = self._highest_scan_id()
         self._duplicates_are_shown = False
         self._report.was_asked_for |= not request.is_automatic
         self.card.start(self._current_title())
@@ -171,13 +181,29 @@ class ScanRunner(QObject):
         self._notify(notifications.tell_about_result, result)
         self._scan_ended()
 
+    def _highest_scan_id(self) -> int:
+        with self.session.catalog() as db:
+            return highest_scan_id(db)
+
+    def _look_for_damage(self) -> None:
+        """After a scan that didn't get to its end. The next one wouldn't report what this one has found."""
+        try:
+            with self.session.catalog() as db:
+                found, scan_id = damage_found_since(db, self._scans_before), highest_scan_id(db)
+        except (HashtrailError, sqlite3.Error):  # e.g. the catalog is gone: that is why it failed
+            return
+        for root_name, changes in found.items():
+            self._report.damage.append((root_name, changes))
+            self._notify(notifications.tell_about_damage, root_name, scan_id, changes)
+
     def _scan_failed(self, error: Exception) -> None:
         request = self._current
+        self._look_for_damage()
         if isinstance(error, TimeIsUp):  # the others in line are still scanned
             self._report.time_is_up = True
             self._report.remarks.append(f"{request.label}: {error_text(error)}")
         elif isinstance(error, ScanCancelled):
-            self._report.was_cancelled = True
+            self._report.was_cancelled, self._report.was_verify = True, request.verify
         elif request.is_automatic and isinstance(error, (CatalogBusy, NoLongerDue)):
             # Another program is scanning, or was faster, e.g. hashtrail on the command line. That is no failure.
             log.info("scan.skipped", root=request.root_name, reason=error_text(error))
@@ -235,9 +261,9 @@ class ScanRunner(QObject):
         if report.was_asked_for:
             QApplication.alert(self._page.window())  # for those who do something else during a long scan
 
-        for result in report.results:
-            if result.silent_changes:
-                show_silent_changes(self._page, self.session, result.root_name, result.silent_changes)
+        for root_name, changes in [*((result.root_name, result.silent_changes) for result in report.results), *report.damage]:
+            if changes:
+                show_silent_changes(self._page, self.session, root_name, changes)
         for request, error in report.refused:
             if not request.is_automatic and confirm_mass_removal(self._page, request.label, error):
                 self.run([replace(request, allow_mass_removal=True)])
@@ -274,7 +300,7 @@ def _lines(report: _Report) -> list[str]:
             lines.append(f"{name}{describe_unreadable(result.unreadable)}")
         lines += [f"{name}{note}" for note in result.notes]
     if report.was_cancelled:
-        lines.append("Everything read so far is kept; the next scan continues from there.")
+        lines.append(f"Not all files were verified. {how_it_goes_on(verify=True)}" if report.was_verify else "Everything read so far is kept; the next scan continues from there.")
     for request, error in report.refused:
         what_to_do = " To decide what to do, select it and choose “Scan again”." if request.is_automatic else ""
         lines.append(f"{request.label}: {_reason(error)}, so nothing was changed in the catalog.{what_to_do}")

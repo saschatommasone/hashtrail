@@ -25,7 +25,7 @@ import structlog
 from hashtrail.catalog.database import about_one_moment, save_copy
 from hashtrail.catalog.files import count_current_files, damaged_versions
 from hashtrail.catalog.lock import is_locked
-from hashtrail.catalog.scans import unfinished_parts
+from hashtrail.catalog.scans import last_verify_of_root, unfinished_parts
 from hashtrail.catalog.unreadable import count_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import number_of_disk
@@ -176,8 +176,6 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
                SUM(c.size) AS bytes,
                (SELECT s.started_at FROM scan AS s WHERE s.root_id = r.id AND s.status = 'complete'
                 ORDER BY s.subtree = '' DESC, s.id DESC LIMIT 1) AS last_scan,
-               (SELECT s.started_at FROM scan AS s WHERE s.root_id = r.id AND s.status = 'complete' AND s.kind = 'verify'
-                AND s.subtree = '' ORDER BY s.id DESC LIMIT 1) AS last_verify,
                EXISTS (SELECT 1 FROM scan AS s WHERE s.root_id = r.id AND s.status = 'running') AS seems_to_be_scanned
         FROM root AS r
         LEFT JOIN folder       AS f ON f.root_id = r.id
@@ -194,6 +192,7 @@ def root_summaries(db: sqlite3.Connection) -> list[dict]:
             **dict(row),
             **not_read[row["id"]],
             "damaged": damaged[row["id"]],
+            "last_verify": last_verify_of_root(db, row["id"]),
             "address": _address(row["host"], Path(row["path"])),
             "is_finished": not unfinished_parts(db, row["id"]),
             "is_being_scanned": bool(row["seems_to_be_scanned"]) and is_somebody_scanning,

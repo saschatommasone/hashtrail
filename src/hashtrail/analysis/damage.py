@@ -10,6 +10,7 @@ hashtrail doesn't repair anything. It writes a script (see repair_script.py), wh
 
 import os
 import sqlite3
+from collections import defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -24,7 +25,7 @@ from hashtrail.catalog.files import damaged_versions
 from hashtrail.catalog.roots import is_connected, list_roots, root_summaries
 from hashtrail.catalog.unreadable import SAME_NAME_REASON, is_only_in_cloud, known_but_unreadable, list_unreadable
 from hashtrail.paths import join, location
-from hashtrail.scan.results import ScanCancelled
+from hashtrail.scan.results import ScanCancelled, SilentChange
 from hashtrail.shell_scripts import fits_into_script
 from hashtrail.timestamps import format_day
 from hashtrail.units import format_size, plural
@@ -123,7 +124,7 @@ def find_damaged_files(
     roots = {root.id: root for root in list_roots(db) if not root_names or root.name in root_names}
     finder = _RepairFinder(db, {root.id for root in roots.values() if is_connected(root)}, should_stop)
     files = []
-    for version_id, root_id, intact in damaged_versions(db):
+    for version_id, root_id, _, intact in damaged_versions(db):
         if root_id not in roots:
             continue
         row = db.execute(
@@ -149,6 +150,26 @@ def find_damaged_files(
     ]
     no_longer_readable = sum(len(known_but_unreadable(db, root_id)) for root_id in roots)
     return DamageReport(tuple(files), verified, tuple(not_readable), no_longer_readable)
+
+
+@about_one_moment
+def damage_found_since(db: sqlite3.Connection, scan_id: int) -> dict[str, list[SilentChange]]:
+    """What scans after this one have found: {root: files}. A scan that was stopped has no result, but what it has found must not get lost.
+
+    The next verify doesn't report it again: for it, the damaged content is the one that the catalog knows.
+    """
+    roots, found = {root.id: root.name for root in list_roots(db)}, defaultdict(list)
+    for version in damaged_versions(db):
+        if version.scan_id > scan_id:
+            row = db.execute(
+                """
+                SELECT f.path AS folder, v.name, c.sha256
+                FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id JOIN content AS c ON c.id = v.content_id WHERE v.id = ?
+                """,
+                (version.version_id,),
+            ).fetchone()
+            found[roots[version.root_id]].append(SilentChange(join(row["folder"], row["name"]), version.intact_sha256, row["sha256"]))
+    return dict(found)
 
 
 class _RepairFinder:

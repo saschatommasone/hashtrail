@@ -24,7 +24,7 @@ import structlog
 from hashtrail.backups import read_status as read_backup_status
 from hashtrail.catalog.unreadable import UnreadablePath, is_only_in_cloud
 from hashtrail.errors import HashtrailError
-from hashtrail.scan.results import ScanResult
+from hashtrail.scan.results import ScanResult, SilentChange
 from hashtrail.settings import notification_file_for
 from hashtrail.timestamps import format_local, utc_now
 from hashtrail.units import plural
@@ -86,13 +86,8 @@ def tell_scan_failed(catalog: Path, root_name: str, reason: str, is_watched: boo
 def tell_about_result(catalog: Path, result: ScanResult, is_watched: bool = False) -> None:
     """After a scan that got to its end: tell which files are damaged, or can't be read anymore."""
     _forget(catalog, f"scan of {result.root_name}")
-    if result.silent_changes and not is_watched:
-        _tell(
-            catalog,
-            f"damage in scan {result.scan_id}",  # found once more, it is news again
-            f"Damaged files in {result.root_name}?",
-            f"{plural(len(result.silent_changes), 'file has', 'files have')} changed without being saved, e.g. {result.silent_changes[0].path}",
-        )
+    if result.silent_changes:
+        tell_about_damage(catalog, result.root_name, result.scan_id, result.silent_changes, is_watched)
     topic = f"unreadable files in {result.root_name}"
     first = _first_problem(result.unreadable)
     if first is None:
@@ -103,6 +98,17 @@ def tell_about_result(catalog: Path, result: ScanResult, is_watched: bool = Fals
             topic,
             f"Files in {result.root_name} can't be read anymore",
             f"An earlier scan could read {plural(result.no_longer_readable, 'file')} that this one could not, e.g. {first.path} ({first.reason}).",
+        )
+
+
+def tell_about_damage(catalog: Path, root_name: str, scan_id: int, changes: Sequence[SilentChange], is_watched: bool = False) -> None:
+    """`scan_id`: which one has found it. Found once more, it is news again."""
+    if not is_watched:
+        _tell(
+            catalog,
+            f"damage in scan {scan_id}",
+            f"Damaged files in {root_name}?",
+            f"{plural(len(changes), 'file has', 'files have')} changed without being saved, e.g. {changes[0].path}",
         )
 
 

@@ -53,6 +53,11 @@ def latest_scan_id(db: sqlite3.Connection, root_id: int) -> int | None:
     return db.execute("SELECT MAX(id) FROM scan WHERE root_id = ?", (root_id,)).fetchone()[0]
 
 
+def highest_scan_id(db: sqlite3.Connection) -> int:
+    """The most recent scan of any root, or 0 if there was none."""
+    return db.execute("SELECT COALESCE(MAX(id), 0) FROM scan").fetchone()[0]
+
+
 def previous_scan_id(db: sqlite3.Connection, root_id: int, scan_id: int) -> int:
     """The root's scan before `scan_id`, or 0 ("before the first scan") if there is none."""
     row = db.execute("SELECT MAX(id) FROM scan WHERE root_id = ? AND id < ?", (root_id, scan_id)).fetchone()
@@ -108,6 +113,26 @@ def last_scan_of(path: str, scans: Sequence[CompleteScan]) -> CompleteScan | Non
     A scan of another part of the root says nothing about this folder, however recent it is.
     """
     return next((scan for scan in scans if is_within(path, scan.subtree)), None)
+
+
+def last_verify_of_root(db: sqlite3.Connection, root_id: int) -> str | None:
+    """When all files of a root were last read again, also if that was done one folder after the other: when the first of these verifies began.
+
+    None if some of them never were.
+    """
+    verifies = [scan for scan in complete_scans(db, root_id) if scan.is_verify]
+    if not verifies or verifies[0].subtree == "":
+        return verifies[0].started_at if verifies else None
+    folders = db.execute(
+        """
+        SELECT DISTINCT f.path
+        FROM folder AS f JOIN file_version AS v ON v.folder_id = f.id AND v.removed_in_scan_id IS NULL JOIN content AS c ON c.id = v.content_id
+        WHERE f.root_id = ? AND c.size IS NOT 0
+        """,
+        (root_id,),
+    )
+    last_ones = [last_scan_of(path, verifies) for (path,) in folders]
+    return min((scan.started_at for scan in last_ones if scan), default=None) if None not in last_ones else None
 
 
 def unfinished_parts(db: sqlite3.Connection, root_id: int) -> list[str]:

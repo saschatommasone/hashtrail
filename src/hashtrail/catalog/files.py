@@ -207,6 +207,7 @@ class DamagedVersion(NamedTuple):
 
     version_id: int
     root_id: int
+    scan_id: int  # which one has found it
     intact_sha256: bytes  # what it should contain, see sha256_before_damage
 
 
@@ -218,7 +219,7 @@ def damaged_versions(db: sqlite3.Connection) -> list[DamagedVersion]:
         return []
     rows = db.execute(
         """
-        SELECT v.id, f.root_id, c.sha256
+        SELECT v.id, f.root_id, v.added_in_scan_id, c.sha256
         FROM file_version AS old  -- first the versions that were replaced: usually, these are few
         CROSS JOIN file_version AS v ON v.folder_id = old.folder_id AND v.name = old.name AND v.removed_in_scan_id IS NULL
                                     AND v.added_in_scan_id = old.removed_in_scan_id
@@ -232,7 +233,9 @@ def damaged_versions(db: sqlite3.Connection) -> list[DamagedVersion]:
         """
     ).fetchall()
     intact = {row["id"]: sha256_before_damage(db, row["id"]) for row in rows}
-    return [DamagedVersion(row["id"], row["root_id"], intact[row["id"]]) for row in rows if intact[row["id"]] != row["sha256"]]
+    return [
+        DamagedVersion(row["id"], row["root_id"], row["added_in_scan_id"], intact[row["id"]]) for row in rows if intact[row["id"]] != row["sha256"]
+    ]
 
 
 def update_version_metadata(

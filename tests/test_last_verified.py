@@ -10,7 +10,7 @@ from hashtrail.catalog.roots import require_root, root_summaries
 from hashtrail.cli import app
 from hashtrail.timestamps import format_day, utc_now
 
-from helpers import scan_tree, write_files
+from helpers import let_days_pass, scan_tree, write_files
 
 
 def last_verify(db, name: str) -> str | None:
@@ -39,6 +39,27 @@ def test_only_a_complete_verify_of_all_counts(db, tmp_path):
     assert find_damaged_files(db, ["usb"]).remark.endswith(f"Last ones: usb {today}.")
     db.execute("UPDATE scan SET status = 'aborted' WHERE kind = 'verify'")
     assert last_verify(db, "usb") is None and check_coverage(db, nas, "").copy_places[0].last_verified is None
+
+
+def test_root_can_be_verified_one_folder_after_the_other(db, tmp_path):
+    """A verify that is stopped begins from the start the next time. So a big root is done in parts, on several days."""
+    write_files(tmp_path / "nas", {"P/a": "a", "P/2024/b": "b", "Q/c": "c", "empty": ""})
+    scan_tree(db, tmp_path / "nas", "nas")
+    scan_tree(db, tmp_path / "nas/P", "nas", verify=True)
+    assert last_verify(db, "nas") is None
+    let_days_pass(db, 3)
+    first = db.execute("SELECT started_at FROM scan WHERE kind = 'verify'").fetchone()[0]
+    scan_tree(db, tmp_path / "nas/Q", "nas", verify=True)
+    assert last_verify(db, "nas") == first  # since then, all of it was read
+    scan_tree(db, tmp_path / "nas/P/2024", "nas", verify=True)
+    assert last_verify(db, "nas") == first
+    scan_tree(db, tmp_path / "nas/P", "nas", verify=True)
+    assert last_verify(db, "nas") > first
+    write_files(tmp_path / "nas", {"R/d": "d"})
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert last_verify(db, "nas") is None  # nobody has verified this folder
+    scan_tree(db, tmp_path / "nas", "nas", verify=True)
+    assert last_verify(db, "nas") > first
 
 
 def test_commands(tmp_path):

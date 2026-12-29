@@ -21,7 +21,7 @@ from hashtrail.gui.session import Session
 from hashtrail.gui.widgets import Choice, hint_label
 from hashtrail.output import Column
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
-from hashtrail.scan.results import SilentChange
+from hashtrail.scan.results import SilentChange, how_it_goes_on
 from hashtrail.units import plural
 
 
@@ -119,11 +119,19 @@ class ScanOptionsDialog(FormDialog):
         self.form.addRow("Read at the same time", self.jobs)
         self.form.addRow("", hint_label("1 is best for a single spinning disk, also in a NAS. 8 can be faster over a slow network."))
         self.form.addRow("Stop", self.stop_after)
-        self.form.addRow("", hint_label("What was read until then is kept, and the next scan goes on from there."))
+        self.stop_hint = hint_label()
+        self.form.addRow("", self.stop_hint)
         self.form.addRow("", self.verify)
+        self.verify.toggled.connect(self._explain_stopping)
+        self._explain_stopping()
         if has_files_in_cloud:
             self.form.addRow("", self.from_cloud)
         self.add_buttons("Scan")
+
+
+    def _explain_stopping(self) -> None:
+        self.stop_hint.setText(("" if self.verify.isChecked() else "What was read until then is kept. ") + how_it_goes_on(self.verify.isChecked()))
+        self.grow_to_fit()
 
 
 def show_unreadable_files(parent: QWidget, problems: Sequence[UnreadablePath]) -> ListDialog:
