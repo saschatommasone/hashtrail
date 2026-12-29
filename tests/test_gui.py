@@ -682,6 +682,25 @@ def test_doubts_about_the_results_are_shown(window, tmp_path):
         assert page.doubts_label.isHidden()
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_answers_about_whole_folders_mention_what_could_not_be_read(window, tmp_path):
+    """ "All of A is also in B" was said without a word about the file in A that nobody could read."""
+    write_files(tmp_path / "data", {"secret": "only here"})
+    (tmp_path / "data/secret").chmod(0)
+    scan_again(window)
+    duplicates, similar = window.duplicates_page, window.similar_folders_page
+    similar.within_roots.setChecked(True)
+    for page in (duplicates, similar):
+        page.find()
+        wait_for_quiet(window)
+    assert duplicates.doubts_label.isHidden()  # this list is only about the files in it
+    duplicates.view.choose("folders")
+    duplicates.find()
+    wait_for_quiet(window)
+    for page in (duplicates, similar):
+        assert "1 file or folder of data could not be read" in page.doubts_label.text() and not page.doubts_label.isHidden()
+
+
 def test_same_folder_under_two_names_is_mentioned(window, tmp_path):
     with window.session.catalog() as db:
         db.execute("UPDATE root SET path = '/Volumes/data'")

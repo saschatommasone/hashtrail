@@ -16,7 +16,7 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
-from hashtrail.analysis.blind_spots import doubts_about_places
+from hashtrail.analysis.blind_spots import doubts_about_places, skipped_patterns
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import (
@@ -312,4 +312,7 @@ def _doubts(db: sqlite3.Connection, *folders: tuple[Root, str, Location]) -> lis
                 f"{plural(len(unreadable), 'file or folder', 'files or folders')} in {place.label} could not be read, so what is "
                 f"in there is unknown, e.g. {unreadable[0].path} ({unreadable[0].reason})."
             )
+        patterns = skipped_patterns(db, root, path)
+        if patterns:
+            doubts.append(f"Scans of {root.name} skip {', '.join(patterns)}, so nobody knows whether there are such files in {place.label}.")
     return doubts

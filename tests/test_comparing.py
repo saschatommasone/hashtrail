@@ -181,6 +181,15 @@ def test_folders_that_cannot_be_compared(db, tmp_path):
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_names_that_scans_skip_can_be_what_is_different(db, tmp_path):
+    """The answer was "A and B are the same", in green, although a photo was only in A, and scans of A skip it."""
+    write_files(tmp_path, {"a/x/1.jpg": "1", "a/x/1.raw": "only here", "b/x/1.jpg": "1"})
+    scan_tree(db, tmp_path / "a", "a", also_exclude=["*.raw"])
+    scan_tree(db, tmp_path / "b", "b")
+    made = compare_folders(db, require_root(db, "a"), "x", require_root(db, "b"), "x")
+    assert made.are_same and made.doubts == ["Scans of a skip *.raw, so nobody knows whether there are such files in a:x."]
+
+
 def test_disks_that_are_not_connected_and_files_that_are_not_readable(db, tmp_path):
     scan(db, tmp_path, a={"1": "1"})
     write_files(tmp_path / "disks/usb", {"1": "1", "secret": "s"})

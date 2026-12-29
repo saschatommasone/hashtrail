@@ -9,7 +9,7 @@ import typer
 
 from hashtrail import rebuild_script, repair_script
 from hashtrail.analysis.backup_checks import DELETED, describe_losses, files_without_copy_in_other_roots, find_lost_contents
-from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses, doubts_about_places
+from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.copying import folder_for_copies, plan_copying
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import find_damaged_files
@@ -253,17 +253,18 @@ def disks(
     """
     is_table = output_format is OutputFormat.table
     with catalog_connection(ctx) as db:
+        risks = what_if_disks_die(db)
         if disk_name is not None:
-            files = files_only_on(db, disk_name)
+            files, doubts = files_only_on(db, disk_name), doubts_about_risks(db, risks, disk_name)
             shown = files[:limit] if limit and is_table else files
             rows = [{"location": file.location.label, "size": file.size} for file in shown]
             columns = [Column("location", f"Only on {disk_name}"), Column("size", "Size", format_size, align_right=True)]
-            print_rows(rows, columns, output_format, if_empty=f"Everything on {disk_name} also exists on another disk.")
+            print_rows(rows, columns, output_format, if_empty=f"Everything that was scanned on {disk_name} also exists on another disk.")
             if is_table and len(shown) < len(files):
                 say(f"The first {len(shown):,} of {len(files):,} are shown (--limit 0 shows all).")
+            say_doubts(doubts, output_format)
             return
-        risks = what_if_disks_die(db)
-        doubts = doubts_about_risks(db, risks) + doubts_about_places(db)
+        doubts = doubts_about_risks(db, risks)
     rows = [
         {
             "disk": risk.name,
@@ -288,7 +289,7 @@ def disks(
     if rows or not is_table:
         print_rows(rows, columns, output_format)
     if is_table:
-        say(describe_risks(risks), style="red" if any(risk.only_here for risk in risks) else "green")
+        say(describe_risks(risks), style="red" if any(risk.only_here for risk in risks) else "yellow" if doubts or len(risks) < 2 else "green")
         at_risk = next((risk for risk in risks if risk.only_here), None)
         if at_risk:
             say(f"To list these files: hashtrail disks {shlex.quote(at_risk.name)}", style="dim")

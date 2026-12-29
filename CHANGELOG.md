@@ -54,6 +54,8 @@
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
 - **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
+- "Compare folders", "Similar folders", "Duplicates" by folder and "If a disk dies" say so if files could not be read, or if scans skip names that you have chosen:
+  nobody knows whether these are also somewhere else. Before, two folders could be "the same" in green, although a file that scans skip was only in one of them.
 - **"Lost files" lists what a damaged file contained,** if no intact copy is left. Before, that only counted as "changed", so the answer could be "Nothing is lost" although a
   verify had found the damage. It also says if old contents of changed files are gone, and if something is only left in a recycle bin.
 - **More places where a copy doesn't last:** the recycle bins of Linux, Samba (e.g. TrueNAS), Unraid and others, more kinds of snapshots, the former versions that Syncthing

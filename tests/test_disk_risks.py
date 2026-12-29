@@ -251,6 +251,16 @@ def test_what_does_not_count_as_a_copy(db, tmp_path, on_disk):
     assert losses(db)["disk of a"] == (4, 4) and "old" not in str(what_if_disks_die(db))
 
 
+def test_what_could_not_be_read_may_be_only_there(db, tmp_path, on_disk):
+    scan(db, tmp_path, a={"1": "1"}, b={"1": "1"})
+    risks = what_if_disks_die(db)
+    assert describe_risks(risks).startswith("Whichever disk breaks") and doubts_about_risks(db, risks) == []
+    db.executemany("INSERT INTO unreadable SELECT id, ?, ? FROM root WHERE name = 'a'", [("2", "Input/output error"), ("3", "only in the cloud, not on this Mac")])
+    [doubt] = doubts_about_risks(db, risks)  # what is only in the cloud isn't gone with the disk
+    assert doubt.startswith("1 file or folder of a could not be read") and doubts_about_risks(db, risks, "disk of a") == [doubt]
+    assert doubts_about_risks(db, risks, "disk of b") == []
+
+
 def test_only_one_disk_and_none(db, tmp_path):
     assert describe_risks(what_if_disks_die(db)) == "Nothing was scanned yet."
     with pytest.raises(HashtrailError, match="Nothing was scanned yet"):
@@ -305,4 +315,4 @@ def test_command(tmp_path, on_disk):
         run("scan", str(tmp_path / name))
     assert "1 disk holds something that exists nowhere else" in run("disks") and "hashtrail disks 'disk of a'" in run("disks")
     assert {row["disk"]: row["only_there"] for row in json.loads(run("disks", "-f", "json"))} == {"disk of a": 1, "disk of b": 0}
-    assert "a:2" in run("disks", "disk of a") and "Everything on disk of b also exists" in run("disks", "disk of b")
+    assert "a:2" in run("disks", "disk of a") and "Everything that was scanned on disk of b also exists" in run("disks", "disk of b")

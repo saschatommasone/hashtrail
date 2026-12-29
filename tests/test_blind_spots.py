@@ -16,6 +16,8 @@ from hashtrail.analysis.blind_spots import (
     doubts_about_copies,
     doubts_about_losses,
     doubts_about_places,
+    doubts_about_unknown_files,
+    doubts_about_whole_folders,
     skipped_patterns,
 )
 from hashtrail.analysis.coverage import check_coverage
@@ -291,3 +293,26 @@ def test_same_inode_numbers_on_another_disk_mean_nothing(db, tmp_path, monkeypat
     else:
         db.execute("UPDATE root SET host = 'ssh://nas' WHERE name = 'one'")
     assert doubts_about_places(db) == []
+
+
+# --- answers about all files of a folder -------------------------------------------------------
+
+
+def test_what_nobody_knows_about_whole_folders(db, tmp_path):
+    """ "All of A is also in B" can only be about what the catalog knows of A."""
+    write_files(tmp_path, {"usb/a.jpg": "a", "usb/a.raw": "raw", "usb/x/b.jpg": "b", "nas/a.jpg": "a"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert doubts_about_unknown_files(db) == doubts_about_whole_folders(db) == []
+    scan_tree(db, tmp_path / "usb", "usb", also_exclude=["*.raw", "*.tmp"])
+    db.executemany(
+        "INSERT INTO unreadable SELECT id, ?, ? FROM root WHERE name = ?",
+        [("x/c", "Input/output error", "usb"), ("d", "Permission denied", "nas"), ("e", "only in the cloud, not on this Mac", "nas")],
+    )
+    broken, in_cloud, skipped = doubts_about_unknown_files(db)
+    assert broken == "2 files or folders of nas, usb could not be read, so nobody knows what is in them, e.g. nas:d (Permission denied)."
+    assert in_cloud == "1 file of nas is only in the cloud, so it was not read."
+    assert skipped == "Scans skip the names that you have chosen (usb: *.raw, *.tmp), so nobody knows whether there are such files."
+    assert doubts_about_whole_folders(db)[-3:] == [broken, in_cloud, skipped]
+    assert doubts_about_unknown_files(db, also_in_cloud=False) == [broken, skipped]
+    assert [doubt.split(" could")[0] for doubt in doubts_about_unknown_files(db, ["nas"])] == ["1 file or folder of nas", in_cloud]

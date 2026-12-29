@@ -7,7 +7,7 @@ truth, and the user has to know why. Every doubt is a sentence for the user.
 
 import json
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, folders_in_bins
 from hashtrail.analysis.locations import Location
@@ -16,7 +16,7 @@ from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
 from hashtrail.catalog.roots import Root, first_roots_on_same_disks, is_gone, list_roots, require_root
 from hashtrail.catalog.scans import complete_scans, last_scan_of, last_scan_of_whole_root, unfinished_parts
-from hashtrail.catalog.unreadable import list_unreadable, unreadable_version_ids
+from hashtrail.catalog.unreadable import is_only_in_cloud, list_unreadable, unreadable_version_ids
 from hashtrail.paths import join, location
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.units import plural
@@ -63,6 +63,41 @@ def doubts_about_places(db: sqlite3.Connection, root_names: Sequence[str] = ()) 
     """Why files that the catalog lists in these roots (or in all roots) may not be there anymore."""
     roots = [require_root(db, name) for name in root_names] or list_roots(db)
     return _existing(_unfinished_scans(db, roots), _gone_roots(db, roots)) + _files_moved_to_other_roots(db, roots)
+
+
+@about_one_moment
+def doubts_about_whole_folders(db: sqlite3.Connection, root_names: Sequence[str] = ()) -> list[str]:
+    """Why it may not be true that all of a folder in these roots (or in all roots) is also somewhere else."""
+    return doubts_about_copies(db, root_names) + doubts_about_unknown_files(db, root_names)
+
+
+@about_one_moment
+def doubts_about_unknown_files(db: sqlite3.Connection, root_names: Sequence[str] = (), also_in_cloud: bool = True) -> list[str]:
+    """What is in these roots (or in all roots), but not in the catalog. Whatever is said about all files of a folder isn't about that."""
+    roots = [require_root(db, name) for name in root_names] or list_roots(db)
+    problems = [(root, problem) for root in roots for problem in list_unreadable(db, root.id)]
+    not_read = [(root, problem) for root, problem in problems if not is_only_in_cloud(problem.reason)]
+    in_cloud = [(root, problem) for root, problem in problems if is_only_in_cloud(problem.reason)] if also_in_cloud else []
+    skipped = [f"{root.name}: {', '.join(patterns)}" for root in roots if (patterns := skipped_patterns(db, root))]
+    doubts = []
+    if not_read:
+        root, first = not_read[0]
+        doubts.append(
+            f"{plural(len(not_read), 'file or folder', 'files or folders')} of {_names_of(root for root, _ in not_read)} could not be read, so nobody "
+            f"knows what is in {'it' if len(not_read) == 1 else 'them'}, e.g. {location(root.name, first.path)} ({first.reason})."
+        )
+    if in_cloud:
+        doubts.append(
+            f"{plural(len(in_cloud), 'file')} of {_names_of(root for root, _ in in_cloud)} {'is' if len(in_cloud) == 1 else 'are'} only in the cloud, so "
+            f"{'it was' if len(in_cloud) == 1 else 'they were'} not read."
+        )
+    if skipped:
+        doubts.append(f"Scans skip the names that you have chosen ({'; '.join(skipped)}), so nobody knows whether there are such files.")
+    return doubts
+
+
+def _names_of(roots: Iterable[Root]) -> str:
+    return ", ".join(dict.fromkeys(root.name for root in roots))
 
 
 def skipped_patterns(db: sqlite3.Connection, root: Root, folder: str = "") -> tuple[str, ...]:

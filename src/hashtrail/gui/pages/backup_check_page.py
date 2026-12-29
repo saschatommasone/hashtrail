@@ -12,7 +12,7 @@ from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from hashtrail.analysis.backup_checks import LostContent, describe_losses, files_without_copy_in_other_roots, find_lost_contents
-from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses, doubts_about_places
+from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.damage import DamageReport, find_damaged_files
 from hashtrail.analysis.disk_risks import DiskRisk, describe_risks, doubts_about_risks, files_only_on, what_if_disks_die
@@ -419,7 +419,7 @@ class _DisksTab(_CheckTab):
     def check(self) -> None:
         def work(db, report_progress, should_stop) -> tuple[list[DiskRisk], list[str]]:  # runs in the background
             risks = what_if_disks_die(db)
-            return risks, doubts_about_risks(db, risks) + doubts_about_places(db)
+            return risks, doubts_about_risks(db, risks)
 
         self.start_check(work, lambda answer: self._show_risks(*answer))
 

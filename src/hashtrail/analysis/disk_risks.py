@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from hashtrail.analysis.backup_checks import folders_in_bins
+from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_unknown_files
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import find_lookalike_pairs
@@ -129,8 +130,14 @@ def describe_risks(risks: Sequence[DiskRisk]) -> str:
     return f"{plural(len(at_risk), 'disk holds', 'disks hold')} something that exists nowhere else. The most is on {at_risk[0].name}: {at_risk[0].loss}."
 
 
-def doubts_about_risks(db: sqlite3.Connection, risks: Sequence[DiskRisk]) -> list[str]:
-    """Why the disks may be other ones than it seems."""
+def doubts_about_risks(db: sqlite3.Connection, risks: Sequence[DiskRisk], disk_name: str = "") -> list[str]:
+    """Why the disks may be other ones than it seems, and which files aren't counted. `disk_name`: only what matters for the answer about this disk."""
+    names = next((risk.roots for risk in risks if risk.name == disk_name), ())
+    # What is only in the cloud isn't on the disk, so it isn't gone with it.
+    return _doubts_about_disks(risks) + doubts_about_places(db) + doubts_about_unknown_files(db, names, also_in_cloud=False)
+
+
+def _doubts_about_disks(risks: Sequence[DiskRisk]) -> list[str]:
     doubts = []
     machines = [risk.name for risk in risks if risk.is_machine]
     if len(machines) > 1:

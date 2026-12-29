@@ -17,7 +17,14 @@ from pathlib import Path
 import pytest
 
 from hashtrail.analysis.backup_checks import files_without_copy_in_other_roots, find_lost_contents
-from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_copies, doubts_about_losses, doubts_about_places
+from hashtrail.analysis.blind_spots import (
+    doubts_about_backups,
+    doubts_about_copies,
+    doubts_about_losses,
+    doubts_about_places,
+    doubts_about_unknown_files,
+    doubts_about_whole_folders,
+)
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.copying import plan_copying
@@ -142,6 +149,8 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "automatic scans": lambda db: describe_automatic_scans(db, top / "catalog.db"),
         "doubts about places": lambda db: doubts_about_places(db),
         "doubts about copies": lambda db: doubts_about_copies(db),
+        "doubts about unknown files": lambda db: doubts_about_unknown_files(db),
+        "doubts about whole folders": lambda db: doubts_about_whole_folders(db),
         "doubts about backups": lambda db: doubts_about_backups(db, one),
         "doubts about losses": lambda db: doubts_about_losses(db),
         "lookalikes": lambda db: find_lookalike_roots(db, one),

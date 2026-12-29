@@ -5,7 +5,7 @@ from collections.abc import Sequence
 from PyQt6.QtCore import QPoint, Qt, pyqtSignal
 from PyQt6.QtWidgets import QApplication, QCheckBox, QHeaderView, QLabel, QMenu, QStackedWidget, QTreeWidget, QTreeWidgetItem
 
-from hashtrail.analysis.blind_spots import doubts_about_copies
+from hashtrail.analysis.blind_spots import doubts_about_copies, doubts_about_whole_folders
 from hashtrail.analysis.duplicates import DuplicateGroup, DuplicateSummary, find_duplicates, summarize_duplicates
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
@@ -118,7 +118,7 @@ class DuplicatesPage(SearchPage):
         return work
 
     def find_doubts(self):
-        return doubts_about_copies
+        return doubts_about_whole_folders if self.view.value() == FOLDERS else doubts_about_copies
 
     def show_results(self, results: tuple[list[DuplicateGroup] | list[FolderWaste], DuplicateSummary]) -> None:
         found, summary = results

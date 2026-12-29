@@ -3,7 +3,7 @@
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QLabel, QMenu, QPushButton
 
-from hashtrail.analysis.blind_spots import doubts_about_copies, doubts_about_places
+from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_unknown_files, doubts_about_whole_folders
 from hashtrail.analysis.similar_folders import SimilarFolders, find_similar_folders
 from hashtrail.gui.dialogs import add_place_actions
 from hashtrail.gui.jobs import Work
@@ -36,7 +36,7 @@ class SimilarFoldersPage(SearchPage):
             self,
             "Similar folders",
             "Folders that are copies of each other, or lie mostly inside another folder. Subfolders count. Before you "
-            "clean up, decide which of the two you want to keep.",
+            "clean up, decide which of the two you want to keep. Then “Can A be deleted?” checks every single file.",
         )
         self.across_roots = QCheckBox("only in different roots")
         self.across_roots.setToolTip("Only pairs with one folder here and the other there, e.g. on two disks.")
@@ -114,7 +114,9 @@ class SimilarFoldersPage(SearchPage):
         return work
 
     def find_doubts(self):
-        return doubts_about_places if self.within_roots.isChecked() else doubts_about_copies
+        if self.within_roots.isChecked():
+            return lambda db, root_names: doubts_about_places(db, root_names) + doubts_about_unknown_files(db, root_names)
+        return doubts_about_whole_folders
 
     def show_results(self, pairs: list[SimilarFolders]) -> None:
         shown = pairs[:MAX_ROWS]

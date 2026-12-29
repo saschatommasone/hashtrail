@@ -8,7 +8,12 @@ from typing import Annotated, Optional
 
 import typer
 
-from hashtrail.analysis.blind_spots import doubts_about_copies, doubts_about_places
+from hashtrail.analysis.blind_spots import (
+    doubts_about_copies,
+    doubts_about_places,
+    doubts_about_unknown_files,
+    doubts_about_whole_folders,
+)
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.comparing import DIFFERENT, MOVED, ONLY_IN_A, ONLY_IN_B, compare_folders, some_of_each_kind
 from hashtrail.analysis.duplicates import DuplicateSummary, find_duplicates, summarize_duplicates
@@ -65,7 +70,7 @@ def dupes(
             "across_roots": across_roots,
         }
         summary = summarize_duplicates(db, **filters)
-        doubts = doubts_about_copies(db, filters["root_names"])
+        doubts = (doubts_about_whole_folders if by_folder else doubts_about_copies)(db, filters["root_names"])
         if by_folder:
             _print_folders(find_wasteful_folders(db, **filters, limit=limit or None), summary, output_format)
             say_doubts(doubts, output_format)
@@ -197,8 +202,7 @@ def dirs(
             max_folders=max_folders,
             include_nested=show_all,
         )
-        find_doubts = doubts_about_places if within_roots else doubts_about_copies
-        doubts = find_doubts(db, root_names)
+        doubts = (doubts_about_places if within_roots else doubts_about_copies)(db, root_names) + doubts_about_unknown_files(db, root_names)
     shown = pairs[:limit] if limit else pairs
     rows = [
         {
