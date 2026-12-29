@@ -17,11 +17,12 @@ import pytest
 from typer.testing import CliRunner
 
 from hashtrail.analysis.rebuilding import RebuildPlan, folder_states, plan_rebuilding
-from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.roots import require_root, set_root_excludes
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
 from hashtrail.rebuild_script import save_script
+from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.targets import resolve_location
 
 from helpers import FIXED_MTIME, SHELLS, scan_tree, set_mtime, sha256, unplug, write_files
@@ -124,6 +125,13 @@ def test_empty_files_are_not_lost(db, tmp_path):
     write_files(tmp_path / "nas", {"nothing": ""})  # but if there is a copy, it is brought back
     scan_tree(db, tmp_path / "nas", "nas")
     assert [file.path for file in plan_rebuilding(db, *resolve_location(db, "usb:Q"), tmp_path / "usb").files] == ["empty"]
+
+
+def test_names_that_scans_skip_are_mentioned(db, tmp_path):
+    scan(db, tmp_path, usb={"P/a": "aaa"}, nas={"a": "aaa"})
+    set_root_excludes(db, require_root(db, "usb"), ExcludeRules(["*.raw"]).to_text())
+    made = plan_rebuilding(db, *resolve_location(db, "usb:P"), tmp_path / "nas")
+    assert made.remarks == ("Scans of usb skip *.raw: if there were such files, hashtrail doesn't know them.",)
 
 
 def test_disks_that_are_not_connected_and_lists(db, tmp_path):

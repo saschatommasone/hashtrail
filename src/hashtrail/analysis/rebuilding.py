@@ -14,6 +14,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from hashtrail.analysis.blind_spots import skipped_patterns
 from hashtrail.analysis.copying import FreeNames
 from hashtrail.analysis.disk_check import Copy, DiskCheck
 from hashtrail.analysis.file_history import IN_MANIFEST, LAST_SEEN, THERE, PlacesNow
@@ -195,6 +196,9 @@ def plan_rebuilding(
     remarks = sources.advice([row["content_id"] for row in wanted if row["size"] != 0])
     if empty_count:
         remarks.append(f"{plural(empty_count, 'empty file is', 'empty files are')} left out.")
+    skipped = skipped_patterns(db, root, folder)
+    if skipped:
+        remarks.append(f"Scans of {root.name} skip {', '.join(skipped)}: if there were such files, hashtrail doesn't know them.")
     if there_count and files:
         remarks.append(f"{plural(there_count, 'file is', 'files are')} in {target} already.")
     if renamed:
