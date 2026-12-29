@@ -6,6 +6,7 @@ The script is really run here, with invented files.
 import json
 import os
 import random
+import shutil
 import signal
 import subprocess
 import time
@@ -21,7 +22,18 @@ from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.repair_script import save_script
 
-from helpers import SHELLS, interrupt_question, let_days_pass, listen_to_signals, scan_tree, sha256, unplug, write_files
+from helpers import (
+    FIXED_MTIME,
+    SHELLS,
+    interrupt_question,
+    let_days_pass,
+    listen_to_signals,
+    scan_tree,
+    sha256,
+    simulate_inodes,
+    unplug,
+    write_files,
+)
 from test_cleanup import ODD_NAMES
 
 
@@ -124,6 +136,87 @@ def test_files_that_cannot_be_read_are_mentioned(db, tmp_path):
     report = find_damaged_files(db)
     assert (report.tone, report.verdict) == ("bad", "1 file can't be read anymore. Apart from that, no damaged files are known.")
     assert report.remarks[0].startswith("2 files or folders could not be read") and find_damaged_files(db, []).no_longer_readable == 1
+
+
+@pytest.fixture
+def usb(db, tmp_path) -> Path:
+    """The folder of a root with a few files, all with a date of their own."""
+    write_files(tmp_path / "usb", {"P/a.jpg": "good", "P/b.jpg": "fine", "c.jpg": "c"})
+    for number, name in enumerate(("P/a.jpg", "P/b.jpg", "c.jpg")):
+        os.utime(tmp_path / "usb" / name, ns=(FIXED_MTIME * 10**9 + 123_456_789 + number,) * 2)
+    scan_tree(db, tmp_path / "usb", "usb")
+    return tmp_path / "usb"
+
+
+def damaged_files(db) -> dict[str, bytes]:
+    return {file.location.label: file.intact_sha256 for file in find_damaged_files(db).files}
+
+
+def test_damaged_file_that_is_moved_is_still_damaged(db, usb):
+    """Whoever sorted the files after a verify saw "No damaged files are known", in green: hashtrail only knew the damage of the old place."""
+    damage(usb / "P/a.jpg", "bad!")
+    scan_tree(db, usb, "usb", verify=True)
+    assert damaged_files(db) == {"usb:P/a.jpg": sha256("good")}
+    (usb / "P").rename(usb / "Q")
+    for verify in (False, True):  # the verify reads the same damaged content as before, so it can't tell
+        scan_tree(db, usb, "usb", verify=verify)
+        assert damaged_files(db) == {"usb:Q/a.jpg": sha256("good")} and find_damaged_files(db).tone == "bad"
+    (usb / "Q/a.jpg").rename(usb / "Q/renamed.jpg")
+    scan_tree(db, usb, "usb")
+    assert damaged_files(db) == {"usb:Q/renamed.jpg": sha256("good")}
+    # It is damaged once more. What it should contain is still what somebody has saved.
+    damage(usb / "Q/renamed.jpg", "BAD?")
+    [change] = scan_tree(db, usb, "usb", verify=True).silent_changes
+    assert change.old_sha256 == sha256("good") and damaged_files(db) == {"usb:Q/renamed.jpg": sha256("good")}
+    damage(usb / "Q/renamed.jpg", "good")  # repaired
+    assert scan_tree(db, usb, "usb", verify=True).silent_changes == () and damaged_files(db) == {}
+
+
+def test_file_that_is_found_damaged_in_a_new_place(db, usb):
+    """The verify has said it once. But after that, "Damaged files" didn't know anything about it."""
+    (usb / "P").rename(usb / "Q")
+    damage(usb / "Q/a.jpg", "bad!")
+    [change] = scan_tree(db, usb, "usb", verify=True).silent_changes
+    assert change.path == "Q/a.jpg" and damaged_files(db) == {"usb:Q/a.jpg": sha256("good")}
+    (usb / "Q").rename(usb / "R")
+    scan_tree(db, usb, "usb")
+    assert damaged_files(db) == {"usb:R/a.jpg": sha256("good")}
+
+
+def test_copies_of_a_damaged_file_are_damaged(db, usb, tmp_path):
+    """E.g. if the folder was moved to another disk after the verify. But a file that was there before isn't: it was read on its own."""
+    write_files(tmp_path / "nas", {"x/c.jpg": "B"})
+    os.utime(tmp_path / "nas/x/c.jpg", ns=(usb.joinpath("c.jpg").stat().st_mtime_ns,) * 2)
+    scan_tree(db, tmp_path / "nas", "nas")
+    damage(usb / "P/a.jpg", "bad!")
+    damage(usb / "c.jpg", "B")
+    scan_tree(db, usb, "usb", verify=True)
+    shutil.copytree(usb / "P", tmp_path / "nas/P")
+    write_files(tmp_path / "nas", {"another file.jpg": "bad!"})  # by chance, with another date and name
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert damaged_files(db) == {"usb:P/a.jpg": sha256("good"), "usb:c.jpg": sha256("c"), "nas:P/a.jpg": sha256("good")}
+    write_files(tmp_path / "nas", {"P/a.jpg": "good"})
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert "nas:P/a.jpg" not in damaged_files(db)
+
+
+def test_photos_that_change_their_numbers_are_not_damaged(db, tmp_path, monkeypatch):
+    """Those of a burst have the same size and date. If they are deleted and copied to the card again, FAT gives them each other's numbers."""
+    numbers: dict[int, int] = {}
+    simulate_inodes(monkeypatch, lambda number: numbers.setdefault(number, len(numbers) + 10))
+    card = tmp_path / "card"
+    scan(db, tmp_path, card={"0.jpg": "good", "x/1.jpg": "photo A", "y/1.jpg": "photo B", "z/1.jpg": "photo C"})
+    assert sorted(numbers.values()) == [10, 11, 12, 13]
+    for name in "xyz":
+        shutil.rmtree(card / name)
+    # The first one is new. The others have the same name as before, but the number of another one of this name.
+    write_files(card, {"new/9.jpg": "photo D", "x2/1.jpg": "photo A", "y2/1.jpg": "photo B", "z2/1.jpg": "photo C"})
+    numbers.clear()
+    names = ("0.jpg", "new/9.jpg", "z2/1.jpg", "x2/1.jpg", "y2/1.jpg")
+    numbers.update({(card / name).stat().st_ino: number for number, name in enumerate(names, start=10)})
+    damage(card / "0.jpg", "bad!")  # so that there is anything to find at all
+    result = scan_tree(db, card, "card", verify=True, allow_mass_removal=True)
+    assert [change.path for change in result.silent_changes] == ["0.jpg"] and damaged_files(db) == {"card:0.jpg": sha256("good")}
 
 
 def test_names_that_scans_skip_were_never_verified(db, tmp_path):

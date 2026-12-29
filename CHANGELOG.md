@@ -56,6 +56,8 @@
   what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
 - **A file that can't be read anymore** is also remembered if its folder is moved or renamed. Before, the next scan recognised it by its number, didn't read it, and it counted as a good
   copy again.
+- **A damaged file stays damaged if it is moved,** and so is a copy of it. Before, renaming its folder was enough, and "Damaged files" said "No damaged files are known", in green, even
+  after another verify.
 - "Similar folders" and `hashtrail dirs` say if one of the two folders is only known from an imported list. Before, "all of A is also in B" sounded as if A could go.
 - "Retire this disk…" notices a root with nothing but files that scans skip because of your own patterns. Before, it counted as empty.
 - "Lost files" also mentions what is only left in a recycle bin or a cache if the original is still there, but can't be read anymore. And "Damaged files" says that nobody has verified files

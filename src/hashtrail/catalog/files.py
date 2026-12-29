@@ -3,6 +3,8 @@
 Reminder (see schema.py): a file version is current while `removed_in_scan_id IS NULL`.
 """
 
+import json
+import re
 import sqlite3
 from collections import defaultdict
 from collections.abc import Iterable, Iterator
@@ -184,24 +186,65 @@ def sha256_before_damage(db: sqlite3.Connection, version_id: int) -> bytes:
     """What a file should contain, if a scan has found that its content changed although nobody saved it: its hash before that.
 
     If that never happened, it is the hash of this version. A file can be damaged more than once, and a repaired one has its old
-    content again: what counts is the content from before the first of these changes.
+    content again: what counts is the content from before the first of these changes. In between, it can have been moved.
     """
-    query = """
-        SELECT v.folder_id, v.name, v.mtime_ns, v.inode, v.added_in_scan_id, c.size, c.sha256, s.kind
-        FROM file_version AS v JOIN content AS c ON c.id = v.content_id JOIN scan AS s ON s.id = v.added_in_scan_id
-        WHERE """
-    version = db.execute(query + "v.id = ?", (version_id,)).fetchone()
-    while version["mtime_ns"] is not None:
-        before = db.execute(
-            query + "v.folder_id = ? AND v.name = ? AND v.removed_in_scan_id = ?",
-            (version["folder_id"], version["name"], version["added_in_scan_id"]),
-        ).fetchone()
-        if before is None or (before["mtime_ns"], before["size"]) != (version["mtime_ns"], version["size"]):
-            break  # it was saved, so that is what it should contain
-        if version["kind"] != "verify" and before["inode"] != version["inode"]:
-            break  # an ordinary scan reads such a file because it is another one than before
+    version = db.execute(f"{_VERSION} WHERE v.id = ?", (version_id,)).fetchone()
+    while (before := _version_before(db, version)) is not None:  # each one was found by an earlier scan
         version = before
     return version["sha256"]
+
+
+_VERSION = """
+    SELECT v.id, v.folder_id, v.name, v.content_id, v.mtime_ns, v.inode, v.added_in_scan_id, c.size, c.sha256, s.kind, f.root_id
+    FROM file_version AS v
+    JOIN content AS c ON c.id = v.content_id
+    JOIN scan    AS s ON s.id = v.added_in_scan_id
+    JOIN folder  AS f ON f.id = v.folder_id
+"""
+
+
+def _version_before(db: sqlite3.Connection, version: sqlite3.Row) -> sqlite3.Row | None:
+    """What this file was before, if nobody has saved it since: in the same place, or, if it was new there, somewhere else.
+
+    Then, a file with the same content, date and name (or inode number) is the same one, or the one that it was copied from.
+    """
+    if version["mtime_ns"] is None:
+        return None  # it is from an imported list
+    before = db.execute(
+        f"{_VERSION} WHERE v.folder_id = ? AND v.name = ? AND v.removed_in_scan_id = ?",
+        (version["folder_id"], version["name"], version["added_in_scan_id"]),
+    ).fetchone()
+    if before is not None:
+        if (before["mtime_ns"], before["size"]) != (version["mtime_ns"], version["size"]):
+            return None  # it was saved, so that is what it should contain
+        if version["kind"] != "verify" and before["inode"] != version["inode"]:
+            return None  # an ordinary scan reads such a file because it is another one than before
+        return before
+    same_one = db.execute(
+        f"""
+        {_VERSION}
+        WHERE v.content_id = :content_id AND v.mtime_ns = :mtime_ns AND v.id != :id AND v.added_in_scan_id < :added_in_scan_id
+          AND (v.name = :name OR (v.inode = :inode AND f.root_id = :root_id))
+        ORDER BY v.inode IS :inode DESC, v.added_in_scan_id DESC LIMIT 1
+        """,
+        dict(version),
+    ).fetchone()
+    if same_one is not None or version["kind"] != "verify" or not version["inode"]:
+        return same_one
+    # A verify can find a file in a new place, and find it damaged. Some disks give the number of a deleted file to a new one, so the name has
+    # to be the same, too. (The "+" is for SQLite: search by the number.)
+    return db.execute(
+        f"""
+        {_VERSION}
+        WHERE v.inode = :inode AND +v.mtime_ns = :mtime_ns AND v.name = :name AND f.root_id = :root_id AND c.size = :size
+          AND v.removed_in_scan_id = :added_in_scan_id AND v.content_id != :content_id
+        """,
+        dict(version),
+    ).fetchone()
+
+
+# The script that replaces a damaged file keeps it, e.g. as "a (damaged).jpg" (see analysis/damage.py). Nobody wants to hear of that one again.
+_SET_ASIDE = re.compile(r" \(damaged(?: \d+)?\)(?:\.[^.]*)?$")
 
 
 class DamagedVersion(NamedTuple):
@@ -216,27 +259,46 @@ class DamagedVersion(NamedTuple):
 def damaged_versions(db: sqlite3.Connection) -> list[DamagedVersion]:
     """All files that are damaged, as far as somebody has looked, sorted by their places."""
     # Mostly, there are none, and that is clear at once. A scan that was interrupted by a crash has no counters.
-    may_be_damaged = "SELECT EXISTS (SELECT 1 FROM scan WHERE COALESCE(json_extract(stats, '$.silent_changes'), 1) > 0)"
-    if not db.execute(may_be_damaged).fetchone()[0]:
+    may_have_found_some = "SELECT id, kind = 'verify' FROM scan WHERE COALESCE(json_extract(stats, '$.silent_changes'), 1) > 0"
+    scans = dict(db.execute(may_have_found_some).fetchall())
+    if not scans:
         return []
+    # First the contents that a file had after it was damaged. Wherever they are now, the file can be a damaged one.
     rows = db.execute(
         """
-        SELECT v.id, f.root_id, v.added_in_scan_id, c.sha256
-        FROM file_version AS old  -- first the versions that were replaced: usually, these are few
-        CROSS JOIN file_version AS v ON v.folder_id = old.folder_id AND v.name = old.name AND v.removed_in_scan_id IS NULL
-                                    AND v.added_in_scan_id = old.removed_in_scan_id
-        JOIN scan    AS s ON s.id = v.added_in_scan_id
+        WITH found_new AS MATERIALIZED (  -- by a verify: maybe a file that was moved, and is damaged, see _version_before
+            SELECT v.id, v.content_id, v.inode, v.mtime_ns, v.name, v.added_in_scan_id
+            FROM file_version AS v
+            WHERE v.added_in_scan_id IN (SELECT value FROM json_each(:verifies)) AND v.inode > 0
+        ),
+        damage AS MATERIALIZED (
+            SELECT v.content_id
+            FROM file_version AS old  -- first the versions that were replaced: usually, these are few
+            CROSS JOIN file_version AS v ON v.folder_id = old.folder_id AND v.name = old.name AND v.added_in_scan_id = old.removed_in_scan_id
+            JOIN scan AS s ON s.id = v.added_in_scan_id
+            WHERE old.removed_in_scan_id IS NOT NULL AND old.mtime_ns = v.mtime_ns AND old.content_id != v.content_id
+              AND (s.kind = 'verify' OR old.inode IS v.inode)  -- else, it is another file, see _version_before
+            UNION
+            SELECT v.content_id
+            FROM found_new AS v
+            JOIN file_version AS old ON old.inode = v.inode AND old.mtime_ns = v.mtime_ns AND old.name = v.name
+                                     AND old.removed_in_scan_id = v.added_in_scan_id AND old.content_id != v.content_id
+        )
+        SELECT v.id, v.name, f.root_id, v.added_in_scan_id, c.sha256
+        FROM damage AS d
+        CROSS JOIN file_version AS v ON v.content_id = d.content_id AND v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL
         JOIN folder  AS f ON f.id = v.folder_id
         JOIN root    AS r ON r.id = f.root_id
         JOIN content AS c ON c.id = v.content_id
-        WHERE old.removed_in_scan_id IS NOT NULL AND old.mtime_ns = v.mtime_ns AND old.content_id != v.content_id
-          AND (s.kind = 'verify' OR old.inode IS v.inode)  -- else, it is another file, see sha256_before_damage
         ORDER BY r.name, f.path, v.name
-        """
+        """,
+        {"verifies": json.dumps([scan_id for scan_id, is_verify in scans.items() if is_verify])},
     ).fetchall()
-    intact = {row["id"]: sha256_before_damage(db, row["id"]) for row in rows}
+    intact = {row["id"]: sha256_before_damage(db, row["id"]) for row in rows if not _SET_ASIDE.search(row["name"])}
     return [
-        DamagedVersion(row["id"], row["root_id"], row["added_in_scan_id"], intact[row["id"]]) for row in rows if intact[row["id"]] != row["sha256"]
+        DamagedVersion(row["id"], row["root_id"], row["added_in_scan_id"], intact[row["id"]])
+        for row in rows
+        if intact.get(row["id"], row["sha256"]) != row["sha256"]
     ]
 
 
