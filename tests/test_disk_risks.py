@@ -26,6 +26,7 @@ from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
 from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name, volumes_not_mounted_on, volumes_on
+from hashtrail.timestamps import format_day
 
 from helpers import let_days_pass, scan_tree, sha256, unplug, write_files
 
@@ -277,17 +278,17 @@ def test_disks_that_nobody_has_scanned_for_a_long_time(db, tmp_path, on_disk):
     let_days_pass(db, 800)
     scan_tree(db, tmp_path / "b", "b")
     risks = what_if_disks_die(db)
-    day = (datetime.now(timezone.utc) - timedelta(days=800)).astimezone().date().isoformat()
-    assert {risk.name: risk.last_scan[:10] == day for risk in risks} == {"disk of a": True, "disk of b": False}
+    day = format_day((datetime.now(timezone.utc) - timedelta(days=800)).isoformat())  # the local date. The catalog has UTC, so the day can be another one
+    assert {risk.name: format_day(risk.last_scan) == day for risk in risks} == {"disk of a": True, "disk of b": False}
     assert describe_risks(risks).startswith("Whichever disk breaks")
     assert doubts_about_risks(db, risks) == [
         f"No scan has looked at all of this for a long time: a (last scan {day}). Nobody knows what is new, changed or gone there."
     ]
     # Of the roots on a disk, the one counts whose last scan was the longest time ago. A scan of a part is better than nothing.
     on_disk.update(a="x", b="x")
-    assert [risk.last_scan[:10] for risk in what_if_disks_die(db)] == [day]
+    assert [format_day(risk.last_scan) for risk in what_if_disks_die(db)] == [day]
     db.execute("UPDATE scan SET subtree = 'part' WHERE root_id = (SELECT id FROM root WHERE name = 'a')")
-    assert [risk.last_scan[:10] for risk in what_if_disks_die(db)] == [day]
+    assert [format_day(risk.last_scan) for risk in what_if_disks_die(db)] == [day]
     db.execute("UPDATE scan SET status = 'cancelled' WHERE root_id = (SELECT id FROM root WHERE name = 'a')")
     assert [risk.last_scan for risk in what_if_disks_die(db)] == [None]
 

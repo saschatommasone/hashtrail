@@ -23,6 +23,7 @@ from hashtrail.gui import app, automatic_backups, backups_dialog, main_window  #
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.gui.requests import WHERE, Request  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
+from hashtrail.timestamps import format_day  # noqa: E402
 
 from helpers import scan_tree, write_files  # noqa: E402
 
@@ -280,10 +281,11 @@ def test_problem_is_shown_until_it_is_solved(window, tmp_path, monkeypatch):
     dialog.folder_button.click()
     wait_for_quiet(window)
     (tmp_path / "usb").rename(tmp_path / "somewhere else")
-    backups._change_status(tmp_path / "catalog.db", made_at="2026-01-31T10:00:00+00:00", content="something else")
+    long_ago = "2026-01-31T10:00:00+00:00"
+    backups._change_status(tmp_path / "catalog.db", made_at=long_ago, content="something else")
     window.automatic_backups.look()
     wait_for_quiet(window)
-    assert window.backups_link.text() == "Last backup: 2026-01-31" and window.backups_link.property("tone") == "bad"
+    assert window.backups_link.text() == f"Last backup: {format_day(long_ago)}" and window.backups_link.property("tone") == "bad"
     assert "Is its disk connected?" in dialog.problem.text() and not dialog.problem.isHidden()
     (tmp_path / "somewhere else").rename(tmp_path / "usb")
     window.automatic_backups.look()  # an hour later

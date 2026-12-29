@@ -23,8 +23,11 @@ from hashtrail.gui.pages import logs_page  # noqa: E402
 from hashtrail.gui.pages.logs_page import LogsPage  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 from hashtrail.gui.session import Session  # noqa: E402
+from hashtrail.timestamps import format_day  # noqa: E402
 
 from helpers import scan_tree, write_files  # noqa: E402
+
+WRITTEN_AT = "2026-12-26T14:13:53Z"
 
 
 @pytest.fixture
@@ -51,7 +54,7 @@ def page(qt_app, tmp_path, monkeypatch):
 def write_log(log_file, *entries: dict) -> None:
     with open(log_file, "a", encoding="utf-8") as file:
         for entry in entries:
-            file.write(json.dumps({"level": "info", "timestamp": "2026-12-26T14:13:53Z", **entry}) + "\n")
+            file.write(json.dumps({"level": "info", "timestamp": WRITTEN_AT, **entry}) + "\n")
 
 
 def wait_until(condition, timeout=10.0):
@@ -116,7 +119,7 @@ def test_whole_entry_is_shown_and_leads_to_similar_ones(page, log_file):
     wait_until(lambda: len(shown(page)) == 3)
     assert page.entry_title.text() == logs_page.NO_ENTRY_SELECTED
     page.table.selectRow(2)
-    assert page.entry_title.text().startswith("scan.finished, 2026-12-26")
+    assert page.entry_title.text().startswith(f"scan.finished, {format_day(WRITTEN_AT)}")
     assert "errors     0" in page.entry_text.toPlainText()  # the list leaves it out
 
     menu = {action.text(): action for action in page.table.row_menu(2).actions()}
