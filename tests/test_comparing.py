@@ -252,3 +252,9 @@ def test_command(tmp_path):
     assert "1 of 2 are shown, some of each kind (--limit 0 shows all)" in run("compare", "a", "b", "--limit", "1", exit_code=1)
     for only in "ab":  # z is different, and nowhere in the other folder
         assert [row["path_a"] for row in json.loads(run("compare", "a", "b", "-f", "json", "--only", only, exit_code=1))] == ["z"]
+    # "compare a b && rm -r b" would delete the only copy if both are one folder, reached in two ways.
+    write_files(tmp_path / "a", {"y2": "y2", "z2": "z2"})  # enough files to see that
+    run("scan", str(tmp_path / "a"))
+    (tmp_path / "a").rename(tmp_path / "a again")
+    run("scan", str(tmp_path / "a again"), "--root", "e")
+    assert "both are gone!" in run("compare", "a", "e", exit_code=3)

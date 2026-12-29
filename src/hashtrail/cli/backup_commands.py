@@ -26,7 +26,7 @@ from hashtrail.analysis.retiring import plan_retiring
 from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.scans import resolve_scan_reference
 from hashtrail.catalog.unreadable import hints_for
-from hashtrail.cli.app import BACKUPS, app, catalog_connection
+from hashtrail.cli.app import BACKUPS, EXIT_CODE_NOT_SURE, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
@@ -34,9 +34,6 @@ from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, parse_size, plural
 
-# `covered` ends with 1 if the folder must not be deleted. With this code, everything seems to be fine, but not everything could be
-# looked at, or there are other doubts. It isn't 0, so that "covered X && rm -r X" doesn't rely on old knowledge.
-EXIT_CODE_NOT_SURE = 3
 VERDICT_COLORS = {"good": "green", "neutral": "yellow", "bad": "red"}
 
 

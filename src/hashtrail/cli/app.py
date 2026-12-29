@@ -31,6 +31,10 @@ app = typer.Typer(
     pretty_exceptions_show_locals=False,
 )
 
+# `covered` ends with 1 if the folder must not be deleted. With this code, everything seems to be fine, but not everything could be
+# looked at, or there are other doubts. It isn't 0, so that "covered X && rm -r X" doesn't rely on old knowledge.
+EXIT_CODE_NOT_SURE = 3
+
 GO_BACK = "To go back to the last backup: hashtrail backup --restore last"
 
 # Headings under which --help lists the commands.

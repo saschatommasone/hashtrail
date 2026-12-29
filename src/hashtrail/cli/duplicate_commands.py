@@ -21,7 +21,7 @@ from hashtrail.analysis.similar_folders import find_similar_folders
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
 from hashtrail.catalog.roots import known_names, list_roots, names_without_backups
 from hashtrail.cleanup_script import save_script
-from hashtrail.cli.app import DUPLICATES, app, catalog_connection
+from hashtrail.cli.app import DUPLICATES, EXIT_CODE_NOT_SURE, app, catalog_connection
 from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, WithBackupsOption
 from hashtrail.errors import HashtrailError
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside, say_doubts
@@ -269,7 +269,8 @@ def compare(
 ) -> None:
     """Compare two folders, file by file. They can be on disks that aren't connected.
 
-    Shows what the last scans have found. Exit code 0: both have the same files in the same places. 1: there are differences.
+    Shows what the last scans have found. Exit code 0: both have the same files in the same places. 1: there are differences. 3: they
+    seem to be the same, but there is a reason to doubt that, e.g. because both are probably one and the same folder.
     """
     with catalog_connection(ctx) as db:
         comparison = compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b))
@@ -299,6 +300,8 @@ def compare(
     say_doubts(comparison.doubts, output_format)
     if not comparison.are_same:
         raise typer.Exit(1)
+    if comparison.doubts:
+        raise typer.Exit(EXIT_CODE_NOT_SURE)
 
 
 @app.command(rich_help_panel=DUPLICATES)
