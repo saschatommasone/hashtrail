@@ -3,6 +3,7 @@
 Pure logic without database access, so it is easy to test and to reason about.
 """
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 
 from hashtrail.catalog.files import CatalogFile
@@ -53,12 +54,13 @@ class FolderComparison:
 
 
 def compare_folder(
-    listing: FolderListing, catalog_files: dict[str, CatalogFile], verify: bool = False
+    listing: FolderListing, catalog_files: dict[str, CatalogFile], verify: bool = False, not_readable: Collection[str] = ()
 ) -> FolderComparison:
     """Sort the files of a folder listing into unchanged, to check, and removed.
 
     With `verify`, no file counts as unchanged: every file is checked by its hash. So is one that is only in the cloud, if
-    the user wants to download those: that happens when it is read.
+    the user wants to download those: that happens when it is read. And so are those with the names `not_readable`: the last scan
+    couldn't read them, and only reading them can tell whether that is over.
     """
     result = FolderComparison()
     not_seen_yet = dict(catalog_files)
@@ -69,7 +71,8 @@ def compare_folder(
             continue
         names_seen.add(observed.name)
         previous = not_seen_yet.pop(observed.name, None)
-        if previous is None or verify or observed.is_in_cloud or not looks_unchanged(observed, previous):
+        has_to_be_read = verify or observed.is_in_cloud or observed.name in not_readable
+        if previous is None or has_to_be_read or not looks_unchanged(observed, previous):
             result.to_check.append(FileToCheck(observed, previous))
             continue
         result.unchanged_count += 1

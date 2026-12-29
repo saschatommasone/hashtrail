@@ -30,7 +30,7 @@ class ScanStats:
     errors: int = 0  # files and folders that couldn't be read
     only_in_cloud: int = 0  # files that weren't read, because that would download them (once part of `errors`)
     vanished: int = 0  # files that weren't there anymore when they should be read
-    silent_changes: int = 0  # (only with verify) changed content, same size and modification time
+    silent_changes: int = 0  # changed content, same size and modification time. Mostly, only a verify can find that
 
     def for_log(self) -> dict[str, int]:
         """The counters, as they are logged. There, `errors` has the name of the entries that it counts.

@@ -23,6 +23,9 @@ With `verify`, every file goes on the to-do list. A file whose content changed a
 its size and modification time didn't is a "silent change": nobody saved it, so it may be
 damaged (bit rot, a failing disk), or a program kept the old modification time on purpose.
 
+What a scan couldn't read is tried again by every scan after it, also if it looks unchanged. Otherwise, an ordinary scan would
+forget that a verify couldn't read a file, and it would count as an intact copy again.
+
 Files that are only in the cloud are left alone, because reading them would download them. If the user wants that
 (`download_to`), all of them go on the to-do list, too.
 """
@@ -42,7 +45,14 @@ import structlog
 from hashtrail.catalog import files as catalog_files
 from hashtrail.catalog import scans
 from hashtrail.catalog.roots import Root
-from hashtrail.catalog.unreadable import ONLY_IN_CLOUD, SAME_NAME_REASON, UnreadablePath, is_only_in_cloud, record_unreadable
+from hashtrail.catalog.unreadable import (
+    ONLY_IN_CLOUD,
+    SAME_NAME_REASON,
+    UnreadablePath,
+    is_only_in_cloud,
+    list_unreadable,
+    record_unreadable,
+)
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join, path_inside, put_into
 from hashtrail.scan.compare import FileToCheck, compare_folder
@@ -304,6 +314,12 @@ class SnapshotRecorder:
         self._known_files = KnownFiles(db, root.id)
         self._findings: dict[str, _DiskFindings] = defaultdict(_DiskFindings)  # by FolderListing.disk
         self._files_known_before = catalog_files.count_current_files(db, root.id, subtree)
+        # What the last scan couldn't read (paths as they are in the catalog so far).
+        self._not_readable_before = {
+            problem.path
+            for problem in list_unreadable(db, root.id, subtree)
+            if problem.reason != SAME_NAME_REASON and not is_only_in_cloud(problem.reason)
+        }
         self._visited_folders: set[str] = set()
         self._unreadable_paths: set[str] = set()  # files, and folders whose content is unknown
         self._to_do: deque[_FileToStore] = deque()
@@ -372,7 +388,8 @@ class SnapshotRecorder:
         known_path = path_inside(self._former_folder, listing.path)  # None: the root didn't reach that far
         folder_id = None if known_path is None else catalog_files.find_folder_id(self._db, self._root.id, known_path)
         known_files = {} if folder_id is None else catalog_files.current_files_in_folder(self._db, folder_id)
-        comparison = compare_folder(listing, known_files, verify=self._verify)
+        not_readable = [name for name in known_files if join(known_path or "", name) in self._not_readable_before] if self._not_readable_before else ()
+        comparison = compare_folder(listing, known_files, self._verify, not_readable)
 
         self.stats.unchanged += comparison.unchanged_count
         findings = self._findings[listing.disk]
@@ -625,7 +642,7 @@ class SnapshotRecorder:
         """Store what we learned about a file, now that its hash is known."""
         observed, previous = item.check.observed, item.check.previous
         content_id = catalog_files.get_or_create_content_id(self._db, sha256, observed.size)
-        if self._verify or observed.is_in_cloud:
+        if self._verify or observed.is_in_cloud or item.check.is_still_there:  # the last one: it couldn't be read before
             expected_sha256 = item.expected_sha256
             if item.check.looks_unchanged and previous.sha256 != sha256:
                 # A file that was damaged before and has its old content again was repaired, and not damaged once more.

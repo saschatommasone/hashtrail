@@ -52,6 +52,8 @@
   it to delete them. Scripts that you have saved before don't know that: save them again, or run them with `--delete`.
 - Ctrl-C ends the scripts of hashtrail at once while they ask something. Before, a Mac first waited for Enter.
 - If a network disk doesn't answer anymore while a file is read, pressing Ctrl-C twice ends a scan right away. Before, it had to be pressed a third time.
+- **A file that can't be read anymore doesn't count as a copy.** That was only true until the next ordinary scan: it doesn't read unchanged files, so it forgot
+  what a verify had found out. After that, "Can I delete a folder?" could be green because of a copy that nobody can read. Now every scan tries these files again.
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else. The
   same goes for `hashtrail compare`, which lists 200.
 

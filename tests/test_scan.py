@@ -431,6 +431,29 @@ def test_unreadable_files_are_reported_until_they_can_be_read(db, tree):
     assert list_unreadable(db, root.id) == []
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_file_that_a_verify_could_not_read_is_not_forgotten_by_the_next_scan(db, tree):
+    """An ordinary scan doesn't read unchanged files. So it took the file for a good one again, and it counted as a copy of others."""
+    scan_tree(db, tree)
+    root = require_root(db, "test")
+    (tree / "a.txt").chmod(0)  # stands for a disk that can't read this file anymore
+    assert scan_tree(db, tree).unreadable == ()  # an ordinary scan can't notice that
+    assert scan_tree(db, tree, verify=True).no_longer_readable == 1
+    for _ in range(2):
+        result = scan_tree(db, tree)
+        assert [problem.path for problem in result.unreadable] == [problem.path for problem in list_unreadable(db, root.id)] == ["a.txt"]
+        assert result.no_longer_readable == 0 and result.stats.files_hashed == 0  # that is no news, and nothing else is read
+    # The paths change if the root is extended to the folder above.
+    result = scan_tree(db, tree.parent, allow_relocation=True)
+    assert [problem.path for problem in result.unreadable] == [problem.path for problem in list_unreadable(db, root.id)] == ["tree/a.txt"]
+
+    (tree / "a.txt").chmod(0o644)
+    result = scan_tree(db, tree.parent)
+    assert (result.stats.files_hashed, result.stats.unchanged, result.silent_changes) == (1, 3, ())
+    assert list_unreadable(db, root.id) == []
+    assert scan_tree(db, tree.parent).stats.files_hashed == 0
+
+
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")
 def test_scan_of_an_unreadable_folder_fails(db, tree):
     # E.g. macOS doesn't let the app read the folder: "0 files" would be misleading.

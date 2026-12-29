@@ -56,8 +56,8 @@ that.
   remove [many duplicates at once](cleaning-up.md#many-files-at-once), it writes a script that you look through and run yourself. That compares each file
   with the copy that stays, byte by byte, right before it moves it to the Trash.
 - It makes [backups](catalog-and-logs.md#backups) of its own catalog and log, once a day.
-- A folder or file that can't be read is not counted as deleted. It is remembered, and shown by `hashtrail roots --unreadable`. If macOS protects a
-  folder, see [What macOS asks](installation.md#what-macos-asks).
+- A folder or file that can't be read is not counted as deleted. It is remembered, and shown by `hashtrail roots --unreadable`. It doesn't count as a copy of
+  anything, and every scan tries it again. If macOS protects a folder, see [What macOS asks](installation.md#what-macos-asks).
 - If more than 10% of the files (and at least 100) are missing, or if not a single file is left, a scan stops before it changes anything, because that
   usually means a disk isn't connected. The window asks what to do; on the command line, confirm with `--allow-mass-removal`. Moved files don't count as
   missing. ([Automatic scans](window.md#automatic-scans) are stricter.) In a new place (`--moved`), at least half of the files must be there. Otherwise

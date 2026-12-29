@@ -94,6 +94,33 @@ def test_repaired_file_is_not_damaged_once_more(db, tmp_path, verify):
     assert change.old_sha256 == sha256("good") and [file.intact_sha256 for file in find_damaged_files(db).files] == [sha256("good")]
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_file_that_can_be_read_again_but_is_damaged(db, tmp_path):
+    """A disk that is failing first says that it can't read a file, and later returns something else. Then an ordinary scan notices it."""
+    scan(db, tmp_path, usb={"a": "good", "b": "b"}, nas={"a": "good"})
+    (tmp_path / "usb/a").chmod(0)
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    (tmp_path / "usb/a").chmod(0o644)
+    damage(tmp_path / "usb/a", "bad!")
+    [change] = scan_tree(db, tmp_path / "usb", "usb").silent_changes
+    assert (change.path, change.old_sha256) == ("a", sha256("good"))
+    [file] = find_damaged_files(db).files
+    assert (file.location.label, file.copies, file.intact_sha256) == ("usb:a", "nas:a", sha256("good"))
+
+
+def test_another_file_in_the_place_of_a_file_is_not_damaged(db, tmp_path):
+    """It has the same size and date, but another inode number. An ordinary scan reads it because of that."""
+    scan(db, tmp_path, usb={"a": "good", "b": "b"})
+    write_files(tmp_path / "usb", {"new": "else"})
+    (tmp_path / "usb/new").rename(tmp_path / "usb/a")
+    result = scan_tree(db, tmp_path / "usb", "usb")
+    assert result.stats.modified == 1 and result.silent_changes == () and not find_damaged_files(db).files
+    damage(tmp_path / "usb/a", "bad!")
+    [change] = scan_tree(db, tmp_path / "usb", "usb", verify=True).silent_changes
+    [file] = find_damaged_files(db).files
+    assert change.old_sha256 == file.intact_sha256 == sha256("else")  # and not what was in the file before that one
+
+
 def test_file_that_is_damaged_twice_still_knows_its_first_content(db, tmp_path):
     scan(db, tmp_path, usb={"a": "good"}, nas={"a": "good"})
     for content in ("bad1", "bad2"):

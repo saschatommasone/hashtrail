@@ -1,8 +1,9 @@
 """Which files are damaged, as far as somebody has looked, and where is an intact copy of them?
 
 Only a verify notices damage: the content of a file has changed, but its size and modification time haven't, so nobody has
-saved it. (Or a program has kept the old time on purpose.) The catalog keeps the version from before that, and with it the hash
-of what the file should contain. So a damaged file can still be found long after the verify, until it is repaired or saved.
+saved it. (Or a program has kept the old time on purpose.) An ordinary scan only notices it in a file that couldn't be read before.
+The catalog keeps the version from before that, and with it the hash of what the file should contain. So a damaged file can still
+be found long after the verify, until it is repaired or saved.
 
 hashtrail doesn't repair anything. It writes a script (see repair_script.py), which keeps the damaged file under another name.
 """
@@ -43,7 +44,7 @@ class DamagedFile:
 
     location: Location
     size: int | None
-    found_at: str  # when the verify began that has found it
+    found_at: str  # when the scan began that has found it, mostly a verify
     sha256: bytes  # what it contains now
     intact_sha256: bytes  # what it should contain
     copies: str  # where the intact content is, in words: "usb:a.jpg, ...", or "none"
@@ -90,13 +91,15 @@ def find_damaged_files(
     rows = db.execute(
         """
         SELECT v.id, f.root_id, f.path AS folder, v.name, v.mtime_ns, v.inode, c.size, c.sha256, s.started_at
-        FROM scan AS s
-        JOIN file_version AS v   ON v.added_in_scan_id = s.id AND v.removed_in_scan_id IS NULL
-        JOIN folder       AS f   ON f.id = v.folder_id
-        JOIN root         AS r   ON r.id = f.root_id
-        JOIN content      AS c   ON c.id = v.content_id
-        JOIN file_version AS old ON old.folder_id = v.folder_id AND old.name = v.name AND old.removed_in_scan_id = s.id
-        WHERE s.kind = 'verify' AND old.mtime_ns = v.mtime_ns AND old.content_id != v.content_id
+        FROM file_version AS old  -- first the versions that were replaced: usually, these are few
+        CROSS JOIN file_version AS v ON v.folder_id = old.folder_id AND v.name = old.name AND v.removed_in_scan_id IS NULL
+                                    AND v.added_in_scan_id = old.removed_in_scan_id
+        JOIN scan    AS s ON s.id = v.added_in_scan_id
+        JOIN folder  AS f ON f.id = v.folder_id
+        JOIN root    AS r ON r.id = f.root_id
+        JOIN content AS c ON c.id = v.content_id
+        WHERE old.removed_in_scan_id IS NOT NULL AND old.mtime_ns = v.mtime_ns AND old.content_id != v.content_id
+          AND (s.kind = 'verify' OR old.inode IS v.inode)  -- else, it is another file, see sha256_before_damage
         ORDER BY r.name, f.path, v.name
         """
     ).fetchall()

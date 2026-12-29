@@ -312,7 +312,8 @@ def test_copy_that_could_not_be_read_anymore_is_no_copy(db, tmp_path):
     laptop = require_root(db, "laptop")
     assert check_coverage(db, laptop, "").is_covered
 
-    # The files are still there, with the same size and time. But a verify finds that they are unreadable.
+    # The files are still there, with the same size and time. But a verify finds that they are unreadable. (An ordinary scan after
+    # that doesn't change anything: see test_scan.py.)
     (tmp_path / "backup/a.jpg").chmod(0)
     (tmp_path / "backup/sub").chmod(0)
     try:
