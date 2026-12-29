@@ -477,6 +477,13 @@ def test_file_that_cannot_be_read_is_not_forgotten_when_it_is_moved(db, tmp_path
     scan_tree(db, tmp_path / "disk", "disk", verify=True)
     (tmp_path / "disk/old/d.txt").rename(tmp_path / "disk/new/d.txt")
     assert [problem.path for problem in scan_tree(db, tmp_path / "disk/new", "disk").unreadable] == ["new/d.txt"]
+    # Or if it was a good one before, and only the scan of that part has found out that it can't be read in its new place.
+    set_mtime(tmp_path / "disk/new/c.txt", FIXED_MTIME + 54321)
+    scan_tree(db, tmp_path / "disk", "disk", allow_mass_removal=True)
+    (tmp_path / "disk/new/c.txt").chmod(0)
+    (tmp_path / "disk/new/c.txt").rename(tmp_path / "disk/renamed/c.txt")
+    assert "renamed/c.txt" in [problem.path for problem in scan_tree(db, tmp_path / "disk/renamed", "disk", verify=True).unreadable]
+    assert "renamed/c.txt" in [problem.path for problem in scan_tree(db, tmp_path / "disk", "disk", allow_mass_removal=True).unreadable]
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every folder")

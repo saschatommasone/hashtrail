@@ -454,9 +454,10 @@ class SnapshotRecorder:
         for index, known_file in known_files.items():
             place = places[index]
             self._explained_version_ids.update(name.version_id for name in known_file.other_names)
-            # Verifying means reading every file, also moved ones. And only reading a file downloads it. If it couldn't be read before, it probably
-            # still can't, and nobody would notice that in its new place.
-            was_not_readable = any(name.path in self._not_readable_before for name in known_file.other_names)
+            # Verifying means reading every file, also moved ones. And only reading a file downloads it. If it couldn't be read before, there or
+            # here, it probably still can't, and nobody would notice that.
+            places_so_far = {to_check[place].path, *(name.path for name in known_file.other_names)}
+            was_not_readable = not places_so_far.isdisjoint(self._not_readable_before)
             has_to_be_read = self._verify or was_not_readable or to_check[place].check.observed.is_in_cloud
             what_for = "expected_sha256" if has_to_be_read else "known_sha256"
             to_check[place] = replace(
