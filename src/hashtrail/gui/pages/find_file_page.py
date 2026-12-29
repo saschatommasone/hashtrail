@@ -155,7 +155,7 @@ class FilePlacesTab(QWidget):
             return
 
         def work(db, report_progress, should_stop) -> tuple[list[Sighting], list[str]]:  # in the background: hashing takes a while
-            sightings = sightings_of_content(db, resolve_content_hash(db, what, should_stop), should_stop)
+            sightings = sightings_of_content(db, resolve_content_hash(db, what, should_stop), should_stop, read_again=True)
             return sightings, doubts_about_sightings(db, sightings)
 
         self._show_places([])

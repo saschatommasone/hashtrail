@@ -100,7 +100,7 @@ def where(
     """
     with catalog_connection(ctx) as db:
         sha256 = resolve_content_hash(db, what)
-        sightings = sightings_of_content(db, sha256)
+        sightings = sightings_of_content(db, sha256, read_again=True)
         doubts = doubts_about_sightings(db, sightings)
 
     rows = [

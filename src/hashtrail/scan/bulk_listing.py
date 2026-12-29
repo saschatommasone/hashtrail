@@ -18,15 +18,16 @@ _BUFFER_SIZE = 256 * 1024
 
 # What to ask for (from sys/attr.h). The answers come in this order, except for the error, which comes first.
 _RETURNED_ATTRIBUTES, _ERROR = 0x80000000, 0x20000000
-_NAME, _DEVICE, _KIND, _MODIFIED, _FLAGS, _FILE_ID = 0x1, 0x2, 0x8, 0x400, 0x40000, 0x2000000
+_NAME, _DEVICE, _KIND, _MODIFIED, _TOUCHED, _FLAGS, _FILE_ID = 0x1, 0x2, 0x8, 0x400, 0x800, 0x40000, 0x2000000
 _LINKS, _SIZE = 0x1, 0x200
-_FOR_ALL = _NAME | _DEVICE | _KIND | _MODIFIED | _FLAGS | _FILE_ID
+_FOR_ALL = _NAME | _DEVICE | _KIND | _MODIFIED | _FLAGS | _FILE_ID  # and _TOUCHED, but not every disk has to know that
 _FOR_FILES = _LINKS | _SIZE
 _FILL_GAPS = 0x8  # FSOPT_PACK_INVAL: also leave room for what the disk doesn't know, so that everything has its place
 
 _HEADER = struct.Struct("=IIIIIII")  # length of the entry, five sets of attributes that it has, error number
 _POSITION_OF_NAME = struct.Struct("=iI")
-_DETAILS = struct.Struct("=iIqqIQIq")  # device, kind, seconds and nanoseconds of the date, flags, file id, links, size
+# device, kind, seconds and nanoseconds of the date, the same for when the file was touched, flags, file id, links, size
+_DETAILS = struct.Struct("=iIqqqqIQIq")
 _REGULAR_FILE, _FOLDER, _LINK = 1, 2, 5  # kinds, from sys/vnode.h
 
 
@@ -59,6 +60,7 @@ class Entry(NamedTuple):
     st_mtime_ns: int
     st_nlink: int
     st_flags: int
+    st_ctime_ns: int = 0  # when anything about the file was changed, also its name or a tag; 0 if the disk doesn't know that
 
 
 def list_at_once(folder: str) -> list[Entry]:
@@ -66,7 +68,7 @@ def list_at_once(folder: str) -> list[Entry]:
     if sys.platform != "darwin":
         raise NotPossible("only a Mac can do that")
     system = ctypes.CDLL(None, use_errno=True)
-    question = _Question(5, 0, _RETURNED_ATTRIBUTES | _ERROR | _FOR_ALL, 0, 0, _FOR_FILES, 0)
+    question = _Question(5, 0, _RETURNED_ATTRIBUTES | _ERROR | _FOR_ALL | _TOUCHED, 0, 0, _FOR_FILES, 0)
     buffer = ctypes.create_string_buffer(_BUFFER_SIZE)
     entries: list[Entry] = []
     descriptor = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
@@ -89,10 +91,13 @@ def _read_answer(answer: bytes, count: int) -> list[Entry]:
         place = start + _HEADER.size
         offset, name_length = _POSITION_OF_NAME.unpack_from(answer, place)
         name = os.fsdecode(answer[place + offset : place + offset + name_length - 1])  # without the zero at its end
-        device, kind, seconds, nanoseconds, flags, file_id, links, size = _DETAILS.unpack_from(answer, place + _POSITION_OF_NAME.size)
+        device, kind, seconds, nanoseconds, touched_seconds, touched_nanoseconds, flags, file_id, links, size = _DETAILS.unpack_from(
+            answer, place + _POSITION_OF_NAME.size
+        )
         if not error and (for_all & _FOR_ALL != _FOR_ALL or (kind == _REGULAR_FILE and for_files & _FOR_FILES != _FOR_FILES)):
             raise NotPossible("something is missing in the answer")
         moment = seconds * 10**9 + nanoseconds
-        entries.append(Entry(name, kind == _FOLDER, kind == _REGULAR_FILE, error, device, file_id, size, moment, links, flags))
+        touched = touched_seconds * 10**9 + touched_nanoseconds if for_all & _TOUCHED else 0
+        entries.append(Entry(name, kind == _FOLDER, kind == _REGULAR_FILE, error, device, file_id, size, moment, links, flags, touched))
         start += length
     return entries

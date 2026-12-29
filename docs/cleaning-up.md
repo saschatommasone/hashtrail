@@ -29,6 +29,7 @@ folders only know what the last scans have found. For each place, the answer say
 - "the same file": it is one of the others, only reached in another way, e.g. through a link. So it is no copy.
 - "there at the last scan": its disk isn't connected, or it is on another machine.
 - "gone or changed" since the last scan, or "can't be read".
+- "there, but maybe changed": it was touched since hashtrail has read it, and is too big to read it now.
 - "there, but in a recycle bin or the like": it can be gone tomorrow.
 - "only in the cloud", and not on this Mac.
 - "in a manifest": only an imported list says so.
@@ -146,7 +147,7 @@ folder that you check, the answer is "Don't delete …: the catalog of hashtrail
 
 Because folders get deleted because of the answer, the check of a folder is careful. A copy is a file with the same SHA-256 hash outside of
 the folder, that a scan has seen on a disk. If its disk is connected, it must still be there right now, and not have been changed or
-replaced. These are *not* copies, and the answer says why:
+replaced. If it was touched since hashtrail has read it, it is read once more. These are *not* copies, and the answer says why:
 
 - Files that are gone or were changed since the last scan, or whose root was deleted.
 - Files that the last scan couldn't read anymore, e.g. because the disk is failing.
@@ -269,7 +270,10 @@ can't be read anymore. The number of damaged files is also on the page "Roots", 
 
 - **Changes inside a file that keep its size and modification time.** A normal scan trusts these two, like rsync and most backup tools. It
   usually notices if a file was replaced by another one (as programs do that write a new file and give it the old name), because that has
-  another inode number. Only `--verify` reads every file.
+  another inode number. Only `--verify` reads every file. A few programs change a file like that, above all VeraCrypt: the container of an encrypted disk keeps its
+  date, unless you change that in the settings. So its copy on the NAS can be a year old, and nobody notices. "Can I delete a folder?" and "Where else is
+  this file?" do: disks remember when a file was touched, and if that was after hashtrail had read it, it is read once more. If that would be more than 1 GB, the
+  answer isn't green, and says what to verify.
 - **Damage since a file was read.** See above.
 - **Anything but the content of files.** Names, dates, permissions, Finder tags and comments, and the resource forks of very old Mac files
   are not compared. Two files with the same content are copies, even if only one of them has your tags. (Only if a file seems to be empty, because everything in it is in

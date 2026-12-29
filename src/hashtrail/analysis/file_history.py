@@ -8,7 +8,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 
 from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_same_folders
-from hashtrail.analysis.disk_check import Copy, DiskCheck
+from hashtrail.analysis.disk_check import CHANGED_WITH_OLD_DATE, TOO_BIG, Copy, DiskCheck, LastReads, TouchedFiles, details_of
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import is_connected, is_gone, list_roots
@@ -39,6 +39,7 @@ class FileVersion:
 # Is a content still in a place where the catalog has seen it?
 THERE = "there"  # it was seen there just now
 IN_BIN = "there, but in a recycle bin or the like"  # or in a snapshot or a cache: it can be gone tomorrow
+MAYBE_CHANGED = "there, but maybe changed"  # it was touched since hashtrail has read it, and is too big to read it now, see TouchedFiles
 SAME_FILE = "the same file"  # as in another one of these places, only reached in another way, e.g. through a link: no copy
 LAST_SEEN = "there at the last scan"  # its disk isn't connected, or it is on another machine
 IN_MANIFEST = "in a manifest"  # no scan has ever seen it there, only an imported list says so
@@ -92,16 +93,17 @@ def versions_of_file(db: sqlite3.Connection, root_id: int, path: str) -> list[Fi
 
 @about_one_moment
 def sightings_of_content(
-    db: sqlite3.Connection, sha256: bytes, should_stop: Callable[[], bool] = lambda: False
+    db: sqlite3.Connection, sha256: bytes, should_stop: Callable[[], bool] = lambda: False, read_again: bool = False
 ) -> list[Sighting]:
     """Every place where the content is now or was before: the current places first.
 
     As people delete files because of the answer, the places are looked at right now, if their disks are
     connected. `should_stop` is asked for each place; if it returns True, ScanCancelled is raised.
+    With `read_again`, files that were touched since hashtrail has read them are read once more.
     """
     rows = db.execute(
         """
-        SELECT v.id, f.root_id, f.path AS folder, v.name, c.size, v.mtime_ns, v.inode,
+        SELECT v.id, f.root_id, f.path AS folder, v.name, c.size, v.mtime_ns, v.inode, v.added_in_scan_id,
                added.started_at AS added_at, removed.started_at AS removed_at
         FROM content AS c
         JOIN file_version AS v     ON v.content_id = c.id
@@ -114,7 +116,7 @@ def sightings_of_content(
         """,
         (sha256,),
     ).fetchall()
-    places = PlacesNow(db)
+    places, touched, last_reads = PlacesNow(db), TouchedFiles(should_stop), LastReads(db)
     sightings = []
     for row in rows:
         if should_stop():
@@ -123,6 +125,12 @@ def sightings_of_content(
         location = Location(root.name, root.path, join(row["folder"], row["name"]), row["mtime_ns"] is None)
         copy = Copy(row["id"], root, location, row["size"], row["mtime_ns"], row["inode"], row["added_at"])
         state = places.state_of(copy) if row["removed_at"] is None else GONE
+        if state == THERE and read_again:
+            place = places.place_of(location)
+            details = details_of(place)
+            if details and touched.is_touched(details.st_ctime_ns, last_reads.of(root.id, row["folder"], row["added_in_scan_id"])):
+                problem = touched.problem_with(place, details.st_size, sha256, location)
+                state = {"": THERE, TOO_BIG: MAYBE_CHANGED, CHANGED_WITH_OLD_DATE: CHANGED}.get(problem, UNREADABLE)
         if state == THERE and can_be_gone_tomorrow(location.disk_path.parent.as_posix()):
             state = IN_BIN
         note = (root.note or "") if state == LAST_SEEN else ""
@@ -148,7 +156,7 @@ class PlacesNow:
         self._gone = {root.id for root in self.roots.values() if is_gone(root)}
         self._unreadable_ids = unreadable_version_ids(db)
         self._disk = DiskCheck(db, checked_folder=None)
-        self.find_same_files = self._disk.find_same_places
+        self.find_same_files, self.place_of = self._disk.find_same_places, self._disk.place_of
 
     def state_of(self, file: Copy) -> str:
         if file.mtime_ns is None:
@@ -177,6 +185,7 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
         f"{counts[state]:,} of them {remark}"
         for state, remark in (
             (IN_BIN, "in a recycle bin, a snapshot or a cache"),
+            (MAYBE_CHANGED, "maybe changed since it was read, although the date is the same"),
             (LAST_SEEN, "only according to the last scan"),
             (IN_MANIFEST, "only according to an imported manifest"),
             (IN_CLOUD, "only in the cloud"),
@@ -200,7 +209,7 @@ def describe_copies(db: sqlite3.Connection, sha256: bytes) -> str:
     for sighting in sightings_of_content(db, sha256):
         if sighting.state == THERE:
             copies.append(sighting.location.label)
-        elif sighting.state in (IN_BIN, LAST_SEEN, IN_MANIFEST, IN_CLOUD):
+        elif sighting.state in (IN_BIN, MAYBE_CHANGED, LAST_SEEN, IN_MANIFEST, IN_CLOUD):
             copies.append(f"{sighting.location.label} ({sighting.state})")
     return ", ".join(copies) or "none"
 

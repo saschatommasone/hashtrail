@@ -9,19 +9,30 @@ import os
 import sqlite3
 import stat
 import sys
+import time
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.roots import Root
+from hashtrail.catalog.scans import CompleteScan, complete_scans, last_scan_of
 from hashtrail.catalog.sql import to_sqlite_integer
+from hashtrail.catalog.unreadable import NOT_FOUND
 from hashtrail.mounted_disks import are_different_disks
 from hashtrail.paths import catalog_name, join
 from hashtrail.remote.helper import InodeNumbers
+from hashtrail.scan.hashing import read_and_hash
 from hashtrail.scan.known_files import FEW_FILES
+from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.walker import SF_DATALESS
+from hashtrail.timestamps import to_nanoseconds
+from hashtrail.units import format_size, plural
+
+CHANGED_WITH_OLD_DATE = "it has another content now, although its size and date are the same"
+TOO_BIG = "it is too big to read it once more"
 
 
 @dataclass(frozen=True)
@@ -35,6 +46,7 @@ class Copy:
     mtime_ns: int | None  # None: only known from an imported manifest
     inode: int | None
     found_at: str  # when a scan has found it there
+    scan_id: int = 0  # which one
 
 
 class InodeCheck:
@@ -124,12 +136,19 @@ class DiskCheck:
 
     def problem_with(self, copy: Copy) -> str:
         """Why a copy can't be relied on. Empty if it can."""
+        return self.look_at(copy)[0]
+
+    def look_at(self, copy: Copy) -> tuple[str, os.stat_result | None]:
+        """The same, and what the disk says about the copy. (On a network disk, asking twice would take twice as long.)"""
+        details = details_of(self.place_of(copy.location))
+        return self._problem_with(copy, details), details
+
+    def _problem_with(self, copy: Copy, details: os.stat_result | None) -> str:
         place = self.place_of(copy.location)
         root_folder = self._real_folder(copy.root.path)
         folder = root_folder / place.parent.relative_to(copy.root.path)
         if self._real_folder(folder) != folder:
             return self.GONE_OR_CHANGED  # a folder above it was replaced with a symbolic link
-        details = details_of(place)
         if details is None or not stat.S_ISREG(details.st_mode):  # a symbolic link may lead right into the checked folder
             return self.GONE_OR_CHANGED
         if getattr(details, "st_flags", 0) & SF_DATALESS:
@@ -253,6 +272,70 @@ class DiskCheck:
                 folder != folder.parent and self._is_in_checked_folder(folder.parent)
             )
         return self._lies_in_checked_folder[folder]
+
+
+class TouchedFiles:
+    """Files that were touched after hashtrail has read them, although their size and date are the same: are they still the same files?
+
+    Every disk notes when anything about a file was changed. Mostly, somebody has only opened, renamed or tagged it. But a few programs
+    change a file and give it back its old date, above all for the container of an encrypted disk. No scan notices that, and what
+    was a copy isn't one anymore. So such files are read once more, as long as that doesn't take too long.
+    """
+
+    MOST_BYTES = 10**9  # in all: some seconds, or a minute on a network disk
+
+    def __init__(self, should_stop: Callable[[], bool] = lambda: False):
+        self._should_stop, self._bytes_left = should_stop, self.MOST_BYTES
+        self._now = time.time_ns() + 60 * 10**9
+        self.not_read: dict[str, tuple[int, int, str]] = {}  # root -> how many files were too big to read them, their size, and an example
+
+    def is_touched(self, touched_ns: int, last_read: str) -> bool:
+        """`last_read` is when the scan began that has read the file, in whole seconds. If the clock of a disk is wrong, it says nothing."""
+        return to_nanoseconds(datetime.fromisoformat(last_read)) + 10**9 < touched_ns < self._now
+
+    def problem_with(self, place: Path, size: int, sha256: bytes, location: Location) -> str:
+        """Read a file. "" if it still has this hash. TOO_BIG if that would take too long: then it is noted in `not_read`."""
+        if size > self._bytes_left:
+            count, total, example = self.not_read.get(location.root_name, (0, 0, location.label))
+            self.not_read[location.root_name] = count + 1, total + size, example
+            return TOO_BIG
+        self._bytes_left -= size
+
+        def stop_if_wanted(byte_count: int) -> None:
+            if self._should_stop():
+                raise ScanCancelled("The check was cancelled.")
+
+        outcome = read_and_hash(place, stop_if_wanted)
+        if outcome.sha256 is None:
+            return outcome.error or NOT_FOUND
+        return "" if outcome.sha256 == sha256 else CHANGED_WITH_OLD_DATE
+
+    def describe(self) -> list[str]:
+        """One sentence for each root with files that nobody has read again."""
+        return [
+            f"{plural(count, 'file')} ({format_size(size)}) of {root_name} {'was' if count == 1 else 'were'} touched after hashtrail had read "
+            f"{'it' if count == 1 else 'them'}, although the date is the same, e.g. {example}. Maybe somebody has only renamed, opened or tagged "
+            f"{'it' if count == 1 else 'them'}. But a few programs change a file and keep its date, e.g. the container of an encrypted disk. To be "
+            f"sure, verify {root_name}, then check again."
+            for root_name, (count, size, example) in self.not_read.items()
+        ]
+
+
+class LastReads:
+    """When hashtrail has read a file the last time, as far as that is certain."""
+
+    def __init__(self, db: sqlite3.Connection):
+        self._db = db
+        self._started: dict[int, str] = {}  # scan -> when it began
+        self._verifies: dict[int, list[CompleteScan]] = {}  # root -> its verifies
+
+    def of(self, root_id: int, folder: str, scan_id: int) -> str:
+        """`scan_id` is the scan that has found the file (in `folder`). A verify after that has read it once more."""
+        if root_id not in self._verifies:
+            self._started |= dict(self._db.execute("SELECT id, started_at FROM scan WHERE root_id = ?", (root_id,)).fetchall())
+            self._verifies[root_id] = [scan for scan in complete_scans(self._db, root_id) if scan.is_verify]
+        last_verify = last_scan_of(folder, self._verifies[root_id])
+        return max(self._started[scan_id], last_verify.started_at if last_verify else "")
 
 
 def has_only_resource_fork(place: Path) -> bool:

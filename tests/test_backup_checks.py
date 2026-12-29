@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from hashtrail.analysis import coverage
+from hashtrail.analysis import coverage, disk_check
 from hashtrail.analysis.backup_checks import (
     CHANGED,
     DAMAGED,
@@ -21,6 +21,7 @@ from hashtrail.analysis.backup_checks import (
 from hashtrail.analysis.blind_spots import doubts_about_backups, doubts_about_losses
 from hashtrail.analysis.cleanup import plan_cleanup
 from hashtrail.analysis.coverage import check_coverage, check_outside_folder
+from hashtrail.analysis.disk_check import TouchedFiles
 from hashtrail.analysis.file_history import IN_BIN, THERE, sightings_of_content
 from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.backups import back_up
@@ -31,10 +32,12 @@ from hashtrail.catalog.scans import list_scans
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
 from hashtrail.scan.excludes import FOLDERS_THAT_DO_NOT_LAST, ExcludeRules
+from hashtrail.scan.hashing import HashOutcome, read_and_hash
 
 from helpers import (
     FIXED_MTIME,
     copy_folder,
+    let_days_pass,
     move_to_cloud,
     scan_tree,
     set_mtime,
@@ -194,6 +197,85 @@ def test_single_files_in_a_named_root_that_are_probably_no_copies(db, tmp_path):
     scan_tree(db, tmp_path / "nas", "nas")
     report = check_coverage(db, laptop, "", ["nas"], look_at_disks=False)
     assert report.remarks[0].startswith("1 file in nas is probably the same one, reached in another way, and no copy.") and report.tone == "neutral"
+
+
+@pytest.fixture
+def files_read(monkeypatch) -> list[str]:
+    """The names of the files that a check reads once more."""
+    names: list[str] = []
+    monkeypatch.setattr(disk_check, "read_and_hash", lambda path, on_chunk: names.append(path.name) or read_and_hash(path, on_chunk))
+    return names
+
+
+def test_file_that_was_changed_but_has_its_old_date(db, tmp_path, files_read):
+    """The container of an encrypted disk, for example: some programs give it back its date. No scan notices that it has changed, so an old copy
+    of it still seemed to be a copy."""
+    scan(db, tmp_path, "usb", {"old/secret": "container 1", "old/a.txt": "a"})
+    scan(db, tmp_path, "nas", {"secret": "container 1", "a.txt": "a"})
+    let_days_pass(db, 2)
+    usb, nas = require_root(db, "usb"), require_root(db, "nas")
+    damage(tmp_path / "usb/old/secret", "container 2")
+    os.chmod(tmp_path / "usb/old/a.txt", 0o600)
+    os.chmod(tmp_path / "nas/a.txt", 0o600)
+    report = check_coverage(db, usb, "old")
+    assert (report.tone, report.changed_since_scan) == ("bad", ["old/secret"])
+    assert "Don't delete usb:old yet" in report.verdict and sorted(files_read) == ["a.txt", "a.txt", "secret", "secret"]
+    # The other way round: it is the copy that was changed.
+    report = check_coverage(db, nas, "")
+    assert labels(report.uncovered) == ["nas:secret"] and "the copy is gone or has changed since the last scan" in report.uncovered[0].note
+    outside = tmp_path / "card"
+    write_files(outside, {"secret": "container 1"})
+    assert check_outside_folder(db, read_outside_folder(db, outside.resolve()), ["usb"]).tone == "bad"
+    # After a verify, all is known again.
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    scan_tree(db, tmp_path / "nas", "nas", verify=True)
+    files_read.clear()
+    assert labels(check_coverage(db, usb, "old").uncovered) == ["usb:old/secret"] and files_read == []
+
+
+def test_files_that_were_only_touched_are_still_copies(db, tmp_path, monkeypatch, files_read):
+    names = {f"{number}.jpg": f"photo {number}" for number in range(5)}
+    scan(db, tmp_path, "usb", names)
+    scan(db, tmp_path, "nas", names)
+    let_days_pass(db, 2)
+    usb = require_root(db, "usb")
+    for name in ("1.jpg", "3.jpg"):
+        os.chmod(tmp_path / "usb" / name, 0o600)  # that is noted as well as a new content
+    os.chmod(tmp_path / "nas/4.jpg", 0o600)
+    # All files were made after "the last scans" here. On a disk whose clock is wrong, they can even seem to be made tomorrow.
+    assert check_coverage(db, usb, "").tone == "good" and len(files_read) == 10
+    monkeypatch.setattr(TouchedFiles, "MOST_BYTES", 25)  # photos with 7 bytes
+    files_read.clear()
+    report = check_coverage(db, usb, "")
+    assert len(files_read) == 3 and report.is_covered and report.tone == "neutral" and report.verdict.startswith("According to the last scans")
+    here, there = report.maybe_changed
+    assert here.startswith("2 files (14 B) of usb were touched after hashtrail had read them, although the date is the same, e.g. usb:3.jpg.")
+    assert there.startswith("5 files (35 B) of nas were touched") and report.remarks[1:3] == [here, there]
+    for name in ("usb", "nas"):
+        scan_tree(db, tmp_path / name, name, verify=True)
+    files_read.clear()
+    assert check_coverage(db, usb, "").tone == "good" and files_read == []
+
+
+def test_touched_file_that_cannot_be_read_anymore(db, tmp_path, monkeypatch):
+    scan(db, tmp_path, "usb", {"a": "a", "b": "b"})
+    scan(db, tmp_path, "nas", {"a": "a", "b": "b"})
+    let_days_pass(db, 2)
+    monkeypatch.setattr(
+        disk_check, "read_and_hash", lambda path, on_chunk: HashOutcome(error="Input/output error") if path.name == "a" else read_and_hash(path, on_chunk)
+    )
+    report = check_coverage(db, require_root(db, "usb"), "")
+    assert [(problem.path, problem.reason) for problem in report.unreadable] == [("a", "Input/output error")]
+    assert labels(report.uncovered) == ["usb:a"] and "the copy can't be read (Input/output error): nas:a" in report.uncovered[0].note
+
+
+def test_date_in_the_future_says_nothing(db, tmp_path, files_read, monkeypatch):
+    """The clock of a NAS can be wrong. Then everything on it would seem to be touched, for years."""
+    scan(db, tmp_path, "usb", {"a": "a"})
+    scan(db, tmp_path, "nas", {"a": "a"})
+    let_days_pass(db, 2)
+    monkeypatch.setattr(disk_check.time, "time_ns", lambda: (FIXED_MTIME - 10**6) * 10**9)
+    assert check_coverage(db, require_root(db, "usb"), "").tone == "good" and files_read == []
 
 
 def test_copies_are_looked_up_on_the_disk(db, tmp_path):

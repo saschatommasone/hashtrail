@@ -23,6 +23,8 @@ folders because of this answer, so it is careful:
   and a copy only counts if it is still there, with the same size, modification time and inode.
   It must not lie in the folder itself, reached in another way: when a folder is moved to
   another disk, a symbolic link is often left in its old place.
+- Files that were touched after hashtrail has read them are read once more, in the folder and among the copies, because a few
+  programs change a file and keep its date. If there are too many of them, the answer isn't good.
 - One file that the catalog has under two names isn't its own copy. That happens if it was
   moved, and the scan that found its new name was stopped before it noted that the old one is gone.
 """
@@ -35,9 +37,19 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
+from pathlib import Path
 
 from hashtrail.analysis.blind_spots import skipped_patterns
-from hashtrail.analysis.disk_check import Copy, DiskCheck, InodeCheck, has_only_resource_fork
+from hashtrail.analysis.disk_check import (
+    CHANGED_WITH_OLD_DATE,
+    TOO_BIG,
+    Copy,
+    DiskCheck,
+    InodeCheck,
+    LastReads,
+    TouchedFiles,
+    has_only_resource_fork,
+)
 from hashtrail.analysis.locations import FileInfo, Location
 from hashtrail.analysis.outside import OutsideFolder
 from hashtrail.catalog.database import about_one_moment, catalog_file
@@ -92,6 +104,8 @@ class CoverageReport:
     copy_places: list[CopyPlace] = field(default_factory=list)  # where the copies are, most first
     # Of these, roots that can't be looked at right now, and hold the files in the same places.
     maybe_same_disk: list[str] = field(default_factory=list)
+    # Files that may have another content now, although their date is the same, and that were too big to read them: a sentence for each root.
+    maybe_changed: list[str] = field(default_factory=list)
     # Copies that are probably none, but count, because the user has named their root: how many, and why (one sentence for each reason).
     doubtful_count: int = 0
     only_because_named: list[str] = field(default_factory=list)
@@ -131,7 +145,8 @@ class CoverageReport:
     @property
     def was_checked_completely(self) -> bool:
         """True if the folder and all copies were looked at just now, not only in the catalog, and are certainly copies."""
-        return self.checked_now and all(place.checked_now for place in self.copy_places) and not self.only_because_named
+        was_seen = self.checked_now and all(place.checked_now for place in self.copy_places)
+        return was_seen and not self.only_because_named and not self.maybe_changed
 
     @property
     def tone(self) -> str:
@@ -190,7 +205,7 @@ class CoverageReport:
     @property
     def doubts(self) -> list[str]:
         """What nobody can say, or only the user."""
-        remarks = []
+        remarks = list(self.maybe_changed)
         not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now and not place.is_imported]
         if not_seen_now and not self.catalog_only:
             remarks.append(
@@ -284,10 +299,11 @@ def check_coverage(
         )
     if look_at_disks and is_gone(root):
         raise HashtrailError(f"{root.path} doesn't exist anymore. Scan {root.name} again to update the catalog.")
+    touched = TouchedFiles(should_stop)
     if look_at_disks and is_connected(root):
-        _compare_with_disk(db, root, folder, files_by_folder, report, should_stop)
+        _compare_with_disk(db, root, folder, files_by_folder, report, touched, should_stop)
 
-    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, without_roots=without_roots)
+    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots)
     _find_copies(report, files_by_folder, lambda path: Location(root.name, root.path, path), copy_finder, should_stop)
     return report
 
@@ -306,7 +322,7 @@ def check_outside_folder(
     )
     files_by_folder = outside.files_with_contents(db)
     contents = {file.content_id for files in files_by_folder.values() for file in files.values()}
-    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, contents=contents)
+    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=TouchedFiles(should_stop), contents=contents)
     _find_copies(report, files_by_folder, outside.place, copy_finder, should_stop)
     return report
 
@@ -340,6 +356,7 @@ def _find_copies(
     report.copy_places = [copy_finder.describe_place(copies) for copies in copies_by_place.values()]
     report.copy_places.sort(key=lambda place: -place.file_count)
     report.maybe_same_disk = sorted(copy_finder.maybe_same_disk)
+    report.maybe_changed = copy_finder.touched.describe()
     report.doubtful_count, report.only_because_named = copy_finder.doubtful_count, copy_finder.describe_doubtful_copies()
 
 
@@ -365,6 +382,7 @@ def _compare_with_disk(
     folder: str,
     files_by_folder: dict[str, dict[str, CatalogFile]],
     report: CoverageReport,
+    touched: TouchedFiles,
     should_stop: StopCheck,
 ) -> None:
     """Note in the report what is in the folder right now that the catalog doesn't know."""
@@ -376,9 +394,11 @@ def _compare_with_disk(
     report.unreadable = []
 
     inodes = InodeCheck(db)
+    last_reads = LastReads(db)
+    to_read: list[tuple[int, Path, CatalogFile, str]] = []  # files that were touched
     rules = ExcludeRules.from_text(root.excludes)
     without_own_patterns = ExcludeRules(use_defaults=rules.use_defaults)
-    for listing in walk_folders(top, folder, without_own_patterns, skip_files=own_files(db)):
+    for listing in walk_folders(top, folder, without_own_patterns, skip_files=own_files(db), with_touched=True):
         if should_stop():
             raise ScanCancelled("The check was cancelled.")
         if listing.error is not None:
@@ -386,7 +406,8 @@ def _compare_with_disk(
             continue
         for name, reason in listing.unreadable.items():
             report.unreadable.append(UnreadablePath(join(listing.path, name), reason))
-        comparison = compare_folder(listing, files_by_folder.get(listing.path, {}))
+        known_files = files_by_folder.get(listing.path, {})
+        comparison = compare_folder(listing, known_files)
         for name in comparison.name_clashes:
             report.unreadable.append(UnreadablePath(join(listing.path, name), SAME_NAME_REASON))
         replaced = [check for check in comparison.new_details if check.has_new_inode]
@@ -400,6 +421,17 @@ def _compare_with_disk(
                 report.skipped.append(path)
             else:
                 report.changed_since_scan.append(path)
+        doubtful = {check.observed.name for check in comparison.to_check + replaced}
+        for file in listing.files:
+            known = known_files.get(file.name) if file.size and file.name not in doubtful else None
+            if known is not None and touched.is_touched(file.touched_ns, last_reads.of(root.id, listing.path, known.added_in_scan_id)):
+                to_read.append((file.size, Path(file.disk_path), known, join(listing.path, file.name)))
+    for size, place, known, path in sorted(to_read, key=lambda it: it[0]):  # the small ones first, so that few are left
+        problem = touched.problem_with(place, size, known.sha256, Location(root.name, root.path, path))
+        if problem == CHANGED_WITH_OLD_DATE:
+            report.changed_since_scan.append(path)
+        elif problem and problem != TOO_BIG:  # that is noted already
+            report.unreadable.append(UnreadablePath(path, problem))
 
 
 ONLY_RESOURCE_FORK = "it seems to be empty, but its data is in the resource fork, as in old files of a Mac, and hashtrail doesn't read that"
@@ -421,11 +453,12 @@ class _CopyFinder:
         folder: str,
         copy_roots: Sequence[str],
         look_at_disks: bool,
+        touched: TouchedFiles,
         contents: Collection[int] | None = None,
         without_roots: Collection[str] = (),
     ):
         """`contents`: what is in the folder, if it isn't in the catalog."""
-        self._db = db
+        self._db, self.touched, self._last_reads = db, touched, LastReads(db)
         self._root = root
         self._only_named_roots = bool(copy_roots)
         roots = [other for other in [require_root(db, name) for name in copy_roots] or list_roots(db) if other.name not in without_roots]
@@ -530,12 +563,25 @@ class _CopyFinder:
         problem = self._problem_in_catalog(file, copy)
         doubt = doubt or self._doubt_in_catalog(file, where, copy)
         if not problem and (self._only_named_roots or not doubt) and copy.root.name in self._connected:
-            problem = self._disk.problem_with(copy)
+            problem = self._look_at_copy(file, copy)
             if not problem and not doubt and self._disk.is_same_file_elsewhere(where, copy.location):
                 doubt = _SAME_FILE
         if not self._only_named_roots:
             problem, doubt = problem or doubt, ""
         return f"{problem}: {copy.location.label}" if problem else "", doubt
+
+    def _look_at_copy(self, file: CatalogFile, copy: Copy) -> str:
+        """What is wrong with a copy on the disk right now."""
+        problem, details = self._disk.look_at(copy)
+        if problem or details is None or copy.mtime_ns is None:
+            return problem
+        last_read = self._last_reads.of(copy.root.id, split(copy.location.path)[0], copy.scan_id)
+        if not self.touched.is_touched(details.st_ctime_ns, last_read):
+            return ""
+        problem = self.touched.problem_with(self._disk.place_of(copy.location), details.st_size, file.sha256, copy.location)
+        if problem in ("", TOO_BIG):  # the second one is noted already
+            return ""
+        return DiskCheck.GONE_OR_CHANGED if problem == CHANGED_WITH_OLD_DATE else f"the copy can't be read ({problem})"
 
     def _problem_in_catalog(self, file: CatalogFile, copy: Copy) -> str:
         if copy.root.name in self._gone:
@@ -602,7 +648,7 @@ class _CopyFinder:
             f"""
             WITH content_in_folder AS ({content_in_folder})
             SELECT copy.id, copy.content_id, f.root_id, f.path AS folder, copy.name, c.size, copy.mtime_ns, copy.inode,
-                   found.started_at AS found_at
+                   found.id AS scan_id, found.started_at AS found_at
             FROM content_in_folder
             JOIN file_version AS copy  ON copy.content_id = content_in_folder.content_id
             JOIN folder       AS f     ON f.id = copy.folder_id
@@ -619,7 +665,7 @@ class _CopyFinder:
         for row in rows:
             copy_root = roots_by_id[row["root_id"]]
             where = Location(copy_root.name, copy_root.path, join(row["folder"], row["name"]))
-            copy = Copy(row["id"], copy_root, where, row["size"], row["mtime_ns"], row["inode"], row["found_at"])
+            copy = Copy(row["id"], copy_root, where, row["size"], row["mtime_ns"], row["inode"], row["found_at"], row["scan_id"])
             copies[row["content_id"]].append(copy)
         return copies
 

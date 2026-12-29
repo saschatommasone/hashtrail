@@ -25,6 +25,7 @@ class CatalogFile:
     mtime_ns: int | None
     inode: int | None
     links: int | None  # number of names (hard links) of the file on disk
+    added_in_scan_id: int = 0  # the scan that has read it, mostly
 
 
 # --- folders -----------------------------------------------------------------------------
@@ -50,7 +51,7 @@ def current_files_in_folder(db: sqlite3.Connection, folder_id: int) -> dict[str,
     """The current files directly in a folder, by name."""
     rows = db.execute(
         """
-        SELECT v.id, v.name, v.content_id, c.sha256, c.size, v.mtime_ns, v.inode, v.links
+        SELECT v.id, v.name, v.content_id, c.sha256, c.size, v.mtime_ns, v.inode, v.links, v.added_in_scan_id
         FROM file_version AS v
         JOIN content AS c ON c.id = v.content_id
         WHERE v.folder_id = ? AND v.removed_in_scan_id IS NULL
@@ -66,7 +67,7 @@ def current_files_by_folder(
     """{folder path: {name: file}} for `folder` and all folders below it that have files."""
     rows = db.execute(
         f"""
-        SELECT f.path AS folder, v.id, v.name, v.content_id, c.sha256, c.size, v.mtime_ns, v.inode, v.links
+        SELECT f.path AS folder, v.id, v.name, v.content_id, c.sha256, c.size, v.mtime_ns, v.inode, v.links, v.added_in_scan_id
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id
         JOIN content AS c ON c.id = v.content_id
@@ -91,6 +92,7 @@ def _catalog_file(row: sqlite3.Row) -> CatalogFile:
         mtime_ns=row["mtime_ns"],
         inode=row["inode"],
         links=row["links"],
+        added_in_scan_id=row["added_in_scan_id"],
     )
 
 
