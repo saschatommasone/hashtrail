@@ -201,8 +201,9 @@ An old disk shall go, or it is broken already? Select it there, and click "Retir
 
 1. **Copy what is only there:** hashtrail checks every root on it, and copies in the other roots on the same disk don't count: they go, too. "Copy these first…"
    makes [a script](#when-a-few-files-have-to-be-copied-first). Run it, and scan the folder with the copies.
-   hashtrail also looks for folders and volumes on the disk that were never scanned, and names them: nobody knows whether they are anywhere else. If the disk isn't
-   connected, or is another machine, it can't do that. Then look yourself.
+   hashtrail also looks for folders and volumes on the disk that were never scanned, and names them: nobody knows whether they are anywhere else. The same goes for
+   volumes that aren't mounted right now, e.g. an encrypted one or a partition of Linux. If the disk isn't connected, or is another machine, it can't do that. Then
+   look yourself. If hashtrail's own catalog or its backups are on the disk, it says so, too.
 2. **When all roots are fine,** erase the disk, or put it away. hashtrail doesn't do that.
 3. **Remove its roots from the catalog.** Otherwise, hashtrail would go on counting its files as copies "according to the last scans". The history is kept in a
    copy of the catalog.

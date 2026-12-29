@@ -5,7 +5,8 @@ What is still missing elsewhere can be copied first (copying.py). After that, th
 hashtrail would say for years that a disk isn't connected, and count its files as copies "according to the last scans".
 
 The catalog only knows the folders that were scanned, but the whole disk shall go. So this also looks for other folders on it, and for
-other volumes on the same disk. If it isn't connected, or is another machine, nobody can do that, and the answer says so.
+other volumes on the same disk. If it isn't connected, or is another machine, nobody can do that, and the answer says so. The same goes
+for volumes that aren't mounted. And hashtrail's own catalog can be on it, too.
 """
 
 import os
@@ -22,7 +23,7 @@ from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.roots import Root, is_connected
 from hashtrail.catalog.scans import complete_scans
 from hashtrail.catalog.unreadable import list_unreadable
-from hashtrail.mounted_disks import disk_behind, volumes_on
+from hashtrail.mounted_disks import disk_behind, volumes_not_mounted_on, volumes_on
 from hashtrail.scan.excludes import ExcludeRules, own_files
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
@@ -75,14 +76,16 @@ class RetirePlan:
     never_scanned: tuple[str, ...] = ()  # files, folders and volumes on it that aren't in any root
     was_looked_at: bool = True  # False: it isn't connected, or is another machine, so there can be more that was never scanned
     is_this_computer: bool = False
+    not_mounted: tuple[str, ...] = ()  # other volumes on it that nobody can look at right now
+    catalog: Path | None = None  # hashtrail's own catalog, if that is on it
 
     @property
     def tone(self) -> str:
         """As in CoverageReport: the worst one of its roots."""
         tones = {root.tone for root in self.roots}
-        if "bad" in tones or self.has_backups or self.never_scanned or self.is_this_computer:
+        if "bad" in tones or self.has_backups or self.catalog or self.never_scanned or self.is_this_computer:
             return "bad"
-        return "neutral" if "neutral" in tones or not self.was_looked_at else "good"
+        return "neutral" if "neutral" in tones or self.not_mounted or not self.was_looked_at else "good"
 
     @property
     def can_go(self) -> bool:
@@ -100,6 +103,8 @@ class RetirePlan:
             return f"{self.disk_name} can't go yet: {plural(len(self.never_scanned), 'file or folder', 'files or folders')} on it {'was' if len(self.never_scanned) == 1 else 'were'} never scanned."
         if any(root.tone == "bad" for root in self.roots):
             return f"{self.disk_name} can't go yet: nothing can be said about some of its files."
+        if self.catalog:
+            return f"{self.disk_name} can't go yet: hashtrail's own catalog is on it, with the whole history."
         if self.has_backups:
             return f"{self.disk_name} can't go yet: the backups of hashtrail's catalog are on it. Choose another folder for them first."
         if self.tone == "neutral":
@@ -108,17 +113,31 @@ class RetirePlan:
 
     @property
     def remarks(self) -> list[str]:
-        """What the answers about its roots are based on."""
+        """What the answers about its roots are based on. What matters most comes first."""
         remarks = []
+        if self.catalog:
+            remarks.append(
+                f"The catalog is {self.catalog}. Quit hashtrail, copy its folder to another disk, and open the catalog there: “Open other catalog…”, "
+                "or --catalog on the command line."
+            )
+        if self.not_mounted:
+            is_there, not_mounted, them = "are other volumes", "aren't", "them"
+            if len(self.not_mounted) == 1:
+                is_there, not_mounted, them = "is another volume", "isn't", "it"
+            remarks.append(
+                f"There {is_there} on this disk that {not_mounted} mounted, so nobody knows what is in {them}: {', '.join(self.not_mounted)}. "
+                f"Look at {them} yourself before you erase the disk."
+            )
         if self.never_scanned:
             some = ", ".join(self.never_scanned[:5]) + (", …" if len(self.never_scanned) > 5 else "")
             remarks.append(f"Never scanned: {some}. Nobody knows whether that is anywhere else. Scan it, or delete it if you are sure that you don't need it.")
         elif not self.was_looked_at:
             remarks.append(f"Only the scanned folders on {self.disk_name} are known. If there are others, look at them yourself.")
-        remarks += [f"{root.name}: {remark}" for root in self.roots if root.report for remark in root.report.remarks]
         if self.has_backups and not self.verdict.count("backups"):
             remarks.append("The backups of hashtrail's catalog are on this disk, too. Choose another folder for them.")
-        return remarks
+        reports = [(root.name, root.report) for root in self.roots if root.report]
+        remarks += [f"{name}: {doubt}" for name, report in reports for doubt in report.doubts]
+        return remarks + [f"{name}: {fact}" for name, report in reports for fact in report.facts]
 
 
 @about_one_moment
@@ -128,14 +147,19 @@ def plan_retiring(db: sqlite3.Connection, disk_name: str, should_stop: Callable[
     disk, roots = disks[number_of(disks, disk_name)]
     names = [root.name for root in roots]
     checked = [_check(db, root, names, should_stop) for root in roots]
-    folder = read_status(catalog_file(db)).folder
+    catalog = path_as_on_disk(catalog_file(db))
+    folder = read_status(catalog).folder
     has_backups = folder is not None and disk_behind(Path(folder), is_there=False).key == disk.key
+    has_catalog = not disk.is_this_computer and disk_behind(catalog, is_there=True).key == disk.key
     here = [root.path for root in roots if not root.is_remote and is_connected(root)]
     was_looked_at = bool(here) and len(here) == len(roots) and not disk.is_machine
     never_scanned: list[str] = []
     if here and not disk.is_this_computer:
         never_scanned = sorted(_find_never_scanned(volumes_on(disk) or here, here, own_files(db)))
-    return RetirePlan(disk.name, tuple(checked), has_backups, tuple(never_scanned), was_looked_at, disk.is_this_computer)
+    not_mounted = () if disk.is_this_computer else tuple(volumes_not_mounted_on(disk))
+    return RetirePlan(
+        disk.name, tuple(checked), has_backups, tuple(never_scanned), was_looked_at, disk.is_this_computer, not_mounted, catalog if has_catalog else None
+    )
 
 
 def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: Callable[[], bool]) -> RootToRetire:

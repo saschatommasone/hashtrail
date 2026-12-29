@@ -11,6 +11,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from hashtrail.remote.helper import PLACES_OF_DISKS
+from hashtrail.units import format_size
 
 NETWORK_FILE_SYSTEMS = {
     "smbfs", "cifs", "smb2", "smb3", "nfs", "nfs4", "afpfs", "webdav", "davfs", "ftp", "9p",
@@ -31,6 +32,19 @@ SECONDS_TO_REMEMBER = 1.0
 _LINUX_LIST = Path("/proc/self/mounts")
 _MOUNT_LINE = re.compile(r"(?P<source>.+?) on (?P<place>/.*) \((?P<kind>[^,)]+).*\)")  # as the `mount` command of a Mac prints it
 _LINUX_DEVICES = Path("/sys/class/block")
+_LINUX_DETAILS = Path("/run/udev/data")
+
+# What systems put on a disk for themselves. Nobody misses that.
+_PARTITIONS_OF_SYSTEMS = {
+    "EFI", "Apple_APFS", "Apple_Boot", "Apple_APFS_ISC", "Apple_APFS_Recovery", "Apple_partition_map", "Apple_Free", "Apple_KernelCoreDump",
+    "Microsoft Reserved", "Bios Boot Partition", "Linux Swap",
+}  # fmt: skip  # (the volumes in a partition Apple_APFS are listed on their own)
+_VOLUMES_OF_SYSTEMS = {"EFI", "Preboot", "Recovery", "VM", "Update", "xART", "Hardware", "iSCPreboot"}
+_PARTITION_TYPES_OF_SYSTEMS = {
+    "c12a7328-f81f-11d2-ba4b-00a0c93ec93b", "0xef",  # EFI
+    "e3c9e316-0b5c-4db8-817d-f92df00215ae",  # reserved by Windows
+    "21686148-6449-6e6f-744e-656564454649",  # for the BIOS
+}  # fmt: skip
 _PLACES_WITH_USERS = ("/media", "/run/media")  # /media/USER/DISK
 
 
@@ -127,6 +141,49 @@ def volumes_on(disk: DiskBehind) -> list[Path]:
     return sorted(place for place in places if disk_behind(place, is_there=False).key == disk.key)
 
 
+def volumes_not_mounted_on(disk: DiskBehind) -> list[str]:
+    """What else is on a disk, but can't be looked at right now: name and size of each volume. Not those that systems make for themselves.
+
+    A volume isn't mounted e.g. if it is encrypted, if somebody has ejected only this one, or if it belongs to another system.
+    """
+    if not disk.key.startswith("disk:"):
+        return []
+    name = disk.key.removeprefix("disk:")
+    return _not_mounted_on_mac(name) if sys.platform == "darwin" else _not_mounted_on_linux(name)
+
+
+def _not_mounted_on_mac(disk: str) -> list[str]:
+    containers, found = _physical_disks_of_containers(), []
+    for one in _all_disks_of_a_mac():
+        identifier = one.get("DeviceIdentifier", "")
+        if containers.get(identifier, identifier) != disk:
+            continue
+        for part in (*(one.get("Partitions") or ()), *(one.get("APFSVolumes") or ())):
+            kind, name = part.get("Content", ""), part.get("VolumeName", "")
+            if part.get("MountPoint") or kind in _PARTITIONS_OF_SYSTEMS or name in _VOLUMES_OF_SYSTEMS:
+                continue
+            found.append(f"{name or kind or part.get('DeviceIdentifier', '?')} ({format_size(part.get('CapacityInUse', part.get('Size', 0)))})")
+    return found
+
+
+def _not_mounted_on_linux(disk: str) -> list[str]:
+    mounted = {os.path.basename(os.path.realpath(source)) for source, _, _ in _mounts() if source.startswith("/dev/")}
+    found = []
+    for part in sorted(place.parent for place in (_LINUX_DEVICES / disk).glob("*/partition")):
+        try:
+            is_in_use = part.name in mounted or any((part / "holders").iterdir())  # encrypted, or a part of LVM or RAID
+            details = (_LINUX_DETAILS / f"b{(part / 'dev').read_text().strip()}").read_text(errors="replace")
+            size = int((part / "size").read_text()) * 512
+        except (OSError, ValueError):
+            continue
+        facts = dict(line.removeprefix("E:").partition("=")[::2] for line in details.splitlines() if line.startswith("E:"))
+        kind = facts.get("ID_FS_TYPE", "")
+        if is_in_use or kind == "swap" or facts.get("ID_PART_ENTRY_TYPE", "").lower() in _PARTITION_TYPES_OF_SYSTEMS:
+            continue
+        found.append(f"{facts.get('ID_FS_LABEL') or kind or part.name} ({format_size(size)})")
+    return found
+
+
 def machine_name(address: str) -> str:
     """The name of the machine in the address of a share, or in ssh://USER@HOST:PORT. One machine can have several names, though."""
     if "//" in address:
@@ -199,19 +256,23 @@ def _ask_hdiutil(minute: int) -> dict[str, Path]:
 
 def _physical_disks_of_containers() -> dict[str, str]:
     """On a Mac, the volumes of APFS are on a disk that only seems to exist, e.g. "disk3". Which real one is it on?"""
+    stores = {disk["DeviceIdentifier"]: disk.get("APFSPhysicalStores") for disk in _all_disks_of_a_mac()}
+    return {name: re.sub(r"s\d+$", "", store[0]["DeviceIdentifier"]) for name, store in stores.items() if store}
+
+
+def _all_disks_of_a_mac() -> list[dict]:
+    """What `diskutil` says about each disk: its partitions and volumes, also those that aren't mounted."""
     return _ask_diskutil(int(time.monotonic() // 60))
 
 
 @lru_cache(maxsize=1)
-def _ask_diskutil(minute: int) -> dict[str, str]:
+def _ask_diskutil(minute: int) -> list[dict]:
     """`minute`: the answer is remembered for a minute."""
     try:
         output = subprocess.run(["diskutil", "list", "-plist"], capture_output=True, timeout=10, check=True).stdout
-        disks = plistlib.loads(output)["AllDisksAndPartitions"]
-        stores = {disk["DeviceIdentifier"]: disk.get("APFSPhysicalStores") for disk in disks}
-        return {name: re.sub(r"s\d+$", "", store[0]["DeviceIdentifier"]) for name, store in stores.items() if store}
+        return [disk for disk in plistlib.loads(output)["AllDisksAndPartitions"] if "DeviceIdentifier" in disk]
     except (OSError, subprocess.SubprocessError, plistlib.InvalidFileException, KeyError, ValueError):
-        return {}
+        return []
 
 
 def _disk_of(folder: Path) -> tuple[str, str]:

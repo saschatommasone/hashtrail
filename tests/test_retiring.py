@@ -3,6 +3,7 @@
 import json
 import random
 import subprocess
+from contextlib import closing
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ from hashtrail.analysis import disk_risks, retiring
 from hashtrail.analysis.copying import plan_copying
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.analysis.retiring import plan_retiring
+from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import forget_root, require_root
 from hashtrail.cli import app
 from hashtrail.copy_script import save_script
@@ -144,9 +146,45 @@ def test_backups_of_the_catalog_on_the_disk(db, tmp_path, on_disk, monkeypatch):
     (tmp_path / "for backups").mkdir()
     backups.choose_folder(db, tmp_path / "for backups")
     assert plan_retiring(db, "disk of usb").can_go
-    monkeypatch.setattr(retiring, "disk_behind", lambda folder, is_there: DiskBehind("disk of usb", "usb"))
+    monkeypatch.setattr(retiring, "disk_behind", lambda folder, is_there: DiskBehind("disk of usb" if "for backups" in str(folder) else "x", "usb"))
     plan = plan_retiring(db, "disk of usb")
     assert not plan.can_go and "the backups of hashtrail's catalog are on it" in plan.verdict
+
+
+@pytest.mark.parametrize("place", [".hashtrail/catalog.db", "catalog.db", "photos/catalog.db"])
+def test_catalog_itself_on_the_disk(tmp_path, on_disk, monkeypatch, place):
+    """Scans skip the files of hashtrail. So nothing noticed them, and the answer was "everything on it is also on other disks"."""
+    on_disk["photos"] = "usb"
+    disk = tmp_path / "disks/usb"
+    with closing(open_catalog(disk / place)) as db:
+        write_files(tmp_path, {"disks/usb/photos/a": "a", "nas/a": "a"})
+        scan_tree(db, disk / "photos", "photos")
+        scan_tree(db, tmp_path / "nas", "nas")
+        monkeypatch.setattr(retiring, "volumes_on", lambda which: [disk])
+        assert plan_retiring(db, "usb").can_go == (place != "photos/catalog.db")  # as long as nobody looks where the catalog is
+        monkeypatch.setattr(retiring, "disk_behind", lambda folder, is_there: DiskBehind("usb" if folder.is_relative_to(disk.resolve()) else "x", "usb"))
+        plan = plan_retiring(db, "usb")
+        assert (plan.tone, plan.can_go) == ("bad", False) and str((disk / place).resolve()) in plan.remarks[0]
+
+
+def test_volumes_that_are_not_mounted(db, tmp_path, on_disk, monkeypatch):
+    """E.g. an encrypted one, or a partition of Linux. "Everything on it is also on other disks" isn't true then."""
+    scan(db, tmp_path, usb={"a": "a"}, nas={"a": "a"})
+    assert plan_retiring(db, "disk of usb").tone == "good"
+    monkeypatch.setattr(retiring, "volumes_not_mounted_on", lambda disk: ["locked (300 MB)", "Linux Filesystem (500 GB)"])
+    plan = plan_retiring(db, "disk of usb")
+    assert (plan.tone, plan.can_go) == ("neutral", True) and plan.verdict.startswith("According to the last scans")
+    assert plan.remarks[0].startswith("There are other volumes on this disk that aren't mounted") and "locked (300 MB), Linux" in plan.remarks[0]
+
+
+def test_what_matters_most_is_said_first(db, tmp_path, on_disk):
+    """With many roots on a disk, there are many remarks. Most of them only say where the copies are."""
+    names = [f"root {number}" for number in range(9)]
+    on_disk.update(dict.fromkeys(names, "old"))
+    scan(db, tmp_path, nas={"a": "a"}, **{name: {"a": "a"} for name in names})
+    write_files(tmp_path / "root 8", {"new": "new"})
+    plan = plan_retiring(db, "old")
+    assert plan.remarks[0].startswith("root 8: 1 file new or changed since the last scan") and len(plan.remarks) == 10
 
 
 @pytest.mark.parametrize("seed", range(20))

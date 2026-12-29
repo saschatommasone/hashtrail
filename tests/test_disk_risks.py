@@ -16,7 +16,7 @@ from hashtrail.analysis.disk_risks import describe_risks, doubts_about_risks, fi
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 from hashtrail.importing.manifest import import_manifests
-from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name, volumes_on
+from hashtrail.mounted_disks import DiskBehind, disk_behind, machine_name, volumes_not_mounted_on, volumes_on
 
 from helpers import scan_tree, sha256, unplug, write_files
 
@@ -92,6 +92,60 @@ def test_volumes_on_one_disk(mounts):
     assert volumes_on(disk_behind(Path("/Volumes/music"), True)) == [Path(f"/Volumes/{name}") for name in ("image on the nas", "music", "photos")]
 
 
+def test_volumes_that_are_not_mounted_on_a_mac(monkeypatch):
+    """As `diskutil list -plist` describes them. Only those with a "MountPoint" can be looked at."""
+    monkeypatch.setattr(mounted_disks.sys, "platform", "darwin")
+    disks = [
+        {
+            "DeviceIdentifier": "disk4",
+            "Content": "GUID_partition_scheme",
+            "Partitions": [
+                {"Content": "EFI", "DeviceIdentifier": "disk4s1", "Size": 209715200, "VolumeName": "EFI"},
+                {"Content": "Microsoft Basic Data", "DeviceIdentifier": "disk4s2", "Size": 10**9, "VolumeName": "DATA", "MountPoint": "/Volumes/DATA"},
+                {"Content": "Apple_APFS", "DeviceIdentifier": "disk4s3", "Size": 10**9},
+                {"Content": "Linux Filesystem", "DeviceIdentifier": "disk4s4", "Size": 5 * 10**11},
+                {"Content": "Microsoft Basic Data", "DeviceIdentifier": "disk4s5", "Size": 2 * 10**9, "VolumeName": "ejected"},
+            ],
+        },
+        {
+            "DeviceIdentifier": "disk5",
+            "APFSPhysicalStores": [{"DeviceIdentifier": "disk4s3"}],
+            "APFSVolumes": [
+                {"DeviceIdentifier": "disk5s1", "Size": 10**9, "CapacityInUse": 3 * 10**8, "VolumeName": "locked"},
+                {"DeviceIdentifier": "disk5s2", "Size": 10**9, "CapacityInUse": 10**8, "VolumeName": "open", "MountPoint": "/Volumes/open"},
+                {"DeviceIdentifier": "disk5s3", "Size": 10**9, "CapacityInUse": 10**8, "VolumeName": "Preboot"},
+            ],
+            "Partitions": [],
+        },
+        {"DeviceIdentifier": "disk6", "Content": "GUID_partition_scheme", "Partitions": [{"DeviceIdentifier": "disk6s1", "Size": 1, "VolumeName": "of another disk"}]},
+    ]
+    monkeypatch.setattr(mounted_disks, "_all_disks_of_a_mac", lambda: disks)
+    assert volumes_not_mounted_on(DiskBehind("disk:disk4", "x")) == ["Linux Filesystem (500.0 GB)", "ejected (2.0 GB)", "locked (300.0 MB)"]
+    assert volumes_not_mounted_on(DiskBehind("machine:nas", "nas")) == volumes_not_mounted_on(DiskBehind("volume:/Volumes/old", "old")) == []
+
+
+def test_volumes_that_are_not_mounted_on_linux(tmp_path, monkeypatch):
+    monkeypatch.setattr(mounted_disks.sys, "platform", "linux")
+    monkeypatch.setattr(mounted_disks, "_LINUX_DEVICES", tmp_path / "block")
+    monkeypatch.setattr(mounted_disks, "_LINUX_DETAILS", tmp_path / "udev")
+    monkeypatch.setattr(mounted_disks, "_mounts", lambda: [("/dev/sdb2", "/media/me/DATA", "exfat"), ("//nas/photos", "/mnt/nas", "cifs")])
+    parts = {
+        "sdb1": "E:ID_FS_TYPE=vfat\nE:ID_PART_ENTRY_TYPE=C12A7328-F81F-11D2-BA4B-00A0C93EC93B\n",
+        "sdb2": "E:ID_FS_TYPE=exfat\nE:ID_FS_LABEL=DATA\n",
+        "sdb3": "E:ID_FS_TYPE=ext4\nE:ID_FS_LABEL=old home\n",
+        "sdb4": "E:ID_FS_TYPE=crypto_LUKS\n",
+        "sdb5": "E:ID_FS_TYPE=crypto_LUKS\n",
+        "sdb6": "E:ID_FS_TYPE=swap\n",
+    }
+    for number, (name, details) in enumerate(parts.items(), start=1):
+        files = {"partition": str(number), "dev": f"8:{number}\n", "size": "2000000\n"}
+        write_files(tmp_path / "block/sdb" / name, files)
+        write_files(tmp_path / "udev", {f"b8:{number}": f"S:disk/by-id/x\n{details}"})
+        (tmp_path / "block/sdb" / name / "holders").mkdir()
+    (tmp_path / "block/sdb/sdb5/holders/dm-0").touch()  # it was opened
+    assert volumes_not_mounted_on(DiskBehind("disk:sdb", "x")) == ["old home (1.0 GB)", "crypto_LUKS (1.0 GB)"]
+
+
 def test_names_of_machines():
     addresses = ["//me@NAS._smb._tcp.local/photos", "//nas.local/x", "nas:/volume1", "ssh://me@nas:22", "me@nas:/x", "smb://NAS/x"]
     assert {machine_name(address) for address in addresses} == {"nas"}
@@ -106,9 +160,11 @@ def test_answer_of_diskutil(monkeypatch):
         {"DeviceIdentifier": "disk3", "APFSPhysicalStores": [{"DeviceIdentifier": "disk0s2"}], "APFSVolumes": []},
     ]
     monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=plistlib.dumps({"AllDisksAndPartitions": disks})))
-    assert mounted_disks._ask_diskutil(-1) == {"disk3": "disk0"}
+    assert mounted_disks._ask_diskutil(-1) == disks
     monkeypatch.setattr(subprocess, "run", lambda command, **options: subprocess.CompletedProcess(command, 0, stdout=b"Unable to run"))
-    assert mounted_disks._ask_diskutil(-2) == {} == mounted_disks._ask_hdiutil(-2)
+    assert mounted_disks._ask_diskutil(-2) == [] and mounted_disks._ask_hdiutil(-2) == {}
+    monkeypatch.setattr(mounted_disks, "_all_disks_of_a_mac", lambda: disks)
+    assert mounted_disks._physical_disks_of_containers() == {"disk3": "disk0"}
 
 
 def test_disk_images_of_a_mac(monkeypatch):

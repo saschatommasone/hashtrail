@@ -2,8 +2,8 @@
 
 from collections.abc import Collection
 
-from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QDialog, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtCore import Qt, pyqtSignal
+from PyQt6.QtWidgets import QDialog, QFrame, QPushButton, QScrollArea, QVBoxLayout, QWidget
 
 from hashtrail.analysis.retiring import RetirePlan, RootToRetire, plan_retiring
 from hashtrail.catalog.lock import catalog_lock
@@ -35,7 +35,15 @@ class RetireDialog(QDialog):
         self._plan: RetirePlan | None = None
         self.resize(820, 520)
         self.verdict = VerdictLabel()
-        self.remarks = hint_label()
+        self.remarks = hint_label()  # there can be many, if the disk has many roots
+        self.remarks_area = QScrollArea()
+        self.remarks_area.setWidget(self.remarks)
+        self.remarks_area.setWidgetResizable(True)
+        self.remarks_area.setFrameShape(QFrame.Shape.NoFrame)
+        self.remarks_area.setMinimumHeight(110)
+        self.remarks.setAlignment(Qt.AlignmentFlag.AlignTop)
+        for part in (self.remarks, self.remarks_area.viewport()):
+            part.setAutoFillBackground(False)  # else, it is a gray box
         self.table = DataTable(
             [
                 Column("name", "Root"),
@@ -57,7 +65,7 @@ class RetireDialog(QDialog):
         layout.setSpacing(12)
         layout.addWidget(self.verdict)
         layout.addWidget(self.table, stretch=1)
-        layout.addWidget(self.remarks)
+        layout.addWidget(self.remarks_area, stretch=1)
         layout.addWidget(hint_label(STEPS))
         layout.addLayout(row_of(self.copy_button, None, close_button, self.remove_button))
         session.catalog_changed.connect(self._look_again)
@@ -85,8 +93,8 @@ class RetireDialog(QDialog):
         self._plan = plan
         self.verdict.show_verdict(verdict, tone)
         remarks = plan.remarks if plan else []
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks[:8]))
-        self.remarks.setVisible(bool(remarks))
+        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
+        self.remarks_area.setVisible(bool(remarks))
         roots = plan.roots if plan else ()
         rows = [{"name": root.name, "missing": root.missing, "missing_bytes": root.missing_bytes, "state": root.state} for root in roots]
         self.table.set_rows(rows, keys=roots)

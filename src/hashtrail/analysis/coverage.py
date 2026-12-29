@@ -169,11 +169,22 @@ class CoverageReport:
     @property
     def remarks(self) -> list[str]:
         """What the answer is based on, and what is still unknown: one sentence each."""
-        remarks = list(self.only_because_named)
+        return [*self.only_because_named, *self.facts, *self.doubts]
+
+    @property
+    def facts(self) -> list[str]:
+        """Where the copies are."""
+        facts = []
         for place in self.copy_places:
             seen = "seen on the disk just now" if place.checked_now else f"last seen {format_local(place.last_seen)}"
             seen += f", last verified {format_day(place.last_verified)}" if place.last_verified else ""
-            remarks.append(f"{plural(place.file_count, 'file')} with a copy in {place.root_name} ({seen}).")
+            facts.append(f"{plural(place.file_count, 'file')} with a copy in {place.root_name} ({seen}).")
+        return facts
+
+    @property
+    def doubts(self) -> list[str]:
+        """What nobody can say, or only the user."""
+        remarks = []
         not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now and not place.is_imported]
         if not_seen_now and not self.catalog_only:
             remarks.append(

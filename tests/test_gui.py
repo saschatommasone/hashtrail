@@ -1078,6 +1078,21 @@ def test_disk_is_retired(window, tmp_path, monkeypatch):
     assert not dialog.isVisible() and (tmp_path / "usb 1/1").exists()
 
 
+def test_no_remark_about_a_disk_is_left_out(window, tmp_path, monkeypatch):
+    """The dialog showed the first eight, and didn't say that there were more. One of the others could be the one that matters."""
+    monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name[:3], f"disk {root.name[:3]}"))
+    for number in range(12):
+        write_files(tmp_path / f"usb {number}", {"1": "same"})
+        with window.session.catalog() as db:
+            scan_tree(db, tmp_path / f"usb {number}", f"usb {number}")
+    dialog = window.retire_dialog
+    dialog.ask("disk usb")
+    wait_for_quiet(window)
+    assert "disk usb can go" in dialog.verdict.text() and dialog.remarks.text().count("•") == 12
+    assert all(f"usb {number}: 1 file with a copy in data" in dialog.remarks.text() for number in range(12))
+    dialog.close()
+
+
 def test_copies_in_a_backup_are_wanted(window, tmp_path):
     write_files(tmp_path / "data", {"x/1": "one", "x/2": "two"})
     scan_again(window)
