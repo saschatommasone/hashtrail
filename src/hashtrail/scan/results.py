@@ -1,12 +1,15 @@
 """What a scan reports: its counters, its result, and why it may have stopped."""
 
 import shlex
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
 from pathlib import PurePath
 
 from hashtrail.catalog.unreadable import UnreadablePath
 from hashtrail.errors import HashtrailError
-from hashtrail.units import format_size, plural
+from hashtrail.units import format_duration, format_size, plural
 
 
 @dataclass
@@ -138,3 +141,29 @@ class NoLongerDue(HashtrailError):
 
 class ScanCancelled(HashtrailError):
     """The scan was stopped on request, e.g. with the Cancel button of the GUI."""
+
+
+class TimeIsUp(ScanCancelled):
+    """The scan was stopped because the time is over that the user gave it."""
+
+
+@contextmanager
+def time_limit(seconds: float | None, should_stop: Callable[[], bool] = lambda: False) -> Iterator[Callable[[], bool]]:
+    """Gives a scan so much time, and not more. Yields what to pass as its `should_stop`. None: no limit.
+
+    A scan that is stopped keeps everything it has read, so the next one goes on from there: a big disk can be read in several nights.
+    """
+    end = float("inf") if seconds is None else time.monotonic() + seconds
+    is_late = False
+
+    def stop() -> bool:
+        nonlocal is_late
+        is_late = time.monotonic() >= end
+        return is_late or should_stop()
+
+    try:
+        yield stop
+    except ScanCancelled as error:
+        if not is_late or isinstance(error, TimeIsUp):
+            raise
+        raise TimeIsUp(f"Stopped after {format_duration(seconds or 0)}, as you wanted. The next scan goes on from there.") from error

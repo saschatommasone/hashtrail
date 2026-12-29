@@ -31,6 +31,8 @@ from hashtrail.scan.results import (
     NoLongerDue,
     ScanCancelled,
     ScanResult,
+    TimeIsUp,
+    time_limit,
 )
 from hashtrail.scan.scanner import scan_address
 from hashtrail.scan.targets import FolderNotFound
@@ -51,6 +53,8 @@ class ScanRequest:
     download: bool = False  # also files that are only in the cloud
     allow_mass_removal: bool = False
     root_must_exist: bool = False
+    jobs: int = 4
+    stop_after: float | None = None  # seconds, see time_limit
     is_automatic: bool = False  # nobody asked for it right now (see automatic_scans.py), so don't disturb anybody
 
     @property
@@ -67,6 +71,7 @@ class _Report:
     refused: list[tuple[ScanRequest, MassRemovalRefused]] = field(default_factory=list)
     has_failures: bool = False
     was_cancelled: bool = False
+    time_is_up: bool = False  # a scan was stopped, because the user gave it only so much time
     was_asked_for: bool = False  # False if all of these scans were automatic
 
 
@@ -119,22 +124,24 @@ class ScanRunner(QObject):
     def _start(self, request: ScanRequest) -> None:
         def work(db, report_progress, should_stop) -> ScanResult:  # runs in the background
             with keep_awake(only_if_plugged_in=request.is_automatic):
-                return scan_address(
-                    db,
-                    request.address,
-                    root_name=request.root_name,
-                    allow_relocation=request.allow_relocation,
-                    also_exclude=request.excludes.own_patterns,
-                    use_default_excludes=None if request.excludes.use_defaults else False,
-                    verify=request.verify,
-                    download=request.download,
-                    allow_mass_removal=request.allow_mass_removal,
-                    root_must_exist=request.root_must_exist,
-                    is_automatic=request.is_automatic,
-                    on_progress=report_progress,
-                    should_stop=should_stop,
-                    ssh=SshSettings(has_terminal=False),
-                )
+                with time_limit(request.stop_after, should_stop) as should_stop:
+                    return scan_address(
+                        db,
+                        request.address,
+                        root_name=request.root_name,
+                        allow_relocation=request.allow_relocation,
+                        also_exclude=request.excludes.own_patterns,
+                        use_default_excludes=None if request.excludes.use_defaults else False,
+                        verify=request.verify,
+                        download=request.download,
+                        allow_mass_removal=request.allow_mass_removal,
+                        root_must_exist=request.root_must_exist,
+                        is_automatic=request.is_automatic,
+                        on_progress=report_progress,
+                        should_stop=should_stop,
+                        jobs=request.jobs,
+                        ssh=SshSettings(has_terminal=False),
+                    )
 
         self._current = request
         self._duplicates_are_shown = False
@@ -166,7 +173,10 @@ class ScanRunner(QObject):
 
     def _scan_failed(self, error: Exception) -> None:
         request = self._current
-        if isinstance(error, ScanCancelled):
+        if isinstance(error, TimeIsUp):  # the others in line are still scanned
+            self._report.time_is_up = True
+            self._report.remarks.append(f"{request.label}: {error_text(error)}")
+        elif isinstance(error, ScanCancelled):
             self._report.was_cancelled = True
         elif request.is_automatic and isinstance(error, (CatalogBusy, NoLongerDue)):
             # Another program is scanning, or was faster, e.g. hashtrail on the command line. That is no failure.
@@ -241,6 +251,8 @@ def _title(report: _Report) -> str:
         return f"{report.results[0].root_name} is scanned{why}"
     if report.results:
         return f"{len(report.results)} roots are scanned{why}"
+    if report.time_is_up:
+        return "The time is up"
     return "Nothing was scanned"
 
 

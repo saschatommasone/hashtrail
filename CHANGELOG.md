@@ -2,6 +2,8 @@
 
 ## Not released yet
 
+- **Scan with options…** in the menu of a root: only a folder in it, more or fewer files at the same time, and stop after some hours. The next scan goes on from
+  there, so a big NAS can be read in several nights. (On the command line: `hashtrail scan nas --stop-after 6h`.)
 - **Scans read files that may be duplicates first:** those whose size occurs more than once. During the first scan of a big, slow disk, the page "Duplicates" is
   complete long before the scan ends.
 - **Retire a disk:** "Retire this disk…" on the tab "If a disk dies" (or `hashtrail retire`) checks all roots on a disk, makes scripts that copy what is only

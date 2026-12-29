@@ -25,6 +25,10 @@ it has to read, those that may be duplicates come first: their size occurs more 
 is new or changed if its size or modification time is different, or if another file has taken its place (then it has a new inode number, while most
 files on the disk still have theirs, or there are only a few files).
 
+Until it has looked at all folders, a scan reads no file: it only compares names, sizes, dates and inode numbers with the catalog. Unchanged files are never
+opened. The others are read then, four at the same time. The hash is stored together with the size and the date that the file had while it was read. If it was
+changed or deleted in the meantime, the next scan sees that.
+
 A file that was moved or renamed is recognised by its inode number, size and modification time. But many disks (FAT, ext4, ZFS) give the number of a
 deleted file to a new one. So hashtrail only relies on that if no other file has the same size and time, if few files have that time, and if the time has
 fractions of a second or the file still has its name. Otherwise it reads the file. This matters e.g. for uncompressed photos of a burst: they all have

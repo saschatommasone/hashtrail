@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QLineEdit,
     QPlainTextEdit,
     QVBoxLayout,
     QWidget,
@@ -17,7 +18,7 @@ from hashtrail.analysis.file_history import describe_copies
 from hashtrail.catalog.unreadable import UnreadablePath, describe_unreadable, hints_for, problems_first
 from hashtrail.gui.dialogs import ListDialog
 from hashtrail.gui.session import Session
-from hashtrail.gui.widgets import hint_label
+from hashtrail.gui.widgets import Choice, hint_label
 from hashtrail.output import Column
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
 from hashtrail.scan.results import SilentChange
@@ -100,6 +101,29 @@ class SkippedNamesDialog(FormDialog):
         self.form.addRow(self.skipped_names)
         self.form.addRow(hint_label("Changes take effect with the next scan."))
         self.add_buttons("Save")
+
+
+class ScanOptionsDialog(FormDialog):
+    """How to scan a root this time. Nothing of that is remembered."""
+
+    def __init__(self, parent: QWidget, root_name: str, has_files_in_cloud: bool):
+        super().__init__(parent, f"Scan {root_name} with options")
+        self.part = QLineEdit()
+        self.part.setPlaceholderText(f"All of {root_name}. Or a folder in it, e.g. Photos/2024")
+        self.jobs = Choice([("1 file", 1), ("2 files", 2), ("4 files, as always", 4), ("8 files", 8)])
+        self.jobs.choose(4)
+        self.stop_after = Choice([("when it is done", None), *((plural(hours, "hour"), hours * 3600.0) for hours in (1, 2, 4, 8))])
+        self.verify = QCheckBox("Read every file again, also those that haven't changed (verify)")
+        self.from_cloud = QCheckBox("Also download files that are only in the cloud")
+        self.form.addRow("Folder", self.part)
+        self.form.addRow("Read at the same time", self.jobs)
+        self.form.addRow("", hint_label("1 is best for a single spinning disk, also in a NAS. 8 can be faster over a slow network."))
+        self.form.addRow("Stop", self.stop_after)
+        self.form.addRow("", hint_label("What was read until then is kept, and the next scan goes on from there."))
+        self.form.addRow("", self.verify)
+        if has_files_in_cloud:
+            self.form.addRow("", self.from_cloud)
+        self.add_buttons("Scan")
 
 
 def show_unreadable_files(parent: QWidget, problems: Sequence[UnreadablePath]) -> ListDialog:

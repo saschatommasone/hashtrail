@@ -34,9 +34,10 @@ from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.mounted_disks import DiskBehind  # noqa: E402
 from hashtrail.gui import app, dialogs, log_view, main_window, retire_dialog, scan_runner, session  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
+from hashtrail.scan.scanner import scan_address  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
 from hashtrail.gui.pages import compare_page, find_file_page, roots_page, similar_folders_page  # noqa: E402
-from hashtrail.gui.root_dialogs import SkippedNamesDialog, show_unreadable_files  # noqa: E402
+from hashtrail.gui.root_dialogs import ScanOptionsDialog, SkippedNamesDialog, show_unreadable_files  # noqa: E402
 from hashtrail.gui.scan_runner import ScanRequest  # noqa: E402
 from hashtrail.gui.tables import DataTable, PlacePainter  # noqa: E402
 from hashtrail.importing.manifest import import_manifests  # noqa: E402
@@ -47,6 +48,7 @@ from hashtrail.scan.excludes import ExcludeRules  # noqa: E402
 from hashtrail.scan.results import ScanCancelled  # noqa: E402
 
 from helpers import (  # noqa: E402
+    catalog_state,
     copy_folder,
     move_to_cloud,
     scan_tree,
@@ -960,6 +962,33 @@ def test_memory_card_is_checked_without_adding_it(window, tmp_path, monkeypatch)
     assert f"Everything in {card}" in tab.verdict.text() and tab.verdict.property("tone") == "good"
     with window.session.catalog() as db:
         assert [root.name for root in list_roots(db)] == ["data"]
+
+
+def test_scan_with_options(window, tmp_path, monkeypatch):
+    page = window.roots_page
+    write_files(tmp_path / "data", {"x/new": "new", "y/new": "not in this part"})
+    asked = []
+    monkeypatch.setattr(scan_runner, "scan_address", lambda db, address, **options: asked.append((address, options)) or scan_address(db, address, **options))
+
+    def answer(dialog) -> int:
+        dialog.part.setText("x/")
+        dialog.jobs.choose(1)
+        dialog.stop_after.choose(3600.0)
+        dialog.verify.setChecked(True)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ScanOptionsDialog, "exec", answer)
+    page.table.selectRow(0)
+    page.scan_with_options()
+    wait_for_quiet(window)
+    [(address, options)] = asked
+    assert address.endswith("/data/x") and (options["jobs"], options["verify"], options["download"]) == (1, True, False)
+    with window.session.catalog() as db:
+        assert "x/new" in catalog_state(db, "data") and "y/new" not in catalog_state(db, "data")
+    monkeypatch.setattr(ScanOptionsDialog, "exec", lambda dialog: dialog.stop_after.addItem("now", 0.0) or dialog.stop_after.choose(0.0) or QDialog.DialogCode.Accepted)
+    page.scan_with_options()
+    wait_for_quiet(window)
+    assert "The time is up" in page.scans.card._title.text() and "as you wanted" in page.scans.card._details.text()
 
 
 def test_duplicates_are_shown_before_the_scan_ends(window, tmp_path, monkeypatch):

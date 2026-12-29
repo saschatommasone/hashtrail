@@ -15,6 +15,7 @@ hashtrail background on                         # a Mac scans what is due, also 
 hashtrail notifications test                    # ... and tells you about problems. on, off: whether it should
 hashtrail scan ssh://nas/volume1/photos         # a folder on another machine
 hashtrail scan pool --verify                    # read everything again, find damaged files
+hashtrail scan pool --stop-after 6h             # stop then, and go on with the next scan. (--jobs 1: only one file at a time)
 hashtrail scan drive --download                 # also files that are only in the cloud: they are downloaded
 
 hashtrail dupes --across-roots --min-size 1MB   # duplicate files

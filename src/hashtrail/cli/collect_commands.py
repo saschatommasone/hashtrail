@@ -3,6 +3,7 @@
 import os
 import shlex
 import sqlite3
+import time
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -21,10 +22,10 @@ from hashtrail.importing.manifest import import_manifests
 from hashtrail.keep_awake import keep_awake
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside
 from hashtrail.remote.connection import SshSettings, is_ssh_address
-from hashtrail.scan.results import NoLongerDue, ScanCancelled, ScanResult
+from hashtrail.scan.results import NoLongerDue, ScanCancelled, ScanResult, TimeIsUp, time_limit
 from hashtrail.scan.scanner import RootsToScan, roots_to_scan_again, scan_address
 from hashtrail.scan.targets import FolderNotFound, address_to_scan, local_path
-from hashtrail.units import plural
+from hashtrail.units import parse_duration, plural
 
 log = structlog.get_logger(__name__)
 
@@ -80,6 +81,10 @@ def scan(
     jobs: Annotated[
         int, typer.Option(min=1, help="Files read at the same time. Use 1 for a single spinning disk.")
     ] = 4,
+    stop_after: Annotated[
+        Optional[str],
+        typer.Option(help="Stop after this time, e.g. 6h or 90m. What was read is kept, and the next scan goes on from there."),
+    ] = None,
     remote_python: Annotated[
         str, typer.Option(help="The Python on the other machine, for ssh:// folders (e.g. /usr/local/bin/python3).")
     ] = "python3",
@@ -102,6 +107,8 @@ def scan(
         "download": download,
         "ssh": SshSettings(remote_python=remote_python),
     }
+    if stop_after is not None:
+        options["end"] = time.monotonic() + parse_duration(stop_after)  # for all roots together
     if folder is not None and not ctx.obj.catalog_path.exists():
         _refuse_missing_folder(folder)
     with catalog_connection(ctx, create=folder is not None) as db:
@@ -174,9 +181,14 @@ def _scan_those(ctx: typer.Context, db: sqlite3.Connection, roots: RootsToScan, 
 def _scan_and_report(ctx: typer.Context, db: sqlite3.Connection, address: str, options: dict) -> bool:
     """Scan one folder and print the result. Returns False if a verify found files that are, or may be, damaged."""
     roots_before = {root["name"] for root in root_summaries(db)}
+    end = options.get("end")
+    options = {name: value for name, value in options.items() if name != "end"}
     try:
-        with keep_awake(), ScanDisplay(ctx.obj.verbose) as display:
-            result = scan_address(db, address, on_progress=display.show, should_stop=display.should_stop, **options)
+        with keep_awake(), ScanDisplay(ctx.obj.verbose) as display, time_limit(end and end - time.monotonic(), display.should_stop) as should_stop:
+            result = scan_address(db, address, on_progress=display.show, should_stop=should_stop, **options)
+    except TimeIsUp:
+        say_aside("The time is up. Everything read so far is kept: the next scan goes on from there.")
+        raise typer.Exit() from None
     except ScanCancelled:
         say_aside("Stopped. Everything read so far is kept: scan again to continue.")
         raise typer.Exit(EXIT_CODE_STOPPED) from None

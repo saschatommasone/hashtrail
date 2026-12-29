@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
-from PyQt6.QtWidgets import QFileDialog, QFrame, QInputDialog, QLabel, QMenu, QPushButton, QStackedWidget, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QFileDialog, QFrame, QInputDialog, QLabel, QMenu, QPushButton, QStackedWidget, QVBoxLayout, QWidget
 
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.lock import catalog_lock
@@ -32,7 +32,7 @@ from hashtrail.gui.automatic_scans_bar import AutomaticScansBar
 from hashtrail.gui.desktop import file_manager_name
 from hashtrail.gui.dialogs import confirm, error_text, export_with_dialog, show_busy, show_error, show_place
 from hashtrail.gui.new_root_dialog import NewRootDialog
-from hashtrail.gui.root_dialogs import SkippedNamesDialog, show_unreadable_files
+from hashtrail.gui.root_dialogs import ScanOptionsDialog, SkippedNamesDialog, show_unreadable_files
 from hashtrail.gui.scan_runner import ScanRequest, ScanRunner
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
@@ -181,6 +181,7 @@ class RootsPage(QWidget):
             menu.addAction(text, lambda: self._carry_out(action)).setEnabled(enabled)
 
         add("Scan again", self.scan_selected_root, can_scan and _can_be_scanned(root))
+        add("Scan with options…", self.scan_with_options, can_scan and _can_be_scanned(root))
         add("Verify every file…", self.verify_selected_root, can_scan and _can_be_scanned(root))
         add("Download from the cloud and scan…", self.download_selected_root, can_scan and on_this_computer and root["only_in_cloud"] > 0)
         add("Folder is somewhere else now…", self.relocate_selected_root, can_scan)
@@ -272,6 +273,20 @@ class RootsPage(QWidget):
         root = self.selected_root()
         if _can_be_scanned(root) and self._can_scan():
             self.scans.run([_scan_again(root["address"], root["name"])])
+
+    def scan_with_options(self) -> None:
+        root = self.selected_root()
+        dialog = ScanOptionsDialog(self, root["name"], root["only_in_cloud"] > 0 and root["address"] == root["path"])
+        if dialog.exec() != QDialog.DialogCode.Accepted:
+            return
+        part = dialog.part.text().strip().strip("/")
+        options = {
+            "jobs": dialog.jobs.value(),
+            "stop_after": dialog.stop_after.value(),
+            "verify": dialog.verify.isChecked(),
+            "download": dialog.from_cloud.isChecked(),
+        }
+        self.scans.run([_scan_again(f"{root['address'].rstrip('/')}/{part}" if part else root["address"], root["name"], **options)])
 
     def scan_all_roots(self) -> None:
         """Scan every root that is connected, one after the other."""
