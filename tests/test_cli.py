@@ -144,7 +144,7 @@ def test_history_and_where(tmp_path):
     (folder / "a.txt").unlink()
     run_cli(catalog, "scan", folder)
     assert run_cli(catalog, "history", folder / "a.txt").exit_code == 0
-    assert "This content is in 1 place now, and was in 1 other place before." in run_cli(catalog, "where", folder / "a.txt").stdout
+    assert "This content is in only 1 place now, and was in 1 other place before." in run_cli(catalog, "where", folder / "a.txt").stdout
 
 
 def test_covered_unique_and_lost(tmp_path):

@@ -1,5 +1,6 @@
 """Page "Find a file": by its name, size or date (see file_search_tab.py), or every place where a content is or was."""
 
+from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -180,8 +181,9 @@ class FilePlacesTab(QWidget):
 
     def _show_result(self, result: tuple[list[Sighting], list[str]]) -> None:
         sightings, doubts = result
-        states = {sighting.state for sighting in sightings}
-        tone = "good" if THERE in states else "bad" if states <= {GONE, CHANGED} else "neutral"
+        states = Counter(sighting.state for sighting in sightings)
+        # Mostly, one of the places is the file itself. So it only has a copy if there are two.
+        tone = "good" if states[THERE] > 1 else "bad" if states.keys() <= {GONE, CHANGED} else "neutral"
         self.verdict.show_verdict(describe_sightings(sightings), tone)
         self.best_before.begin()
         self._show_places(sightings, doubts)

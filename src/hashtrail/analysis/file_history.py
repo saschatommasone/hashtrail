@@ -194,7 +194,7 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
         )
         if counts[state]
     ]
-    text = f"This content is in {plural(current_count, 'place')} now"
+    text = f"This content is in {'only 1 place' if current_count == 1 else plural(current_count, 'place')} now"
     if remarks:
         text += f" ({', '.join(remarks)})"
     if former_count:

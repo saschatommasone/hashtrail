@@ -57,6 +57,7 @@
 - **Two folders that only have each other:** "Can I delete a folder?" was green for the first one, and for the second one, too. Whoever deleted both had lost everything. Now each
   answer says in which folder the copies are, and that they have to stay. The window also remembers what it has said, and answers "Either … can go or …, but not both". The same goes
   for "Retire this disk…".
+- "Where else is this file?" was green even if the only place was the file itself. Now it says that the content is in only 1 place, and is only green if there are two.
 - In the window, good answers of "Can I delete a folder?", "Where else is this file?" and "Retire this disk…" are replaced after 10 minutes. Before, they stayed green for days, although
   somebody could have deleted the copies since.
 - "Can I delete a folder?" says if the copies were read only once, a long time ago.

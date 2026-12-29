@@ -1264,6 +1264,23 @@ def test_window_remembers_which_folders_could_go(window, tmp_path, monkeypatch):
     assert window.session.could_go == []
 
 
+def test_file_that_is_nowhere_else(window, tmp_path):
+    """The only place is the file itself. That was good news before: "there"."""
+    places = window.find_file_page.places_tab
+    for name, tone, count in (("d.txt", "neutral", "only 1 place"), ("a.txt", "good", "2 places")):
+        places.look_up(f"data:{name}")
+        wait_for_quiet(window)
+        assert (places.verdict.property("tone"), places.verdict.text()) == (tone, f"This content is in {count} now.")
+    (tmp_path / "data/b/c.txt").unlink()
+    places.look_up("data:a.txt")
+    wait_for_quiet(window)
+    assert places.verdict.property("tone") == "neutral" and "only 1 place now" in places.verdict.text()
+    (tmp_path / "data/a.txt").unlink()
+    places.look_up("data:a.txt")
+    wait_for_quiet(window)
+    assert places.verdict.property("tone") == "bad" and "exists nowhere anymore" in places.verdict.text()
+
+
 def test_good_answers_get_old(window, tmp_path, clock, monkeypatch):
     """Else, somebody comes back after a day, sees that all is well, and deletes the folder, although its copies are gone since."""
     monkeypatch.setattr(disk_risks, "_disk_behind_root", lambda root: DiskBehind(root.name, f"disk {root.name}"))
