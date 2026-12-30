@@ -203,6 +203,7 @@ class World:
         """The disk changes a file, without a new date. Or a program does, as with the containers of encrypted disks."""
         root, file = self.some_file()
         self.scan(root, "complete")  # if no scan has ever seen the good file, nobody can know that it is damaged
+        let_days_pass(self.db, 1)  # the catalog has whole seconds, so nobody can see that a file was touched right after it was read
         if file not in self.unreadable:
             details = file.stat()
             self.damaged[file] = self.unnoticed[file] = self.damaged.get(file) or file.read_text()
