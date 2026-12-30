@@ -149,7 +149,7 @@ PyInstaller finds modules by itself, but no other files. If hashtrail reads a ne
 3. Only then, push a tag. (`-s` signs it. Without a key: `-a`.)
 
    ```bash
-   git tag -s v1.1.0 -m "hashtrail 1.1.0" && git push origin v1.1.0
+   git tag -s v1.2.0 -m "hashtrail 1.2.0" && git push origin v1.2.0
    ```
 
 4. GitHub builds the app on one of its Macs, and prepares a release that only you can see (see [`mac-app.yml`](../.github/workflows/mac-app.yml)).
@@ -195,12 +195,12 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - Finding files by name in a catalog with a million files (1 second), and adding up the waste of its folders (2 seconds).
 - The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
   through a link. The automatic tests inside of it (apart from those that start Python itself or read the source code), and 30,000 random clicks there,
-  without a screen.
+  without a screen. For version 1.2.0, the tests inside of it again, a catalog of version 1.1.0 that it has opened, and starting it from the disk image.
 
 - The pages while they wait, without a screen. With an invented slow disk (a library that delays every question to it by 5 to 100 milliseconds), the window never stood still for more
   than 0.03 seconds, and with a million files for 0.13 seconds.
 - Checking a folder on the same slow disk: 6 to 11 times faster with several questions at the same time. All tests of that check, and 1,100 more random worlds as in `test_green_answers.py`, as if every disk
-  was a network disk.
+  was a network disk. For version 1.2.0, 3,000 others.
 
 **Not tested yet:**
 
@@ -216,6 +216,7 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - Moving files to the real Trash with a script for cleaning up, what `trash` does on a real network disk without one, and starting the script with a
   double-click. The tests use a stand-in for the Trash.
 - The pages and dialogs of the app that are new since version 1.0.0, on a real screen and by a person.
+- Version 1.2.0 with Python 3.11 (3.10 stood in for it, with what it lacks added by a small plugin).
 - Automatic scans on several real days in a row, and scans with a closed window that macOS itself has started. (The same command was run the way macOS does
   it: without a terminal, and with an almost empty environment.)
 - The questions of macOS about protected folders and the local network.
