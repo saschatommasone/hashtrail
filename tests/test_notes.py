@@ -1,7 +1,6 @@
 """Tests of the notes about roots, e.g. where a disk is: they are shown when it is needed, but isn't connected."""
 
 import json
-import sqlite3
 from pathlib import Path
 
 import pytest
@@ -17,7 +16,7 @@ from hashtrail.catalog.roots import rename_root, require_root, root_summaries, s
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
 
-from helpers import scan_tree, sha256, unplug, write_files
+from helpers import make_older_catalog, scan_tree, sha256, unplug, write_files
 
 NOTE = "the blue one, in the drawer"
 
@@ -67,10 +66,7 @@ def test_note_is_shown_when_the_disk_is_needed(db, tmp_path, usb):
 
 def test_catalog_of_an_older_version(db, tmp_path, usb):
     db.commit()
-    with sqlite3.connect(tmp_path / "catalog.db") as older:
-        older.executescript("DROP TABLE discarded_content; DROP TABLE discard;")
-        older.executescript("ALTER TABLE root DROP COLUMN note; ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 5;")
-    older.close()
+    make_older_catalog(tmp_path / "catalog.db", 5)
     upgraded = open_catalog(tmp_path / "catalog.db")
     assert require_root(upgraded, "usb").note is None and set_root_note(upgraded, require_root(upgraded, "usb"), NOTE).note == NOTE
     upgraded.close()

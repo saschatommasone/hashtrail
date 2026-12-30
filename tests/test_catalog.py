@@ -28,7 +28,7 @@ from hashtrail.catalog.roots import (
 from hashtrail.catalog.schema import SCHEMA_VERSION
 from hashtrail.errors import HashtrailError
 
-from helpers import catalog_state, scan_tree, two_ways_to_write, write_files
+from helpers import catalog_state, make_older_catalog, scan_tree, two_ways_to_write, write_files
 
 HASH_A = bytes(32)
 HASH_B = bytes([1] * 32)
@@ -345,8 +345,8 @@ def test_numbers_of_scans_go_on_after_an_upgrade(db, tmp_path):
     write_files(tmp_path / "data", {"a.txt": "a"})
     for _ in range(3):
         scan_tree(db, tmp_path / "data", "data")
-    db.executescript("DROP TABLE discarded_content; DROP TABLE discard;")
-    db.executescript("DROP TABLE used_scan_ids; ALTER TABLE root DROP COLUMN note; ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 4;")
+    db.commit()
+    make_older_catalog(tmp_path / "catalog.db", 4)
     upgraded = open_catalog(tmp_path / "catalog.db")
     root = require_root(upgraded, "data")
     assert scans.start_scan(upgraded, root.id, "", "scan", "x", "2026-12-26T10:00:00+00:00") == 4

@@ -1,7 +1,6 @@
 """Tests of roots that are marked as backups: their copies are wanted, so they are no waste. But that never decides what can be deleted."""
 
 import json
-import sqlite3
 
 import pytest
 from typer.testing import CliRunner
@@ -14,7 +13,7 @@ from hashtrail.catalog.database import open_catalog
 from hashtrail.catalog.roots import names_without_backups, require_root, set_root_backup
 from hashtrail.cli import app
 
-from helpers import scan_tree, write_files
+from helpers import make_older_catalog, scan_tree, write_files
 
 PHOTOS = {"P/1.jpg": "photo 1", "P/2.jpg": "photo 2"}
 
@@ -62,9 +61,7 @@ def test_original_is_not_cleaned_up_because_of_its_backup(db, backed_up):
 
 def test_catalog_of_an_older_version(db, tmp_path, backed_up):
     db.commit()
-    with sqlite3.connect(tmp_path / "catalog.db") as older:
-        older.executescript("DROP TABLE discarded_content; DROP TABLE discard; ALTER TABLE root DROP COLUMN is_backup; PRAGMA user_version = 6;")
-    older.close()
+    make_older_catalog(tmp_path / "catalog.db", 6)
     upgraded = open_catalog(tmp_path / "catalog.db")
     assert not require_root(upgraded, "usb").is_backup and set_root_backup(upgraded, require_root(upgraded, "usb"), True).is_backup
     upgraded.close()

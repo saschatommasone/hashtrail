@@ -22,7 +22,7 @@ from hashtrail.scan.results import MassRemovalRefused, NoLongerDue, ScanCancelle
 from hashtrail.scan.scanner import roots_to_scan_again, scan_address
 from hashtrail.scan.schedule import SCHEDULES, describe_schedule, is_due
 
-from helpers import catalog_state, let_days_pass, scan_tree, sha256, unplug, write_files
+from helpers import catalog_state, let_days_pass, make_older_catalog, scan_tree, sha256, unplug, write_files
 
 TODAY = date.today()
 
@@ -226,31 +226,11 @@ def test_schedule_command_and_scan_due(tmp_path):
 # --- the catalog's format ------------------------------------------------------------------
 
 
-def make_format_3(catalog) -> None:
-    """Turn a catalog into one of an older version: without schedules, and without the numbers of removed scans."""
-    db = open_catalog(catalog)
-    # DROP COLUMN would be shorter, but some older versions of SQLite stumble over the comments in the table.
-    db.executescript("""
-        PRAGMA foreign_keys = OFF;
-        CREATE TABLE older_root (
-            id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, path TEXT NOT NULL, host TEXT, created_at TEXT NOT NULL, excludes TEXT
-        );
-        INSERT INTO older_root SELECT id, name, path, host, created_at, excludes FROM root;
-        DROP TABLE root;
-        ALTER TABLE older_root RENAME TO root;
-        DROP TABLE used_scan_ids;
-        DROP TABLE discarded_content;
-        DROP TABLE discard;
-        PRAGMA user_version = 3;
-    """)
-    db.close()
-
-
 def test_catalog_is_copied_before_its_format_is_upgraded(db, tmp_path):
     write_files(tmp_path / "data", {"a.txt": "a"})
     scan_tree(db, tmp_path / "data", "data")
     state, scans = catalog_state(db, "data"), list_scans(db)
-    make_format_3(tmp_path / "catalog.db")
+    make_older_catalog(tmp_path / "catalog.db", 3)
 
     upgraded = open_catalog(tmp_path / "catalog.db")
     assert upgraded.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
@@ -267,7 +247,7 @@ def test_catalog_is_copied_before_its_format_is_upgraded(db, tmp_path):
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can write everywhere")
 def test_catalog_stays_as_it_is_if_it_cannot_be_copied(db, tmp_path):
-    make_format_3(tmp_path / "catalog.db")
+    make_older_catalog(tmp_path / "catalog.db", 3)
     tmp_path.chmod(0o500)
     try:
         with pytest.raises(HashtrailError, match="could not be saved"):

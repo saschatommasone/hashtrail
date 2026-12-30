@@ -194,6 +194,30 @@ def let_days_pass(db: sqlite3.Connection, days: int) -> None:
     db.commit()
 
 
+NEW_COLUMNS_OF_ROOTS = {"schedule": 4, "note": 6, "is_backup": 7}  # the format of the catalog that has added them
+NEW_TABLES = {"used_scan_ids": 5, "discarded_content": 8, "discard": 8}
+
+
+def make_older_catalog(catalog: Path, version: int) -> None:
+    """Turn a catalog into one of an older format (3 or newer), as an older version of hashtrail has made it. Nobody else may have it open.
+
+    DROP COLUMN would be shorter, but older versions of SQLite stumble over the comments in the table.
+    """
+    db = sqlite3.connect(catalog)
+    columns = [row[1] for row in db.execute("PRAGMA table_info(root)")]
+    kept = [name for name in columns if NEW_COLUMNS_OF_ROOTS.get(name, 0) <= version]
+    kinds = {"id": "INTEGER PRIMARY KEY", "name": "TEXT NOT NULL UNIQUE", "path": "TEXT NOT NULL", "created_at": "TEXT NOT NULL", "is_backup": "INTEGER NOT NULL DEFAULT 0"}
+    db.executescript(f"""
+        CREATE TABLE older_root ({", ".join(f"{name} {kinds.get(name, 'TEXT')}" for name in kept)});
+        INSERT INTO older_root SELECT {", ".join(kept)} FROM root;
+        DROP TABLE root;
+        ALTER TABLE older_root RENAME TO root;
+        {" ".join(f"DROP TABLE {name};" for name, since in NEW_TABLES.items() if since > version)}
+        PRAGMA user_version = {version};
+    """)
+    db.close()
+
+
 def two_ways_to_write(name: str) -> tuple[str, str]:
     """A name with umlauts, as the Finder writes it ("u" and two dots), and as the keyboard does ("ü")."""
     return unicodedata.normalize("NFD", name), unicodedata.normalize("NFC", name)
