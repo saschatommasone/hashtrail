@@ -149,6 +149,29 @@ def test_contents_found_in_very_many_folders_are_ignored(db, tmp_path):
     assert find_similar_folders(db, max_folders=4) == []
 
 
+def test_contents_found_in_very_many_folders_count_if_two_folders_are_compared(db, tmp_path):
+    """It was "same contents", although one file is only in A. Whoever deleted A because of that has lost it."""
+    photos = {f"{number}.jpg": str(number) for number in range(9)}
+    scan(db, tmp_path, photos | {f"{number}/only here.txt": "only here" for number in range(51)}, "a")
+    scan(db, tmp_path, photos, "b")
+    [pair] = find_similar_folders(db)
+    assert summary([pair]) == [("b:/", "a:/", 1, 0.9)] and (pair.only_in_a, pair.only_in_b) == (0, 1)
+    assert pair.relation == "all of A is also in B"
+    scan(db, tmp_path, {"another one": "another one"}, "b")
+    [pair] = find_similar_folders(db)
+    assert pair.relation == "90.0% of A is also in B" and (pair.only_in_a, pair.only_in_b) == (1, 1)
+
+
+def test_sizes_that_nobody_knows(db, tmp_path):
+    """By size, a file that only an imported list knows counts as nothing. But then not all of A is in B."""
+    scan(db, tmp_path, {"1": "1", "2": "2"}, "nas")
+    (tmp_path / "list").write_text("".join(f"{sha256(text).hex()}  /old/{text}\n" for text in ("1", "2", "3")))
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    [pair] = find_similar_folders(db, by_bytes=True)
+    assert (pair.a_in_b, pair.b_in_a) == (1, 1) and {pair.only_in_a, pair.only_in_b} == {0, 1}
+    assert "same contents" not in pair.relation
+
+
 def test_flat_folder_that_lies_inside_a_sorted_one_is_shown_once(db, tmp_path):
     # All photos of "camera" are also in "sorted", spread over its subfolders.
     years = {f"sorted/{year}/{number}.jpg": f"{year}-{number}" for year in range(2015, 2020) for number in range(3)}

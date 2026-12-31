@@ -77,20 +77,34 @@ def files_without_copy_in_other_roots(
     else:
         lookalikes = find_lookalike_roots(db, root)
         counted_roots = [other for other in named_roots or list_roots(db) if other.name not in lookalikes]
-        # Not entries of imported manifests, and not the same file, reached in another way.
-        condition = (
-            "AND copy.mtime_ns IS NOT NULL AND (copy.inode IS NULL OR copy.inode IS NOT v.inode"
-            " OR copy_folder.root_id IN (SELECT value FROM json_each(:on_other_disks)))"
-        )
+        # Not entries of imported manifests, and not the same file, reached in another way: at least one of the copies must have another number
+        # than the file. If they don't all have the same one, that is certain.
+        condition = "AND (it.is_certain OR it.lowest_number != it.highest_number OR it.lowest_number IS NOT v.inode)"
     counted_ids = [other.id for other in counted_roots if other.id != root.id and not is_gone(other)]
     root_filter, root_params = named_list("counted", counted_ids)
     root_params["unreadable"] = json.dumps(list(unreadable_version_ids(db)))
     root_params["discarded"] = json.dumps([] if also_discarded else discarded_content_ids(db))
     root_params["not_in"] = json.dumps([*folders_in_bins(db, counted_roots), *without_folders])
-    if condition:
-        root_params["on_other_disks"] = json.dumps([other.id for other in counted_roots if is_on_another_disk(other, root)])
+    root_params["on_other_disks"] = json.dumps([other.id for other in counted_roots if condition and is_on_another_disk(other, root)])
+    # First all copies of each content, once for each. Looking for a copy of each file takes hours if some contents exist ten thousand times.
     rows = db.execute(
         f"""
+        WITH in_root AS MATERIALIZED (
+            SELECT DISTINCT v.content_id FROM folder AS f CROSS JOIN file_version AS v ON v.folder_id = f.id AND v.removed_in_scan_id IS NULL
+            WHERE f.root_id = :root_id
+        ),
+        copied AS MATERIALIZED (
+            SELECT copy.content_id, MIN(copy.inode) AS lowest_number, MAX(copy.inode) AS highest_number,
+                   MAX(copy.inode IS NULL OR copy_folder.root_id IN (SELECT value FROM json_each(:on_other_disks))) AS is_certain
+            FROM in_root
+            CROSS JOIN file_version AS copy        ON copy.content_id = in_root.content_id AND copy.removed_in_scan_id IS NULL
+            CROSS JOIN folder       AS copy_folder ON copy_folder.id = copy.folder_id
+            WHERE copy_folder.root_id IN ({root_filter})
+              AND copy.id NOT IN (SELECT value FROM json_each(:unreadable))
+              AND copy.folder_id NOT IN (SELECT value FROM json_each(:not_in))
+              {"AND copy.mtime_ns IS NOT NULL" if condition else ""}
+            GROUP BY copy.content_id
+        )
         SELECT f.path AS folder, v.name, c.size
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id
@@ -99,17 +113,7 @@ def files_without_copy_in_other_roots(
           AND v.removed_in_scan_id IS NULL
           AND (c.size IS NULL OR c.size >= :min_size)
           AND v.content_id NOT IN (SELECT value FROM json_each(:discarded))
-          AND NOT EXISTS (
-              SELECT 1
-              FROM file_version AS copy
-              JOIN folder AS copy_folder ON copy_folder.id = copy.folder_id
-              WHERE copy.content_id = v.content_id
-                AND copy.removed_in_scan_id IS NULL
-                AND copy_folder.root_id IN ({root_filter})
-                AND copy.id NOT IN (SELECT value FROM json_each(:unreadable))
-                AND copy.folder_id NOT IN (SELECT value FROM json_each(:not_in))
-                {condition}
-          )
+          AND NOT EXISTS (SELECT 1 FROM copied AS it WHERE it.content_id = v.content_id {condition})
         ORDER BY c.size DESC, f.path, v.name
         """,
         {"root_id": root.id, "min_size": min_size, **root_params},
@@ -152,7 +156,14 @@ def find_lost_contents(
     """
     rules_by_root = {root.name: ExcludeRules.from_text(root.excludes) for root in list_roots(db)}
     rows = db.execute(
-        f"""
+        """
+        WITH lost AS MATERIALIZED (  -- each content once: some exist ten thousand times
+            SELECT gone.content_id FROM (SELECT DISTINCT content_id FROM file_version WHERE removed_in_scan_id IS NOT NULL) AS gone
+            WHERE NOT EXISTS (
+                SELECT 1 FROM file_version AS current
+                WHERE current.content_id = gone.content_id AND current.removed_in_scan_id IS NULL AND current.mtime_ns IS NOT NULL
+            )
+        )
         SELECT v.id, v.content_id, c.sha256, c.size, r.name AS root_name, r.path AS root_folder,
                f.path AS folder, v.name, gone.started_at AS gone_since,
                -- changed, not deleted: a new version took its place in the same scan
@@ -175,11 +186,7 @@ def find_lost_contents(
         JOIN scan    AS gone ON gone.id = v.removed_in_scan_id
         WHERE v.removed_in_scan_id IS NOT NULL
           AND (c.size IS NULL OR c.size >= :min_size)
-          AND NOT EXISTS (
-              SELECT 1 FROM file_version AS current
-              WHERE current.content_id = v.content_id AND current.removed_in_scan_id IS NULL
-                AND current.mtime_ns IS NOT NULL
-          )
+          AND v.content_id IN lost
         -- A content can disappear from several places at once: then a deleted file matters most.
         ORDER BY v.removed_in_scan_id DESC, changed, f.path, v.name
         """,
@@ -233,7 +240,7 @@ def describe_losses(everything: Sequence[LostContent], include_changed: bool) ->
     elif discarded:
         verdict = "Nothing is lost, apart from what you have discarded on purpose."
     else:
-        verdict = "Nothing is lost: everything that the catalog knows still exists."
+        verdict = "Nothing is lost: everything that a scan has ever found still exists."
     if discarded:
         remarks.append(f"Not listed: {plural(discarded, 'content')} that you have discarded on purpose.")
     if old_contents and not include_changed:

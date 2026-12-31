@@ -426,7 +426,7 @@ def test_what_is_only_left_in_a_recycle_bin_is_nearly_lost(db, tmp_path):
 
 def test_nothing_is_lost_apart_from_what_was_changed(db, tmp_path):
     scan(db, tmp_path, "pool", {"a.txt": "a", "b.txt": "b"})
-    assert describe_losses(find_lost_contents(db, include_changed=True), False) == ([], "Nothing is lost: everything that the catalog knows still exists.", [])
+    assert describe_losses(find_lost_contents(db, include_changed=True), False) == ([], "Nothing is lost: everything that a scan has ever found still exists.", [])
     scan(db, tmp_path, "pool", {"a.txt": "edited"})
     shown, verdict, remarks = describe_losses(find_lost_contents(db, include_changed=True), False)
     assert (shown, verdict) == ([], "Nothing is lost, apart from what somebody has changed.") and len(remarks) == 1

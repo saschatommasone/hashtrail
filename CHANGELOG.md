@@ -48,6 +48,11 @@ Safer answers:
 - **"Lost files" lists what a damaged file contained,** if no intact copy is left. Before, that only counted as "changed", so the answer could be "Nothing
   is lost" although a verify had found the damage. It also says if old contents of changed files are gone, and if something is only left in a recycle bin
   or a cache, also if the original is still there, but can't be read anymore.
+- **"Similar folders" could say "same contents", or that all of A is also in B, although that wasn't true.** Contents that are in more than 50 folders were
+  left out, to keep the search fast. So if a file was in 51 subfolders of A, but nowhere in B, nobody was told. Now all files count. The numbers and shares
+  in the list are exact, too.
+- "Lost files" says if something is only known from an imported list, and no scan has ever found it on a disk. Before, the answer was "Nothing is lost:
+  everything that the catalog knows still exists".
 - Old files of a Mac can seem to be empty, although everything is in them, only in the resource fork, e.g. fonts and clippings of Mac OS 9. A folder with
   such files isn't safe to delete anymore: before, empty files didn't count at all.
 - Before you delete an old home folder, "Can I delete a folder?" says if the catalog of another hashtrail is in it. Scans skip that, so before, nobody was
@@ -108,6 +113,9 @@ Faster, and easier with big or slow disks:
 
 - **"Can I delete a folder?" is several times faster on network disks,** and so are "Copy these first…" and "Retire this disk…". Every file and every copy
   is still looked at, but now 8 at the same time, and not one after the other.
+- **Files that exist thousands of times,** such as licences, icons and thumbnails: with many of them, "Files without backup", "Can I delete a folder?",
+  "Clean up" and "Lost files" could take minutes, or never end, because each file was compared with each other one that has the same content. Now it is a
+  few seconds, also with more than a million files.
 - **Network disks are listed faster:** several folders at the same time, and on a Mac, the details of all files in a folder at once. That shortens the
   first step of every scan ("Looking for changes"). How much depends on the NAS.
 - **You can see that a page is still working.** With a slow network disk or many files, "Similar folders", "Compare folders", the "Backup check" and others
@@ -129,6 +137,8 @@ Also:
   hidden in a list next to "Show".
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else.
   The same goes for `hashtrail compare`, which lists 200.
+- If a file has many names (hard links) in one of two roots, these could seem to be the same folder, reached in two ways. Then copies in there didn't count.
+- `hashtrail lost` and `hashtrail dirs` say with `--min-size` that smaller files were ignored.
 - **CSV and JSON have all rows now.** Before, most commands wrote only the first 50 or 100, and nothing said so: a script that counted the files without a
   backup never got more than 100. With `--limit`, you still get fewer. `covered`, `rescue`, `retire`, `rebuild`, `damaged` and `cleanup` also say their
   answer in words then, on stderr: an empty list can also mean that nothing is known about a folder.

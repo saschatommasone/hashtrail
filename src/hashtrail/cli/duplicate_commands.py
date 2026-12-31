@@ -23,7 +23,7 @@ from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import known_names, list_roots, names_without_backups
 from hashtrail.cleanup_script import save_script
 from hashtrail.cli.app import DUPLICATES, EXIT_CODE_NOT_SURE, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, WithBackupsOption, rows_to_show
+from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, WithBackupsOption, left_out_as_too_small, rows_to_show
 from hashtrail.errors import HashtrailError
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_answer, say_aside, say_doubts
 from hashtrail.scan.targets import resolve_location
@@ -172,7 +172,7 @@ def dirs(
     min_size: MinSizeOption = "1",
     max_folders: Annotated[
         int,
-        typer.Option(min=2, help="Ignore contents found in more folders than this, like standard icons."),
+        typer.Option(min=2, help="Contents found in more folders than this, like standard icons, are no reason to compare two folders."),
     ] = 50,
     show_all: Annotated[
         bool,
@@ -238,7 +238,7 @@ def dirs(
             say(f"{heap} is probably a heap: {other} sorts these files into {pair.heap.sorted_into:,} folders. To clean up the heap:")
             say(f"  hashtrail cleanup {shlex.quote(heap)} --keep {shlex.quote(other)}")
         say("Before you delete one of them, check it with: hashtrail covered FOLDER", style="dim")
-    say_doubts(doubts, output_format)
+    say_doubts(doubts + left_out_as_too_small(min_size), output_format)
 
 
 class Differences(str, Enum):

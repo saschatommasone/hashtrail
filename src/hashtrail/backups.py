@@ -86,7 +86,10 @@ _IS_THERE = {
         AND here.added_in_scan_id = there.added_in_scan_id
         AND (there.removed_in_scan_id IS NULL OR here.removed_in_scan_id = there.removed_in_scan_id)
     """,
-    "discard": "here.id = there.id AND here.discarded_at = there.discarded_at AND here.what = there.what",
+    "discard": """
+        here.id = there.id AND here.discarded_at = there.discarded_at AND here.what = there.what
+        AND (there.taken_back_at IS NULL OR here.taken_back_at = there.taken_back_at)
+    """,
     "discarded_content": "here.discard_id = there.discard_id AND here.sha256 = there.sha256",
 }
 _NEW_SINCE_FORMAT_8 = {"discard", "discarded_content"}  # an older backup doesn't have these tables

@@ -94,6 +94,9 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 
 - [`test_random_changes.py`](../tests/test_random_changes.py) makes random changes to a folder and checks that every scan's state can be read back exactly,
   also if the root is extended or moved, if scans are stopped, and on disks that give the inode numbers of deleted files to new ones.
+- [`test_queries.py`](../tests/test_queries.py) checks every query. It makes up whole catalogs, row by row, also with what real folders on one disk never have together: imported
+  lists, unknown sizes, unreadable files, recycle bins, scans that were stopped, names that mean something in SQL. Each answer is worked out a second time in plain Python, without SQL. **A new
+  query belongs in there.** It also counts the steps of SQLite if one content exists thousands of times.
 - [`test_against_brute_force.py`](../tests/test_against_brute_force.py) compares every analysis with a simple and slow calculation from the files themselves,
   after random changes.
 - [`test_traps.py`](../tests/test_traps.py) lets something happen after the last scan, at random and full of traps: links are left behind, files change

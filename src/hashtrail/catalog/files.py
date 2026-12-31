@@ -198,14 +198,21 @@ def contents_by_hash(db: sqlite3.Connection, beginning: str) -> dict[int, bytes]
     return dict(db.execute("SELECT id, sha256 FROM content WHERE sha256 BETWEEN ? AND ? ORDER BY sha256", (first, last)).fetchall())
 
 
-def sha256_before_damage(db: sqlite3.Connection, version_id: int) -> bytes:
+# What a former version of a file was, if only its content, date, name and scan matter: see `_version_before`.
+_KnownVersions = dict[tuple[int, int, str, int], sqlite3.Row | None]
+
+
+def sha256_before_damage(db: sqlite3.Connection, version_id: int, known: _KnownVersions | None = None) -> bytes:
     """What a file should contain, if a scan has found that its content changed although nobody saved it: its hash before that.
 
     If that never happened, it is the hash of this version. A file can be damaged more than once, and a repaired one has its old
     content again: what counts is the content from before the first of these changes. In between, it can have been moved.
+
+    `known`: for somebody who asks about many versions, an empty dict to begin with.
     """
+    known = {} if known is None else known
     version = db.execute(f"{_VERSION} WHERE v.id = ?", (version_id,)).fetchone()
-    while (before := _version_before(db, version)) is not None:  # each one was found by an earlier scan
+    while (before := _version_before(db, version, known)) is not None:  # each one was found by an earlier scan
         version = before
     return version["sha256"]
 
@@ -219,7 +226,7 @@ _VERSION = """
 """
 
 
-def _version_before(db: sqlite3.Connection, version: sqlite3.Row) -> sqlite3.Row | None:
+def _version_before(db: sqlite3.Connection, version: sqlite3.Row, known: _KnownVersions) -> sqlite3.Row | None:
     """What this file was before, if nobody has saved it since: in the same place, or, if it was new there, somewhere else.
 
     Then, a file with the same content, date and name (or inode number) is the same one, or the one that it was copied from.
@@ -236,15 +243,28 @@ def _version_before(db: sqlite3.Connection, version: sqlite3.Row) -> sqlite3.Row
         if version["kind"] != "verify" and before["inode"] != version["inode"]:
             return None  # an ordinary scan reads such a file because it is another one than before
         return before
+    # First by the number, which says more. (The "+" is for SQLite: search by the number. Some contents exist ten thousand times.)
     same_one = db.execute(
         f"""
         {_VERSION}
-        WHERE v.content_id = :content_id AND v.mtime_ns = :mtime_ns AND v.id != :id AND v.added_in_scan_id < :added_in_scan_id
-          AND (v.name = :name OR (v.inode = :inode AND f.root_id = :root_id))
-        ORDER BY v.inode IS :inode DESC, v.added_in_scan_id DESC LIMIT 1
+        WHERE v.inode = :inode AND +v.content_id = :content_id AND +v.mtime_ns = :mtime_ns AND v.added_in_scan_id < :added_in_scan_id
+          AND (v.name = :name OR f.root_id = :root_id)
+        ORDER BY v.added_in_scan_id DESC LIMIT 1
         """,
         dict(version),
     ).fetchone()
+    if same_one is None:
+        key = version["content_id"], version["mtime_ns"], version["name"], version["added_in_scan_id"]
+        if key not in known:
+            known[key] = db.execute(
+                f"""
+                {_VERSION}
+                WHERE v.content_id = ? AND v.mtime_ns = ? AND v.name = ? AND v.added_in_scan_id < ?
+                ORDER BY v.added_in_scan_id DESC LIMIT 1
+                """,
+                key,
+            ).fetchone()
+        same_one = known[key]
     if same_one is not None or version["kind"] != "verify" or not version["inode"]:
         return same_one
     # A verify can find a file in a new place, and find it damaged. Some disks give the number of a deleted file to a new one, so the name has
@@ -285,7 +305,7 @@ def damaged_versions(db: sqlite3.Connection) -> list[DamagedVersion]:
         WITH found_new AS MATERIALIZED (  -- by a verify: maybe a file that was moved, and is damaged, see _version_before
             SELECT v.id, v.content_id, v.inode, v.mtime_ns, v.name, v.added_in_scan_id
             FROM file_version AS v
-            WHERE v.added_in_scan_id IN (SELECT value FROM json_each(:verifies)) AND v.inode > 0
+            WHERE v.added_in_scan_id IN (SELECT value FROM json_each(:verifies)) AND v.inode != 0  -- many are negative, see to_sqlite_integer
         ),
         damage AS MATERIALIZED (
             SELECT v.content_id
@@ -310,7 +330,8 @@ def damaged_versions(db: sqlite3.Connection) -> list[DamagedVersion]:
         """,
         {"verifies": json.dumps([scan_id for scan_id, is_verify in scans.items() if is_verify])},
     ).fetchall()
-    intact = {row["id"]: sha256_before_damage(db, row["id"]) for row in rows if not _SET_ASIDE.search(row["name"])}
+    known: _KnownVersions = {}
+    intact = {row["id"]: sha256_before_damage(db, row["id"], known) for row in rows if not _SET_ASIDE.search(row["name"])}
     return [
         DamagedVersion(row["id"], row["root_id"], row["added_in_scan_id"], intact[row["id"]])
         for row in rows

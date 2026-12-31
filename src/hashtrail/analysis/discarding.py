@@ -106,7 +106,8 @@ def _plan_for_hash(db: sqlite3.Connection, sha256: bytes, name: str) -> DiscardP
         """
         SELECT r.name, f.path, v.name, v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL
         FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id JOIN root AS r ON r.id = f.root_id
-        WHERE v.content_id = ? ORDER BY v.removed_in_scan_id IS NULL DESC, v.removed_in_scan_id DESC LIMIT 1
+        WHERE v.content_id = ?
+        ORDER BY v.removed_in_scan_id IS NULL DESC, v.mtime_ns IS NOT NULL DESC, v.removed_in_scan_id DESC LIMIT 1  -- a file rather than an entry of a list
         """,
         (row["id"] if row else None,),
     ).fetchone()

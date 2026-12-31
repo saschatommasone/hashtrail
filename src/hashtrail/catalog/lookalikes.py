@@ -17,13 +17,12 @@ Empty files don't matter here: some disks (exFAT) have no fixed inode number for
 
 import os
 import sqlite3
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from pathlib import Path
 
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import count_current_files
 from hashtrail.catalog.roots import Root, is_connected, list_roots, require_root
-from hashtrail.catalog.sql import named_list
 from hashtrail.mounted_disks import are_different_disks, is_on_network_disk
 from hashtrail.paths import join
 
@@ -107,31 +106,61 @@ def _roots_with_same_places(db: sqlite3.Connection, root: Root, candidates: list
     if not candidates:
         return []
     names = {other.id: other.name for other in candidates}
-    placeholders, params = named_list("other", list(names))
-    rows = db.execute(
-        f"""
-        SELECT mine.id, mine.name, my_folder.path AS folder, other_folder.root_id, other_folder.path AS other_folder
-        FROM folder       AS my_folder
-        JOIN file_version AS mine         ON mine.folder_id = my_folder.id AND mine.removed_in_scan_id IS NULL
-        JOIN content      AS c            ON c.id = mine.content_id AND c.size IS NOT 0
-        JOIN file_version AS other        ON other.content_id = mine.content_id AND other.name = mine.name
-                                         AND other.removed_in_scan_id IS NULL
-        JOIN folder       AS other_folder ON other_folder.id = other.folder_id
-        WHERE my_folder.root_id = :root_id AND other_folder.root_id IN ({placeholders})
-          AND abs(other.mtime_ns - mine.mtime_ns) <= :max_time_difference
-        """,
-        {"root_id": root.id, "max_time_difference": MAX_TIME_DIFFERENCE_NS, **params},
-    )
-    shared: dict[int, set[int]] = {other_id: set() for other_id in names}
-    for row in rows:
-        if is_same_place(join(row["folder"], row["name"]), join(row["other_folder"], row["name"])):
-            shared[row["root_id"]].add(row["id"])
-    my_files = _count_files(db, root.id)
+    my_files = {(path, content): (version_id, time) for version_id, content, time, path in _files_with_times(db, root.id)}
+    shared: dict[int, tuple[set[int], set[int]]] = {other_id: (set(), set()) for other_id in names}  # files of `root`, files there
+
+    def note(other_id: int, one: tuple[int, int] | None, other: tuple[int, int] | None) -> None:
+        if one is not None and other is not None and abs(one[1] - other[1]) <= MAX_TIME_DIFFERENCE_NS:
+            shared[other_id][0].add(one[0])
+            shared[other_id][1].add(other[0])
+
+    # As in `is_same_place`: one path is the end of the other one. To compare each file with all others that have its content would take
+    # hours, if some contents exist ten thousand times. But a path only has a few ends, and each can be looked up.
+    for other_id in names:
+        files_there = {(path, content): (version_id, time) for version_id, content, time, path in _files_with_times(db, other_id)}
+        for (path, content), file in files_there.items():
+            for end in _ends_of(path):
+                note(other_id, my_files.get((end, content)), file)
+        for (path, content), file in my_files.items():
+            for end in _ends_of(path):
+                note(other_id, file, files_there.get((end, content)))
+    file_count = _count_files(db, root.id)
     return [
         names[other_id]
-        for other_id, versions in shared.items()
-        if versions and len(versions) >= MIN_SHARED_FRACTION * min(my_files, _count_files(db, other_id))
+        for other_id, (mine, others) in shared.items()
+        if mine and _are_nearly_all(len(mine), len(others), file_count, _count_files(db, other_id))
     ]
+
+
+def _files_with_times(db: sqlite3.Connection, root_id: int) -> Iterator[tuple[int, int, int, str]]:
+    """(id, content, modification time, path) of all current files of a root that aren't empty, and that a scan has seen."""
+    rows = db.execute(
+        """
+        SELECT v.id, v.content_id, v.mtime_ns, f.path, v.name
+        FROM folder       AS f
+        JOIN file_version AS v ON v.folder_id = f.id AND v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL
+        JOIN content      AS c ON c.id = v.content_id AND c.size IS NOT 0
+        WHERE f.root_id = ?
+        """,
+        (root_id,),
+    )
+    return ((version_id, content, time, join(folder, name)) for version_id, content, time, folder, name in rows)
+
+
+def _ends_of(path: str) -> Iterator[str]:
+    """ "a/b/c.txt": also "b/c.txt" and "c.txt"."""
+    while path:
+        yield path
+        path = path.partition("/")[2]
+
+
+def _are_nearly_all(shared: int, shared_there: int, files: int, files_there: int) -> bool:
+    """True if two roots have nearly all files of the smaller one in common.
+
+    One file can have many names in one of them (hard links), or be in many subfolders. That doesn't make it more files of the other one. So
+    both sides are counted, and the smaller number is right. Then it also doesn't matter which one of the two roots is asked about.
+    """
+    return min(shared, shared_there) >= MIN_SHARED_FRACTION * min(files, files_there)
 
 
 def _can_be_the_smaller_one(db: sqlite3.Connection, root: Root) -> bool:
@@ -145,7 +174,7 @@ def _can_be_the_smaller_one(db: sqlite3.Connection, root: Root) -> bool:
         """
         SELECT EXISTS (
             SELECT 1 FROM file_version AS other
-            WHERE other.inode = mine.inode AND other.id != mine.id AND other.content_id = mine.content_id
+            WHERE other.inode = mine.inode AND other.id != mine.id AND +other.content_id = mine.content_id
               AND other.removed_in_scan_id IS NULL
         )
         FROM folder       AS f
@@ -180,7 +209,7 @@ def _roots_with_same_inodes(db: sqlite3.Connection, root: Root) -> list[str]:
     # Network disks round modification times, so they are compared in microseconds.
     rows = db.execute(
         """
-        SELECT other_root.id, other_root.name AS name, COUNT(DISTINCT mine.id) AS shared
+        SELECT other_root.id, other_root.name AS name, COUNT(DISTINCT mine.id) AS shared, COUNT(DISTINCT other.id) AS shared_there
         FROM folder       AS my_folder
         JOIN file_version AS mine         ON mine.folder_id = my_folder.id AND mine.removed_in_scan_id IS NULL
         JOIN content      AS c            ON c.id = mine.content_id AND c.size IS NOT 0
@@ -188,7 +217,7 @@ def _roots_with_same_inodes(db: sqlite3.Connection, root: Root) -> list[str]:
         JOIN folder       AS other_folder ON other_folder.id = other.folder_id
         JOIN root         AS other_root   ON other_root.id = other_folder.root_id
         WHERE my_folder.root_id = :root_id AND other_root.id != :root_id
-          AND other.content_id = mine.content_id
+          AND +other.content_id = mine.content_id  -- the "+" is for SQLite: search by the number, because some contents exist ten thousand times
           AND other.mtime_ns / 1000 = mine.mtime_ns / 1000
         GROUP BY other_root.id
         """,
@@ -198,7 +227,7 @@ def _roots_with_same_inodes(db: sqlite3.Connection, root: Root) -> list[str]:
     return [
         row["name"]
         for row in rows
-        if row["shared"] >= MIN_SHARED_FRACTION * min(my_files, _count_files(db, row["id"]))
+        if _are_nearly_all(row["shared"], row["shared_there"], my_files, _count_files(db, row["id"]))
     ]
 
 
@@ -213,7 +242,7 @@ def _some_shared_files(db: sqlite3.Connection, root: Root, other: Root) -> list[
         JOIN file_version AS other        ON other.inode = mine.inode AND other.removed_in_scan_id IS NULL
         JOIN folder       AS other_folder ON other_folder.id = other.folder_id
         WHERE my_folder.root_id = :root_id AND other_folder.root_id = :other_id
-          AND other.content_id = mine.content_id AND other.mtime_ns / 1000 = mine.mtime_ns / 1000
+          AND +other.content_id = mine.content_id AND other.mtime_ns / 1000 = mine.mtime_ns / 1000  -- "+": as above
         LIMIT :limit
         """,
         {"root_id": root.id, "other_id": other.id, "limit": FILES_TO_LOOK_AT},

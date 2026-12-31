@@ -106,7 +106,7 @@ class CopyDialog(QDialog):
         def work(db, report_progress, should_stop) -> CopyPlan:  # runs in the background
             path = folder_outside(db, folder_text)
             if path is not None:
-                outside = read_outside_folder(db, path, known, should_stop=should_stop)
+                outside = read_outside_folder(db, path, known, should_stop=should_stop, copy_roots=copy_roots)
                 return plan_copying(db, outside.root, "", folder_for_copies(db, target), copy_roots, should_stop, outside)
             root, folder = resolve_location(db, folder_text)
             return plan_copying(db, root, folder, folder_for_copies(db, target), copy_roots, should_stop, without_roots=without_roots)

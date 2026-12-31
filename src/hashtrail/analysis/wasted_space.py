@@ -145,7 +145,7 @@ def _add_waste(
         names_of_copy[version_id if inode is None else (disks[folder_id], inode)].append(around[folder_id])
     if len(names_of_copy) < 2:
         return
-    if across_roots and len({id(names[0][-1]) for names in names_of_copy.values()}) < 2:
+    if across_roots and len({id(folders[-1]) for names in names_of_copy.values() for folders in names}) < 2:  # the last one is the root's
         return
     copies_in: dict[int, int] = defaultdict(int)  # number of copies that are completely in a folder
     found: dict[int, FolderWaste] = {}

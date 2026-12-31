@@ -2,6 +2,7 @@
 
 import shlex
 import sqlite3
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Annotated, Optional
 
@@ -28,7 +29,7 @@ from hashtrail.catalog.roots import known_names, require_root
 from hashtrail.catalog.scans import resolve_scan_reference
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.cli.app import BACKUPS, EXIT_CODE_NOT_SURE, app, catalog_connection
-from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, rows_to_show
+from hashtrail.cli.options import FormatOption, LimitOption, MinSizeOption, RootsOption, left_out_as_too_small, rows_to_show
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_answer, say_aside, say_doubts
 from hashtrail.scan.targets import folder_outside, resolve_location
@@ -69,7 +70,7 @@ def covered(
     --catalog-only, 0 also means: according to the last scans.)
     """
     with catalog_connection(ctx) as db:
-        outside = _read_if_outside(db, folder_text)
+        outside = _read_if_outside(db, folder_text, copies_in or [])
         if outside is not None:
             report = check_outside_folder(db, outside, copies_in or [])
         else:
@@ -91,13 +92,13 @@ def covered(
         raise typer.Exit(EXIT_CODE_NOT_SURE)
 
 
-def _read_if_outside(db: sqlite3.Connection, text: str) -> OutsideFolder | None:
+def _read_if_outside(db: sqlite3.Connection, text: str, copies_in: Sequence[str]) -> OutsideFolder | None:
     """What is in a folder that isn't in the catalog, e.g. on a memory card. None for the others."""
     folder = folder_outside(db, text)
     if folder is None:
         return None
     say_aside(f"{folder} isn't in the catalog. Its files are read now, but nothing of that is stored.", style="dim")
-    return read_outside_folder(db, folder)
+    return read_outside_folder(db, folder, copy_roots=copies_in)
 
 
 def _print_coverage(report: CoverageReport, rows: list[dict], columns: list[Column], remarks: list[str]) -> None:
@@ -139,7 +140,7 @@ def rescue(
     file, and compares each copy with the file, byte by byte.
     """
     with catalog_connection(ctx) as db:
-        outside = _read_if_outside(db, folder_text)
+        outside = _read_if_outside(db, folder_text, copies_in or [])
         root, folder = (outside.root, "") if outside is not None else resolve_location(db, folder_text)
         plan = plan_copying(
             db, root, folder, folder_for_copies(db, target), copies_in or [], outside=outside, without_roots=known_names(db, without or [])
@@ -240,7 +241,7 @@ def lost(
     if output_format is OutputFormat.table and contents:
         more = f" The {len(shown):,} most recent are shown." if len(shown) < len(contents) else ""
         say(f"{verdict}{more}")
-    say_doubts([*doubts, *remarks], output_format)
+    say_doubts([*doubts, *remarks, *left_out_as_too_small(min_size)], output_format)
 
 
 @app.command(rich_help_panel=BACKUPS)

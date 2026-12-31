@@ -4,19 +4,20 @@ Before a card is emptied, somebody wants to know whether all that is on it was c
 a nuisance: they all have the same name, and are empty right after that. So its files are read once, and coverage.py checks them
 like those of a root.
 
-A file can only have a copy if the catalog knows a content of the same size. So the others don't have to be read.
+A file can only have a copy if the catalog knows a content of the same size. So the others don't have to be read. Only an imported list
+doesn't say how big its files are: if the user wants to know whether everything is in such a list, all files have to be read.
 """
 
 import sqlite3
 from collections import deque
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from hashtrail.analysis.locations import PlaceOutside
 from hashtrail.catalog.files import CatalogFile
-from hashtrail.catalog.roots import Root, current_host, suggest_root_name
+from hashtrail.catalog.roots import Root, current_host, require_root, suggest_root_name
 from hashtrail.catalog.unreadable import NOT_FOUND, SAME_NAME_REASON, UnreadablePath
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import join
@@ -67,16 +68,19 @@ def read_outside_folder(
     known: OutsideFolder | None = None,
     on_progress: Callable[[ReadingProgress], None] = lambda progress: None,
     should_stop: Callable[[], bool] = lambda: False,
+    copy_roots: Sequence[str] = (),
 ) -> OutsideFolder:
     """List the files of a folder, and read those that could have a copy in the catalog.
 
     `known` is what was found in it a moment ago: files that look the same since then aren't read once more.
+    `copy_roots`: as for `check_outside_folder`. What is only in an imported list only counts if the user has named it.
     """
     if not folder.is_dir():
         raise HashtrailError(f"{folder} is not a folder. Is its disk connected?")
     outside = OutsideFolder(Root(0, suggest_root_name(folder, ()), folder, current_host()))
     # Also of what was discarded on purpose: then it needs no copy, see catalog/discards.py.
     sizes = {row[0] for row in db.execute("SELECT size FROM content UNION SELECT size FROM discarded_content")}
+    reads_all = any(_has_unknown_sizes(db, require_root(db, name)) for name in copy_roots)
     before = known.files if known is not None and known.root.path == folder else {}
     to_read: deque[tuple[str, ObservedFile]] = deque()
     bytes_to_read = 0
@@ -98,7 +102,7 @@ def read_outside_folder(
             is_same = old is not None and (old.inode, old.size, old.mtime_ns) == observed.identity
             sha256 = old.sha256 if is_same else b""
             files[observed.name] = _file(observed, sha256)
-            if not sha256 and observed.size and observed.size in sizes:
+            if not sha256 and observed.size and (reads_all or observed.size in sizes):
                 to_read.append((listing.path, observed))
                 bytes_to_read += observed.size
 
@@ -136,6 +140,16 @@ def read_outside_folder(
     if not outside.unreadable and not any(outside.files.values()):
         raise HashtrailError(f"There are no files in {folder}.")
     return outside
+
+
+def _has_unknown_sizes(db: sqlite3.Connection, root: Root) -> bool:
+    query = """
+        SELECT EXISTS (
+            SELECT 1 FROM folder AS f JOIN file_version AS v ON v.folder_id = f.id AND v.removed_in_scan_id IS NULL JOIN content AS c ON c.id = v.content_id
+            WHERE f.root_id = ? AND c.size IS NULL
+        )
+    """
+    return bool(db.execute(query, (root.id,)).fetchone()[0])
 
 
 def _read(

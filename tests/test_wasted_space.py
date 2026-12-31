@@ -6,6 +6,7 @@ import os
 import pytest
 from typer.testing import CliRunner
 
+from hashtrail.analysis.duplicates import find_duplicates
 from hashtrail.analysis.wasted_space import find_wasteful_folders
 from hashtrail.cli import app
 from hashtrail.importing.manifest import import_manifests
@@ -56,6 +57,16 @@ def test_hard_links_and_lists_waste_nothing(db, tmp_path):
     assert found(db) == {}
     scan(db, tmp_path, usb={"x": "x"})
     assert found(db) == {"usb:/": (1, 1), "nas:/": (1, 1)}  # not nas:a: the other name of this file is outside of it
+
+
+def test_copies_in_different_roots_if_a_file_has_a_name_in_both(db, tmp_path):
+    """As for `find_duplicates`: the content is in both roots, although the first name of each copy is in the same one."""
+    scan(db, tmp_path, nas={"a": "x", "b": "x"}, usb={"y": "y"})
+    os.link(tmp_path / "nas/a", tmp_path / "usb/a")
+    scan_tree(db, tmp_path / "usb", "usb")
+    [group] = find_duplicates(db, across_roots=True)
+    assert (group.copies, group.root_count) == (2, 2)
+    assert {folder.location.label: folder.wasted_files for folder in find_wasteful_folders(db, across_roots=True)} == {"nas:/": 1}
 
 
 def test_search_can_be_stopped(db, tmp_path):

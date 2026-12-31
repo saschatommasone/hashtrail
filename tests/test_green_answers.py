@@ -380,7 +380,6 @@ def check_losses(world: World) -> None:
         """
         SELECT DISTINCT c.sha256, f.path
         FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id JOIN content AS c ON c.id = v.content_id
-        WHERE v.mtime_ns IS NOT NULL
         """
     )
     ever_seen = {content for content, folder in rows if not can_be_gone_tomorrow(folder)} & {sha256(text) for text in world.saved}

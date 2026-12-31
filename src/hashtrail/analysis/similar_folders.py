@@ -34,16 +34,18 @@ when "Backup 2021" holds nothing but "Backup 2021/data", the pair is shown with 
 2021", the folder one would delete. Folders that this leaves out are compared on their own, if
 they hold some of the common contents: A/best-of can lie inside B, too.
 
-Contents found in very many folders (`max_folders`) are ignored, like the most common
-words in a search engine: an empty file or a standard icon says nothing about which
-folders belong together.
+Contents found in very many folders (`max_folders`) are no reason to compare two of them, like the most
+common words in a search engine: a standard icon says nothing about which folders belong together. But as
+soon as two folders are compared, they count like all others. Otherwise, "all of A is also in B" could be
+wrong. Only empty files never count: there is nothing in them.
 """
 
 import posixpath
 import sqlite3
 import time
+from array import array
 from collections import defaultdict
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import combinations, product
 
@@ -73,17 +75,17 @@ class SimilarFolders:
     a_in_b: float  # share of A that is also in B: 1.0 means all of A is also in B
     b_in_a: float
     jaccard: float  # common / all contents in A or B: 1.0 means the same contents
+    only_in_a: int  # contents of A that aren't in B. If the shares are measured by size, some of these can have no known size
+    only_in_b: int
     heap: Heap | None = None  # which of the two should rather be cleaned up, if that is clear
 
     @property
     def relation(self) -> str:
         """The relation of A and B in words."""
-        if self.a_in_b == 1 and self.b_in_a == 1:
-            text = "same contents"
-        elif self.a_in_b == 1:
-            text = "all of A is also in B"
+        if not self.only_in_a:
+            text = "all of A is also in B" if self.only_in_b else "same contents"
         else:
-            text = f"{format_share(self.a_in_b)} of A is also in B"
+            text = f"{'nearly all' if self.a_in_b == 1 else format_share(self.a_in_b)} of A is also in B"
         listed = [name for name, folder in (("A", self.folder_a), ("B", self.folder_b)) if folder.only_in_manifest]
         return f"{text} ({' and '.join(listed)} only according to an imported list)" if listed else text
 
@@ -125,7 +127,7 @@ def find_similar_folders(
     min_common      ... and they have at least this many contents in common
     by_bytes        measure shares and order by size instead of by number of contents
     min_size        ignore smaller files; the default of 1 ignores empty files
-    max_folders     ignore contents found in more folders than this
+    max_folders     contents found in more folders than this are no reason to compare two folders. (But they count if these are compared)
     include_nested  also show pairs that lie inside a pair that is shown already
                     (e.g. the photo folders of two backups that are copies of each other)
     should_stop     asked regularly; if it returns True, ScanCancelled is raised
@@ -133,10 +135,9 @@ def find_similar_folders(
     started = time.monotonic()
     roots = [root for root in list_roots(db) if not root_names or root.name in root_names]
     tree = _FolderTree(db, roots)
-    groups, ignored_contents = _group_contents(db, tree, min_size, max_folders)
-    tree.count_contents(groups)
+    groups, common_ones = _group_contents(db, tree, min_size, max_folders, should_stop)
 
-    search = _PairSearch(tree, min_overlap, min_common, by_bytes, include_nested, should_stop)
+    search = _PairSearch(tree, common_ones, min_overlap, min_common, by_bytes, include_nested, should_stop)
     results = search.run(_pairs_to_start_with(groups, tree, across_roots, within_roots))
     results.sort(
         key=lambda pair: (
@@ -150,7 +151,7 @@ def find_similar_folders(
     log.info(
         "dirs.compared",
         content_groups=len(groups),
-        ignored_contents=ignored_contents,
+        contents_in_many_folders=common_ones.count,
         compared_pairs=search.compared_count,
         similar_pairs=len(results),
         duration_s=round(time.monotonic() - started, 1),
@@ -169,6 +170,31 @@ class _ContentGroup:
     bytes: int
     folders: tuple[int, ...]  # the nodes of these folders
     holders: frozenset[int]  # ... and of all folders above them, too
+
+
+class _CommonContents:
+    """Contents that are in very many folders (see `max_folders`). There can be many of them, so this takes as little memory as possible."""
+
+    def __init__(self):
+        self.count = 0
+        self._files: list[int] = []  # of each group of contents that are in the same folders
+        self._bytes: list[int] = []
+        self._groups_in: dict[int, array] = {}  # node -> the numbers of the groups that are in it or below it
+
+    def add(self, files: int, size: int, holders: Iterable[int]) -> None:
+        for node in holders:
+            self._groups_in.setdefault(node, array("I")).append(len(self._files))
+        self.count += files
+        self._files.append(files)
+        self._bytes.append(size)
+
+    def in_both(self, first: int, second: int) -> tuple[int, int]:
+        """How many of these contents are in both folders, and their size."""
+        in_first, in_second = self._groups_in.get(first), self._groups_in.get(second)
+        if in_first is None or in_second is None:
+            return 0, 0
+        groups = set(in_first).intersection(in_second)
+        return sum(self._files[group] for group in groups), sum(self._bytes[group] for group in groups)
 
 
 class _FolderTree:
@@ -211,12 +237,15 @@ class _FolderTree:
             yield node
             node = self.parent[node]
 
-    def count_contents(self, groups: list[_ContentGroup]) -> None:
-        """Fill in files_in and bytes_in. Each content counts once per folder, even if it's there twice."""
-        for group in groups:
-            for node in group.holders:
-                self.files_in[node] += group.files
-                self.bytes_in[node] += group.bytes
+    def holders(self, folders: Iterable[int]) -> frozenset[int]:
+        """These nodes, and all folders above them."""
+        return frozenset(holder for node in folders for holder in self.with_parents(node))
+
+    def count_contents(self, files: int, size: int, holders: Iterable[int]) -> None:
+        """Add to files_in and bytes_in. Each content counts once per folder, even if it's there twice."""
+        for node in holders:
+            self.files_in[node] += files
+            self.bytes_in[node] += size
 
     def _get_or_create_node(self, root_id: int, path: str) -> int:
         key = (root_id, path)
@@ -232,12 +261,11 @@ class _FolderTree:
 
 
 def _group_contents(
-    db: sqlite3.Connection, tree: _FolderTree, min_size: int, max_folders: int
-) -> tuple[list[_ContentGroup], int]:
-    """Group the current contents by the set of folders they are in (see step 1 above).
+    db: sqlite3.Connection, tree: _FolderTree, min_size: int, max_folders: int, should_stop: Callable[[], bool]
+) -> tuple[list[_ContentGroup], _CommonContents]:
+    """Group the current contents by the set of folders they are in (see step 1 above), and count them in the tree.
 
-    Returns the groups, and the number of contents that were ignored because they are in
-    more than `max_folders` folders.
+    Returns the groups, and, on their own, those contents that are in more than `max_folders` folders.
     """
     rows = db.execute(
         """
@@ -250,24 +278,26 @@ def _group_contents(
         (min_size,),
     )
     totals: dict[tuple[int, ...], list[int]] = defaultdict(lambda: [0, 0])  # nodes -> [files, bytes]
-    ignored_contents = 0
     for size, folder_id_list in rows:
         folder_ids = map(int, folder_id_list.split(","))
         # Folders of roots that aren't looked at have no node.
         nodes = sorted(tree.node_of_folder[folder_id] for folder_id in folder_ids if folder_id in tree.node_of_folder)
         if not nodes:
             continue
-        if len(nodes) > max_folders:
-            ignored_contents += 1
-            continue
         total = totals[tuple(nodes)]
         total[0] += 1
         total[1] += size or 0
-    groups = [
-        _ContentGroup(files, size, nodes, frozenset(holder for node in nodes for holder in tree.with_parents(node)))
-        for nodes, (files, size) in totals.items()
-    ]
-    return groups, ignored_contents
+    groups, common_ones = [], _CommonContents()
+    for nodes, (files, size) in totals.items():
+        if should_stop():
+            raise ScanCancelled("The search was cancelled.")
+        holders = tree.holders(nodes)
+        tree.count_contents(files, size, holders)
+        if len(nodes) > max_folders:
+            common_ones.add(files, size, holders)
+        else:
+            groups.append(_ContentGroup(files, size, nodes, holders))
+    return groups, common_ones
 
 
 # --- finding the pairs ---------------------------------------------------------------------
@@ -319,6 +349,7 @@ class _PairSearch:
     def __init__(
         self,
         tree: _FolderTree,
+        common_ones: _CommonContents,
         min_overlap: float,
         min_common: int,
         by_bytes: bool,
@@ -326,6 +357,7 @@ class _PairSearch:
         should_stop: Callable[[], bool],
     ):
         self._tree = tree
+        self._common_ones = common_ones
         self._min_overlap = min_overlap
         self._min_common = min_common
         self._by_bytes = by_bytes
@@ -460,8 +492,9 @@ class _PairSearch:
 
     def _compare(self, first: int, second: int, common: list[_ContentGroup]) -> SimilarFolders | None:
         """The two folders as a result, with A as the one that lies more inside the other."""
-        common_files = sum(group.files for group in common)
-        common_bytes = sum(group.bytes for group in common)
+        common_files, common_bytes = self._common_ones.in_both(first, second)
+        common_files += sum(group.files for group in common)
+        common_bytes += sum(group.bytes for group in common)
         if self._by_bytes:
             shared, sizes = common_bytes, self._tree.bytes_in
         else:
@@ -479,6 +512,8 @@ class _PairSearch:
             a_in_b=a_in_b,
             b_in_a=shared / sizes[node_b],
             jaccard=shared / (sizes[node_a] + sizes[node_b] - shared),
+            only_in_a=self._tree.files_in[node_a] - common_files,
+            only_in_b=self._tree.files_in[node_b] - common_files,
             heap=self._find_heap(node_a, node_b, common) if a_in_b >= self._min_overlap else None,  # the others aren't shown
         )
 

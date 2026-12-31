@@ -135,6 +135,23 @@ def test_copies_that_do_not_count(db, tmp_path):
     assert without_copy(check(db, tmp_path / "card", copy_roots=["nas"])) == ["a"]
 
 
+def test_list_that_does_not_say_how_big_its_files_are(db, tmp_path, files_read):
+    """With copies in an imported list: its files were never found on the card, because only files of a known size were read."""
+    write_files(tmp_path / "card", {"a": "text a", "b": "another text"})
+    scan(db, tmp_path, nas={"c": "text c"})
+    (tmp_path / "list").write_text(f"{sha256('another text').hex()}  /old/b\n")
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    card = (tmp_path / "card").resolve()
+    files_read.clear()
+    first = read_outside_folder(db, card)
+    assert files_read == ["a"] and without_copy(check_outside_folder(db, first)) == ["a", "b"]  # nobody has named the list, so it doesn't count
+    again = read_outside_folder(db, card, known=first, copy_roots=["old"])
+    report = check_outside_folder(db, again, ["old"])
+    assert files_read == ["a", "b"] and without_copy(report) == ["a"] and "only known from an imported list" in report.only_because_named[0]
+    result = CliRunner().invoke(app, ["--catalog", str(tmp_path / "catalog.db"), "covered", str(card), "--in", "old"])
+    assert result.exit_code == 1 and "1 of its 2 files can't be found anywhere else" in " ".join(result.output.split())
+
+
 def test_files_on_the_card_itself_are_no_copies(db, tmp_path):
     """A card can have been a root once, or a part of it is one. Then its own files are in the catalog."""
     write_files(tmp_path / "card", {"DCIM/a": "a", "b": "b"})

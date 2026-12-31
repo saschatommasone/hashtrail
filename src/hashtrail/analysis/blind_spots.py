@@ -59,6 +59,7 @@ def doubts_about_losses(db: sqlite3.Connection, root_names: Sequence[str] = ()) 
         _contents_not_readable_anymore(db, root_names),
         _contents_only_left_in(db, bins, in_bins, root_names),
         _contents_only_left_in(db, old_folders, not_seen, root_names, or_in=bins),
+        _contents_only_in_lists(db, root_names),
     )
 
 
@@ -329,19 +330,21 @@ def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[
     """Files that were read once, but not by the last scan, and that are the only ones with their content."""
     rows = db.execute(
         """
+        WITH unreadable AS MATERIALIZED (SELECT value AS version_id FROM json_each(:unreadable)),
+        only_there AS MATERIALIZED (  -- each content once: some exist ten thousand times
+            SELECT it.content_id FROM (SELECT DISTINCT content_id FROM file_version WHERE id IN unreadable) AS it
+            WHERE NOT EXISTS (
+                SELECT 1 FROM file_version AS other
+                WHERE other.content_id = it.content_id AND other.removed_in_scan_id IS NULL AND other.mtime_ns IS NOT NULL
+                  AND other.id NOT IN unreadable
+            )
+        )
         SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name
         FROM file_version AS v
         JOIN folder  AS f ON f.id = v.folder_id
         JOIN root    AS r ON r.id = f.root_id
         JOIN content AS c ON c.id = v.content_id
-        WHERE v.id IN (SELECT value FROM json_each(:unreadable))
-          AND c.size > 0
-          AND NOT EXISTS (
-              SELECT 1 FROM file_version AS other
-              WHERE other.content_id = v.content_id AND other.removed_in_scan_id IS NULL
-                AND other.mtime_ns IS NOT NULL
-                AND other.id NOT IN (SELECT value FROM json_each(:unreadable))
-          )
+        WHERE v.id IN unreadable AND v.content_id IN only_there AND c.size > 0
         ORDER BY r.name, f.path, v.name
         """,
         {"unreadable": json.dumps(list(unreadable_version_ids(db)))},
@@ -356,6 +359,45 @@ def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[
     return (
         f"{plural(len(files), 'file')} can't be read anymore, and no other file with the same content is known. "
         f"Whether it still exists is unknown, e.g. {files[0].label}."
+    )
+
+
+def _contents_only_in_lists(db: sqlite3.Connection, root_names: Sequence[str]) -> str:
+    """Contents of imported lists that no scan has found on any disk. They existed once, so they can be lost, but nobody has seen them go.
+
+    Not those that a scan has found gone, because these are in the answer itself.
+    """
+    rows = db.execute(
+        """
+        SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name, MIN(v.id)
+        FROM file_version AS v
+        JOIN folder  AS f ON f.id = v.folder_id
+        JOIN root    AS r ON r.id = f.root_id
+        JOIN content AS c ON c.id = v.content_id
+        WHERE v.removed_in_scan_id IS NULL AND v.mtime_ns IS NULL AND c.size IS NOT 0
+          AND (:all_roots OR r.name IN (SELECT value FROM json_each(:root_names)))
+          AND v.content_id NOT IN (SELECT value FROM json_each(:discarded))
+          AND v.content_id NOT IN (SELECT content_id FROM file_version WHERE removed_in_scan_id IS NULL AND mtime_ns IS NOT NULL)
+          AND v.content_id NOT IN (
+              SELECT gone.content_id
+              FROM file_version AS gone
+              JOIN folder AS its_folder ON its_folder.id = gone.folder_id
+              JOIN root   AS its_root   ON its_root.id = its_folder.root_id
+              WHERE gone.removed_in_scan_id IS NOT NULL AND (:all_roots OR its_root.name IN (SELECT value FROM json_each(:root_names)))
+          )
+        GROUP BY v.content_id
+        ORDER BY r.name, f.path, v.name
+        """,
+        {"all_roots": not root_names, "root_names": json.dumps(list(root_names)), "discarded": json.dumps(discarded_content_ids(db))},
+    )
+    files = [Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"])) for row in rows]
+    if not files:
+        return ""
+    names = dict.fromkeys(file.root_name for file in files)
+    return (
+        f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only known from imported lists. No scan has found {'it' if len(files) == 1 else 'them'} on a disk, "
+        f"so nobody knows whether {'it still exists' if len(files) == 1 else 'they still exist'}, e.g. {files[0].label}. “Files without backup” "
+        f"(hashtrail unique) lists what is only in {', '.join(names)}."
     )
 
 
@@ -375,7 +417,7 @@ def _contents_only_left_in(
         unreadable AS MATERIALIZED (SELECT value AS version_id FROM json_each(:unreadable)),
         left_there AS MATERIALIZED (
             SELECT DISTINCT v.content_id FROM file_version AS v JOIN content AS c ON c.id = v.content_id
-            WHERE v.folder_id IN there AND v.removed_in_scan_id IS NULL AND c.size > 0 AND v.id NOT IN unreadable
+            WHERE v.folder_id IN there AND v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL AND c.size > 0 AND v.id NOT IN unreadable
         )
         SELECT r.name AS root_name, r.path AS root_folder, f.path AS folder, v.name, MAX(COALESCE(v.removed_in_scan_id, 1e18))
         FROM left_there

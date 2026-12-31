@@ -197,7 +197,7 @@ class CoverageReport:
         if self.only_because_named:
             names = ", ".join(place.root_name for place in self.copy_places)
             are_all = self.doubtful_count == sum(place.file_count for place in self.copy_places)
-            which = "these are" if are_all else f"{self.doubtful_count:,} of these files {'is' if self.doubtful_count == 1 else 'are'}"
+            which = ("this is" if self.doubtful_count == 1 else "these are") if are_all else f"{self.doubtful_count:,} of these files {'is' if self.doubtful_count == 1 else 'are'}"
             return f"Everything in {folder} is also in {names}, but {which} probably no real {'copy' if self.doubtful_count == 1 else 'copies'}!"
         if self.either_or:
             return describe_either_or(self.folder.label, self.either_or, self.either_or_count)
@@ -552,12 +552,25 @@ class _CopyFinder:
         self._on_network = {other.name for other in roots if other.name in self._connected and is_on_network_disk(other.path)}
         self._folder_is_on_network = self._can_see_folder and is_on_network_disk(root.path)
         self._copies = self._copies_outside(folder, contents)
+        # Some contents exist ten thousand times, in the folder and outside of it. To look at each copy for each file would take hours then. So
+        # copies that don't count for one file, and won't for any other, are left out after that. By content: the copies that are left, and why
+        # the others don't count (the last reason that was found).
+        self._left: dict[int, list[Copy]] = {}
+        self._why_not_others: dict[int, str] = {}
+        self._never_count: set[int] = set()  # found just now (ids of versions)
 
     def find_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
         """A copy of the file (which is at `where`) that can be relied on. If there is none: None, and why (if known)."""
-        why_not, doubtful, synced = "", None, None
+        found = self._look_for_copy(file, where)
+        if self._never_count:
+            self._left[file.content_id] = [copy for copy in self._best_first(file.content_id) if copy.version_id not in self._never_count]
+            self._never_count.clear()
+        return found
+
+    def _look_for_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
+        why_not, doubtful, synced = self._why_not_others.get(file.content_id, ""), None, None
         copies = self._copies.get(file.content_id, [])
-        for copy in self._best_first(copies):
+        for copy in self._best_first(file.content_id):
             why_not, doubt = self._why_not_counted(file, where, copy)
             if why_not:
                 continue
@@ -583,9 +596,12 @@ class _CopyFinder:
         self._doubtful[copy.root.name, doubt] += 1
         return copy, ""
 
-    def _best_first(self, copies: Sequence[Copy]) -> list[Copy]:
-        """Prefer copies that stay, and those that can be looked at right now."""
-        return sorted(copies, key=lambda copy: (self._folder_that_could_go(copy) != "", copy.root.name not in self._connected))
+    def _best_first(self, content_id: int) -> list[Copy]:
+        """The copies of a content that may count. Prefer those that stay, and those that can be looked at right now."""
+        if content_id not in self._left:
+            copies = self._copies.get(content_id, [])
+            self._left[content_id] = sorted(copies, key=lambda copy: (self._folder_that_could_go(copy) != "", copy.root.name not in self._connected))
+        return self._left[content_id]
 
     def with_answers(self, files: Iterable[tuple[CatalogFile, Location]]) -> Iterator[tuple[CatalogFile, Location]]:
         """The same files. On a network disk, what `find_copy` will ask about the next ones is asked ahead, several questions at the same time."""
@@ -602,7 +618,7 @@ class _CopyFinder:
         file, where = file_and_place
         if file.size == 0:
             return self._disk.ask_whether_empty(where) if self._can_see_folder else []
-        copy = next(iter(self._best_first(self._copies.get(file.content_id, []))), None)
+        copy = next(iter(self._best_first(file.content_id)), None)
         if copy is None or copy.root.name not in self._connected:
             return []
         return self._disk.ask_about(where, copy)
@@ -683,18 +699,30 @@ class _CopyFinder:
 
         Or why it probably can't: that is the second text, but only if the user has named its root. Then hashtrail may be wrong.
         """
+        label, is_named = copy.location.label, self._only_named_roots
         doubt = _LOOKALIKE if copy.root.name in self._lookalikes else ""
-        if doubt and not self._only_named_roots:  # nobody has to look at the disk
-            return f"{doubt} ({copy.root.name} looks like the same folder): {copy.location.label}", ""
-        problem = self._problem_in_catalog(file, copy)
+        if doubt and not is_named:  # nobody has to look at the disk
+            return self._never(file, copy, f"{doubt} ({copy.root.name} looks like the same folder): {label}"), ""
+        if problem := self._problem_in_catalog(copy):
+            return self._never(file, copy, f"{problem}: {label}"), ""
+        if copy.root.id == self._root.id and copy.inode is not None and copy.inode == file.inode and file.links == 1:  # hard links have more than one link
+            return f"the same file under another name, not a copy: {label}", ""
         doubt = doubt or self._doubt_in_catalog(file, where, copy)
-        if not problem and (self._only_named_roots or not doubt) and copy.root.name in self._connected:
+        if doubt in (_ONLY_LISTED, _TIME_MACHINE) and not is_named:
+            return self._never(file, copy, f"{doubt}: {label}"), ""
+        if (is_named or not doubt) and copy.root.name in self._connected:
             problem, details = self._look_at_copy(file, copy)
-            if not problem and not doubt and self._disk.is_same_file_elsewhere(where, copy.location, details):
+            if problem:
+                return self._never(file, copy, f"{problem}: {label}"), ""
+            if not doubt and self._disk.is_same_file_elsewhere(where, copy.location, details):
                 doubt = _SAME_FILE
-        if not self._only_named_roots:
-            problem, doubt = problem or doubt, ""
-        return f"{problem}: {copy.location.label}" if problem else "", doubt
+        return ("", doubt) if is_named or not doubt else (f"{doubt}: {label}", "")
+
+    def _never(self, file: CatalogFile, copy: Copy, why_not: str) -> str:
+        """This copy doesn't count for any other file with this content either: see `find_copy`."""
+        self._never_count.add(copy.version_id)
+        self._why_not_others[file.content_id] = why_not
+        return why_not
 
     def _look_at_copy(self, file: CatalogFile, copy: Copy) -> tuple[str, os.stat_result | None]:
         """What is wrong with a copy on the disk right now, and what the disk says about it."""
@@ -709,15 +737,13 @@ class _CopyFinder:
             return "", details
         return DiskCheck.GONE_OR_CHANGED if problem == CHANGED_WITH_OLD_DATE else f"the copy can't be read ({problem})", details
 
-    def _problem_in_catalog(self, file: CatalogFile, copy: Copy) -> str:
+    def _problem_in_catalog(self, copy: Copy) -> str:
         if copy.root.name in self._gone:
             return f"the folder of {copy.root.name} doesn't exist anymore"
         if copy.version_id in self._unreadable_ids:
             return "the last scan could not read the copy"
         if can_be_gone_tomorrow(copy.location.disk_path.parent.as_posix()):
             return "it is in a recycle bin, a snapshot or a cache, so it can be gone tomorrow"
-        if copy.root.id == self._root.id and copy.inode is not None and copy.inode == file.inode and file.links == 1:
-            return "the same file under another name, not a copy"  # hard links have more than one link
         return ""
 
     def _doubt_in_catalog(self, file: CatalogFile, where: Location, copy: Copy) -> str:

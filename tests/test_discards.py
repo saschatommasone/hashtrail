@@ -138,6 +138,15 @@ def test_hashes(db, tmp_path):
             plan_discarding(db, text)
 
 
+def test_hash_that_is_in_a_list_and_on_a_disk(db, tmp_path):
+    """The plan only looked at one of the places, and that could be the list. Then it didn't say that the file is still there."""
+    (tmp_path / "list").write_text(f"{sha256('a').hex()}  /old/a\n")
+    import_manifests(db, "old", [tmp_path / "list"], "/old")
+    scan(db, tmp_path, usb={"a": "a"})
+    plan = plan_discarding(db, sha256("a").hex())
+    assert (places(plan), plan.still_there) == (["usb:a"], 1)
+
+
 def test_files_and_folders_that_are_not_in_the_catalog(db, tmp_path):
     scan(db, tmp_path, usb={"a": "a"})
     write_files(tmp_path / "downloads", {"x.jpg": "x"})
@@ -270,6 +279,17 @@ def test_marks_are_never_lost_with_an_old_backup(db, tmp_path):
     db.execute("DELETE FROM discarded_content")
     db.commit()
     assert not backups._has_everything(backups.back_up(db), last)
+
+
+def test_backup_that_knows_when_a_mark_was_taken_back_stays(db, tmp_path):
+    """After going back to an older backup, the mark counts again. Only the backup from before that still knows that it was taken back once."""
+    scan(db, tmp_path, usb={"a": "a"})
+    mark = discard(db, "usb:a")
+    take_back(db, mark.id)
+    before = backups.back_up(db)
+    db.execute("UPDATE discard SET taken_back_at = NULL")  # what going back does
+    db.commit()
+    assert not backups._has_everything(backups.back_up(db), before)
 
 
 def test_note_that_is_too_long(db, tmp_path):

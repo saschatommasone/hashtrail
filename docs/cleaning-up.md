@@ -11,7 +11,8 @@ hashtrail never deletes anything. It tells you what you could delete, and this p
    not both.
 4. Scan again, also if you deleted the whole folder of a root. Then hashtrail asks whether to record its files as removed. Without
    that, they would still be listed as if they existed.
-5. "Lost files" (`hashtrail lost`) confirms that nothing disappeared from everywhere. It also lists what a [damaged file](#replacing-damaged-files) contained, if no
+5. "Lost files" (`hashtrail lost`) confirms that nothing disappeared from everywhere. It says if something is only known from an imported list, and no scan
+   has ever found it on a disk. It also lists what a [damaged file](#replacing-damaged-files) contained, if no
    intact copy is left, and mentions what is only left in a recycle bin.
 
 <picture>
@@ -85,7 +86,8 @@ follows the same rules as for a scanned folder, see [What counts as a copy](#wha
 - Scan the folder with the copies first. Only what is in the catalog counts.
 - If something wasn't copied yet, "Copy these first…" (`hashtrail rescue /Volumes/CARD /Volumes/nas/Photos -o copy.sh`) makes
   [a script for that](#when-a-few-files-have-to-be-copied-first). Run it, scan the folder with the copies, and check the card once more.
-- It is mostly fast: a file that has another size than all files in the catalog can't have a copy, so it isn't read.
+- It is mostly fast: a file that has another size than all files in the catalog can't have a copy, so it isn't read. (Only if you ask for copies in an
+  imported list, all files are read, because most lists don't say how big their files are.)
 - To check the copies themselves, and not what the Mac remembers of them, eject the disk with the copies and connect it again before you scan it.
 
 ## A sorted folder and a heap
@@ -281,8 +283,9 @@ You can show only pairs in different roots (`--across-roots`), e.g. to see what 
 (`--within-roots`), e.g. to clean up one disk.
 
 The search goes from the top down and stops at the first match: if two backups are copies of each other, their photo folders are, too, but
-that is just detail (`--all` shows it). That also makes it fast. `--by bytes` weighs big files more than small ones. Empty files, and
-contents found in more than 50 folders (`--max-folders`), are ignored here, so "All of A is also in B" is no proof: always check with
+that is just detail (`--all` shows it). That also makes it fast. `--by bytes` weighs big files more than small ones. Contents found in more
+than 50 folders (`--max-folders`), such as icons and licences, are no reason to compare two folders. But as soon as two are compared, all files
+count, except empty ones. "All of A is also in B" is still only what the last scans have found: before you delete a folder, always check it with
 `hashtrail covered`. The exact rules are described in [`analysis/similar_folders.py`](../src/hashtrail/analysis/similar_folders.py).
 
 ## Verifying: are the copies still intact?

@@ -5,6 +5,7 @@ from typing import Annotated, Optional
 import typer
 
 from hashtrail.output import OutputFormat
+from hashtrail.units import format_size, parse_size
 
 FormatOption = Annotated[OutputFormat, typer.Option("--format", "-f", help="Print a table, CSV or JSON.")]
 
@@ -46,6 +47,12 @@ AllowMassRemovalOption = Annotated[
 WithBackupsOption = Annotated[
     bool, typer.Option("--with-backups", help="Also look at roots that are marked as backups (see: hashtrail wanted).")
 ]
+
+
+def left_out_as_too_small(min_size: str) -> list[str]:
+    """With a MinSizeOption, an answer such as "all of A is also in B" is only about a part of the files."""
+    size = parse_size(min_size)
+    return [f"Files smaller than {format_size(size)} were ignored, so this isn't about them."] if size > 1 else []
 
 
 def rows_to_show(ctx: typer.Context, limit: int, output_format: OutputFormat) -> int | None:

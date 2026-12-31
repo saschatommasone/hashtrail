@@ -111,6 +111,19 @@ def test_link_that_leads_into_another_root(db, tmp_path, monkeypatch, has_number
     assert not check_coverage(db, nas, "photos").is_covered and not check_coverage(db, photos, "").is_covered
 
 
+def test_many_names_of_one_file_do_not_make_two_roots_the_same_folder(db, tmp_path):
+    """The bigger root seemed to be the same folder as the smaller one, but not the other way round. So its files had no backup."""
+    write_files(tmp_path / "nas", {f"{number}.jpg": str(number) for number in range(4)} | {"new.jpg": "new"})
+    write_files(tmp_path / "usb", {"new.jpg": "new"})
+    for number in range(9):
+        os.link(tmp_path / "nas/0.jpg", tmp_path / f"usb/{number}.jpg")
+    for name in ("nas", "usb"):
+        scan_tree(db, tmp_path / name, name)
+    nas, usb = require_root(db, "nas"), require_root(db, "usb")
+    assert find_lookalike_roots(db, usb) == find_lookalike_roots(db, nas) == [] == find_lookalike_pairs(db)
+    assert "usb:new.jpg" not in {file.location.label for file in files_without_copy_in_other_roots(db, usb)}
+
+
 def test_empty_files_do_not_matter(db, tmp_path):
     # exFAT disks have no fixed inode numbers for empty files.
     write_files(tmp_path / "usb", {"a.jpg": "a", "b.jpg": "b", "empty 1": "", "empty 2": "", "empty 3": ""})

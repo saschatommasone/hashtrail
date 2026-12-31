@@ -172,8 +172,15 @@ def test_damaged_file_that_is_moved_is_still_damaged(db, usb):
     assert scan_tree(db, usb, "usb", verify=True).silent_changes == () and damaged_files(db) == {}
 
 
-def test_file_that_is_found_damaged_in_a_new_place(db, usb):
-    """The verify has said it once. But after that, "Damaged files" didn't know anything about it."""
+@pytest.mark.parametrize("numbers_begin_at", [0, 2**63])
+def test_file_that_is_found_damaged_in_a_new_place(db, usb, monkeypatch, numbers_begin_at):
+    """The verify has said it once. But after that, "Damaged files" didn't know anything about it.
+
+    Some disks have numbers that only fit into the catalog as negative ones. So has every second file on a disk that is mounted within a root.
+    """
+    simulate_inodes(monkeypatch, lambda number: number + numbers_begin_at)
+    scan_tree(db, usb, "usb")
+    assert (db.execute("SELECT MIN(inode) FROM file_version").fetchone()[0] < 0) == (numbers_begin_at > 0)
     (usb / "P").rename(usb / "Q")
     damage(usb / "Q/a.jpg", "bad!")
     [change] = scan_tree(db, usb, "usb", verify=True).silent_changes

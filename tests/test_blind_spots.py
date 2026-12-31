@@ -22,6 +22,7 @@ from hashtrail.analysis.blind_spots import (
     doubts_about_whole_folders,
     skipped_patterns,
 )
+from hashtrail.analysis.discarding import mark_as_discarded, plan_discarding
 from hashtrail.analysis.comparing import compare_folders
 from hashtrail.analysis.coverage import check_coverage
 from hashtrail.catalog import roots
@@ -314,6 +315,29 @@ def test_copies_are_in_doubt_if_the_last_scan_there_did_not_get_to_its_end(db, t
 
 
 # --- lost files ------------------------------------------------------------------------------
+
+
+def test_contents_that_only_an_imported_list_knows_may_be_lost(db, tmp_path):
+    """It was "Nothing is lost: everything that the catalog knows still exists", although no scan has found them anywhere."""
+    write_files(tmp_path / "nas", {"a.jpg": "a", "b.jpg": "b", "empty": ""})
+    scan_tree(db, tmp_path / "nas", "nas")
+    lines = [f"{sha256(text).hex()}  /old/{path}\n" for path, text in {"a": "a", "b": "b", "c": "c", "copy of c": "c", "#recycle/d": "d", "empty": ""}.items()]
+    (tmp_path / "list").write_text("".join(lines))
+    import_manifests(db, "old", [tmp_path / "list"], "/old", use_default_excludes=False)
+    assert find_lost_contents(db) == []
+    [doubt] = doubts_about_losses(db)
+    assert doubt.startswith("2 contents are only known from imported lists. No scan has found them on a disk") and "e.g. old:c." in doubt
+    assert doubts_about_losses(db, ["old"]) == [doubt] and doubts_about_losses(db, ["nas"]) == []
+    # What a scan has found gone is in the answer itself.
+    (tmp_path / "nas/b.jpg").unlink()
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert [content.last_location.label for content in find_lost_contents(db)] == ["nas:b.jpg"] and doubts_about_losses(db) == [doubt]
+    mark_as_discarded(db, plan_discarding(db, "old:c"))
+    [doubt] = doubts_about_losses(db)
+    assert doubt.startswith("1 content is only known")
+    write_files(tmp_path / "nas", {"found.jpg": "d"})
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert doubts_about_losses(db) == []
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")

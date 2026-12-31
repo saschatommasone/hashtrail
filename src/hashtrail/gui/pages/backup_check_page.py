@@ -195,7 +195,7 @@ class _FolderTab(_CheckTab):
         def work(db, report_progress, should_stop) -> tuple[CoverageReport, OutsideFolder | None]:  # runs in the background
             path = folder_outside(db, text)
             if path is not None:  # e.g. a memory card
-                outside = read_outside_folder(db, path, known, report_progress, should_stop)
+                outside = read_outside_folder(db, path, known, report_progress, should_stop, copy_roots)
                 return check_outside_folder(db, outside, copy_roots, should_stop, could_go), outside
             root, folder = resolve_location(db, text)
             return check_coverage(db, root, folder, copy_roots, should_stop=should_stop, could_go=could_go), None
