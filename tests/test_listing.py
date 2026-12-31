@@ -4,6 +4,7 @@ import errno
 import os
 import random
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from hashtrail.remote import helper
 from hashtrail.scan import walker
 from hashtrail.scan.bulk_listing import Entry, NotPossible, list_at_once
 from hashtrail.scan.excludes import ExcludeRules
-from hashtrail.scan.walker import walk_folders
+from hashtrail.scan.walker import FOLDERS_AHEAD, walk_folders
 
 from helpers import catalog_state, disk_state, scan_tree, write_files
 
@@ -145,19 +146,19 @@ def test_scan_of_a_network_disk(db, tmp_path, network_disk):
     assert catalog_state(db, "data") == {path: content for path, content in disk_state(tmp_path / "data").items() if path not in clutter}
 
 
-def test_slow_answers_come_at_the_same_time(tmp_path, monkeypatch, network_disk):
-    write_files(tmp_path / "data", {f"{number}/a": "x" for number in range(40)})
-    ask = walker._ask_one_by_one
+def test_several_folders_are_listed_at_the_same_time(tmp_path, monkeypatch, network_disk):
+    """No answer comes before all others that can be on their way have been asked for, too. (How long that takes says nothing: some computers are slow.)"""
+    write_files(tmp_path / "data", {f"{number}/a": "x" for number in range(4 * FOLDERS_AHEAD)})
+    ask, all_asked = walker._ask_one_by_one, threading.Barrier(FOLDERS_AHEAD)
 
-    def slowly(folder: Path) -> list[Entry]:
-        time.sleep(0.02)
+    def together(folder: Path) -> list[Entry]:
+        if folder != tmp_path / "data":  # that one comes first, and alone
+            all_asked.wait(30)  # an error if the others don't come
         return list(ask(folder))
 
-    monkeypatch.setattr(walker, "_ask_one_by_one", slowly)
-    monkeypatch.setattr(walker, "list_at_once", lambda folder: slowly(Path(folder)))
-    begin = time.perf_counter()
-    assert len(list(walk_folders(tmp_path / "data", "", ExcludeRules()))) == 41
-    assert time.perf_counter() - begin < 0.02 * 41 * 0.6  # one after the other, it takes longer than that
+    monkeypatch.setattr(walker, "_ask_one_by_one", lambda folder: list(ask(folder)))
+    monkeypatch.setattr(walker, "list_at_once", lambda folder: together(Path(folder)))
+    assert len(list(walk_folders(tmp_path / "data", "", ExcludeRules()))) == 4 * FOLDERS_AHEAD + 1
 
 
 def test_walk_can_be_given_up(tmp_path, network_disk):

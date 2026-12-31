@@ -58,10 +58,8 @@ def test_disk_that_answers(share):
 def test_disk_that_does_not_answer_is_left_alone_until_it_does(share):
     ask = roots.os.path.isdir
     threads_before = threading.active_count()
-    began = time.monotonic()
     assert [ask_disk(ask, f"/Volumes/nas/{folder}", if_silent="silent") for folder in range(20)] == ["silent"] * 20
-    assert time.monotonic() - began < 1  # only the first one has waited
-    assert threading.active_count() == threads_before + 1
+    assert threading.active_count() == threads_before + 1  # only the first one was asked, so only that one has waited
     assert ask_disk(ask, "/Volumes/usb", if_silent="silent") is False  # another disk
     share.set()
     while threading.active_count() > threads_before:

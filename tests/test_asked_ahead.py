@@ -124,7 +124,7 @@ def make_copies(db, top: Path, count: int) -> None:
 
 def test_several_questions_at_the_same_time(db, tmp_path, monkeypatch, on_network):
     make_copies(db, tmp_path, 100)
-    at_once, most, lock, asked = 0, 0, threading.Lock(), []
+    at_once, most, lock, asked, enough = 0, 0, threading.Lock(), [], threading.Event()
 
     def details_of(place: Path):
         nonlocal at_once, most
@@ -132,14 +132,19 @@ def test_several_questions_at_the_same_time(db, tmp_path, monkeypatch, on_networ
             at_once += 1
             most = max(most, at_once)
             asked.append(place)
-        time.sleep(0.002)
+            are_enough = at_once == 8
+        if are_enough:
+            time.sleep(0.1)  # if there were more threads, they would ask now
+            enough.set()
+        enough.wait(20)  # the first answers only come when 8 were asked for
+        enough.set()  # if there are never so many, `most` tells, and nobody has to wait again
         with lock:
             at_once -= 1
         return os.lstat(place)
 
     monkeypatch.setattr(disk_check, "details_of", details_of)
     assert check_coverage(db, require_root(db, "usb"), "").tone == "good"
-    assert 2 < most <= 8  # a NAS has other things to do, too
+    assert most == 8  # and not more: a NAS has other things to do, too
     # Each file and each copy once. (Before, each copy twice.)
     assert sorted(asked) == sorted(require_root(db, root).path / f"{number:03}" for root in ("usb", "nas") for number in range(100))
     assert all(wait_for_end(thread) for thread in threading.enumerate() if thread.name.startswith("ask-"))
@@ -170,12 +175,13 @@ def test_nothing_is_asked_too_early(db, tmp_path, on_network):
 
 def test_disk_that_stops_answering_does_not_hinder_stopping(db, tmp_path, monkeypatch, on_network):
     make_copies(db, tmp_path, 30)
-    is_back, silent_since = threading.Event(), []
+    is_back, is_silent, has_answered = threading.Event(), threading.Event(), []
 
     def details_of(place: Path):
         if place.name == "010" and threading.current_thread() is not threading.main_thread():
-            silent_since.append(time.monotonic())
+            is_silent.set()
             is_back.wait(20)
+            has_answered.append(place)
         return os.lstat(place)
 
     monkeypatch.setattr(disk_check, "details_of", details_of)
@@ -183,9 +189,9 @@ def test_disk_that_stops_answering_does_not_hinder_stopping(db, tmp_path, monkey
     heard: list[Step] = []
     try:
         with pytest.raises(ScanCancelled), listening(heard.append):
-            # By then, it has checked the files before that one, and is waiting for the disk.
-            check_coverage(db, require_root(db, "usb"), "", should_stop=lambda: bool(silent_since) and time.monotonic() - silent_since[0] > 1)
-        assert time.monotonic() - silent_since[0] < 10 and heard[-1].done == 10
+            # It has checked the files before that one, and now it waits for the disk.
+            check_coverage(db, require_root(db, "usb"), "", should_stop=lambda: is_silent.is_set() and bool(heard) and heard[-1].done == 10)
+        assert heard[-1].done == 10 and not has_answered  # the disk is still silent
     finally:
         is_back.set()
 
