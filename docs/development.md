@@ -62,6 +62,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `remote/` | the SSH helper (runs on the other machine) and the connection to it. The scanner on this computer uses two parts of the helper, too, so that both judge alike |
 | `analysis/duplicates.py`, `analysis/wasted_space.py` | duplicate files, and the folders with the most of them |
 | `analysis/similar_folders.py`, `analysis/comparing.py` | similar folders, and what is different in two folders |
+| `analysis/pairing.py`, `analysis/structure.py`, `gui/structure_view.py` | which file and which folder of A is which one in B, what the picture of them shows, and painting it |
 | `analysis/disk_risks.py`, `mounted_disks.py` | what exists only on one disk, and which folders are on the same one |
 | `analysis/retiring.py` | whether a whole disk can go, with all roots on it |
 | `analysis/outside.py` | reading a folder that isn't in the catalog, e.g. a memory card, so that `coverage.py` can check it |
@@ -105,6 +106,8 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 - [`test_green_answers.py`](../tests/test_green_answers.py) asks every question, not only whether a folder can go: is there a backup of everything, is anything lost, what if a disk
   dies, are two folders the same, are there damaged files? Before that, files can't be read anymore, are damaged silently, are in caches and clouds, scans are stopped, and disks unplugged.
   If an answer is good, and no doubt is mentioned, it must be true. A new kind of good news belongs in there, too.
+- [`test_structure.py`](../tests/test_structure.py) makes up two folders, where the second one is mostly the first one after somebody has tidied up, and clicks at random in the picture of them. Each file must
+  be in exactly one row, and every number, band and sentence must be true.
 - [`test_skipped.py`](../tests/test_skipped.py) counts the files in random folders: those in the catalog and those that were skipped must be all of them, however the folders are listed.
 - [`test_asked_ahead.py`](../tests/test_asked_ahead.py) checks folders in random worlds twice: with one question after the other, and with several at the same time. Both answers must be the same.
 - [`test_discards.py`](../tests/test_discards.py) marks and takes back at random what was discarded on purpose. Every content that is gone is either listed as lost, or somebody has marked it.
@@ -205,6 +208,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
 - All tests on the slow cores of a Mac, with the lowest priority (`taskpolicy -b`), because the computers of GitHub are slow, too.
 - The pages while they wait, without a screen. With an invented slow disk (a library that delays every question to it by 5 to 100 milliseconds), the window never stood still for more
   than 0.03 seconds, and with a million files for 0.13 seconds.
+- The tab "Structure": 6,800 more invented pairs of folders as in `test_structure.py`, and 5,300 random clicks, keys and changes while pictures were made in the background. With
+  half a million files in each folder, comparing them takes 10 seconds instead of 6, and the window never stood still for more than 0.05 seconds.
 - Checking a folder on the same slow disk: 6 to 11 times faster with several questions at the same time. All tests of that check, and 1,100 more random worlds as in `test_green_answers.py`, as if every disk
   was a network disk. For version 1.2.0, 3,000 others.
 

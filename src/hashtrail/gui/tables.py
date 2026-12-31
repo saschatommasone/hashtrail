@@ -93,7 +93,7 @@ class PlacePainter(QStyledItemDelegate):
         name, rest = self.shown_parts(option.text, area.width(), option.font)
         option.text = ""
         style.drawControl(QStyle.ControlElement.CE_ItemViewItem, option, painter, option.widget)  # the background
-        normal, bold = option.font, _bold(option.font)
+        normal, bold = option.font, bold_font(option.font)
         metrics = QFontMetricsF(normal)
         # At the same height as Qt writes the other columns: it rounds the height of a line up.
         line = QStyle.alignedRect(option.direction, LEFT, QSize(area.width(), math.ceil(metrics.height())), area)
@@ -111,7 +111,7 @@ class PlacePainter(QStyledItemDelegate):
         if not self._is_place(index):
             return size
         name = _split_place(index.data() or "")[0]
-        wider = QFontMetrics(_bold(option.font)).horizontalAdvance(name) - QFontMetrics(option.font).horizontalAdvance(name)
+        wider = QFontMetrics(bold_font(option.font)).horizontalAdvance(name) - QFontMetrics(option.font).horizontalAdvance(name)
         return size + QSize(max(wider, 0), 0)
 
     def _is_place(self, index: QModelIndex) -> bool:
@@ -121,7 +121,7 @@ class PlacePainter(QStyledItemDelegate):
     def shown_parts(text: str, width: int, font: QFont) -> tuple[str, str]:
         """The name of the root, and the rest of the text, as they fit into this width."""
         name, rest = _split_place(text)
-        bold, normal = QFontMetrics(_bold(font)), QFontMetrics(font)
+        bold, normal = QFontMetrics(bold_font(font)), QFontMetrics(font)
         name = bold.elidedText(name, Qt.TextElideMode.ElideMiddle, width)
         return name, normal.elidedText(rest, Qt.TextElideMode.ElideMiddle, max(width - bold.horizontalAdvance(name), 0))
 
@@ -134,7 +134,7 @@ def _split_place(text: str) -> tuple[str, str]:
     return name, colon + path
 
 
-def _bold(font: QFont) -> QFont:
+def bold_font(font: QFont) -> QFont:
     bold = QFont(font)
     bold.setWeight(QFont.Weight.DemiBold)
     return bold

@@ -82,6 +82,9 @@ New:
 - **Retire a disk:** "Retire this disk…" on the tab "If a disk dies" (or `hashtrail retire`) checks all roots on a disk, makes scripts that copy what is
   only there, and then removes its roots from the catalog. See [Retiring a disk](docs/cleaning-up.md#retiring-a-disk). `hashtrail rescue --without ROOT`
   ignores copies in a root.
+- **See the structure of two folders:** the page "Compare folders" has a new tab "Structure", which comes first. It shows the folders of A and B next to each other, and
+  bands between those with the same files. So you see at once which folder was renamed, moved, split up or merged, and what is only on one side. Before, one
+  renamed folder could mean thousands of lines "in another place". See [The structure of two folders](docs/window.md#the-structure-of-two-folders).
 - **Can I empty this memory card?** "Can I delete a folder?" (and `hashtrail covered`) works for folders that aren't in the catalog, too. Their files are
   read right then, and nothing of that is stored. Before, you had to add every card first. "Copy these first…" and `hashtrail rescue` work there as well.
   See [Can I empty this memory card?](docs/cleaning-up.md#can-i-empty-this-memory-card).
@@ -135,6 +138,8 @@ Also:
 
 - The page "Compare folders" shows "Only in A", "Only in B", "Different" and "In another place" as tabs, each with the number of files. Before, they were
   hidden in a list next to "Show".
+- "In another place" names the copy that belongs to a file: if the folder "Norway" is "Trips/Norway" in B, the cover picture in it is the one in there. Before, it was
+  the first copy in the alphabet, in any folder. The same goes for `hashtrail compare`.
 - If there are too many differences to list all of them, there are some of each kind. Before, thousands of files that are only in A hid everything else.
   The same goes for `hashtrail compare`, which lists 200.
 - If a file has many names (hard links) in one of two roots, these could seem to be the same folder, reached in two ways. Then copies in there didn't count.

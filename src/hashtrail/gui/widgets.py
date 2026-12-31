@@ -50,11 +50,11 @@ def page_layout(page: QWidget, title: str, subtitle: str) -> QVBoxLayout:
     return layout
 
 
-def hint_label(text: str = "") -> QLabel:
+def hint_label(text: str = "", is_long: bool = True) -> QLabel:
     """Explaining text in a quiet color. Long text is broken into lines."""
     label = QLabel(text)
     label.setObjectName("Hint")
-    label.setWordWrap(True)
+    label.setWordWrap(is_long)
     label.setTextFormat(Qt.TextFormat.PlainText)  # a file name can look like HTML
     return label
 

@@ -1,4 +1,7 @@
-"""Page "Compare folders": what is different in two folders, file by file. The same as `hashtrail compare`."""
+"""Page "Compare folders": what is different in two folders, as a picture of their folders, and file by file.
+
+The lists are the same as those of `hashtrail compare`. The picture is in gui/structure_view.py.
+"""
 
 from dataclasses import dataclass
 
@@ -7,8 +10,10 @@ from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, 
 
 from hashtrail.analysis.comparing import KINDS, Comparison, Difference, compare_folders, some_of_each_kind
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.structure import structure_of
 from hashtrail.gui.dialogs import add_place_actions, error_text
 from hashtrail.gui.session import LatestSearch, Session
+from hashtrail.gui.structure_view import Shown, StructureView, prepare
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BusyLine, TabChoice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
@@ -16,12 +21,13 @@ from hashtrail.paths import put_into
 from hashtrail.scan.targets import resolve_location
 from hashtrail.units import format_size
 
+STRUCTURE = "structure"  # the tab with the picture
 MAX_ROWS = 5000  # more differences than this are counted, but not listed
 OUTDATED = "The catalog has changed since. Please compare again."
 
 
 @dataclass(frozen=True)
-class _Shown:
+class _List:
     """What the list of one kind shows."""
 
     count: int  # of all differences of this kind
@@ -43,27 +49,31 @@ class _Answer:
     folder_b: Location
     verdict: str
     tone: str
-    remarks: list[str]
-    lists: dict[str, _Shown]  # for each kind, and "" for all
+    numbers: str
+    doubts: list[str]
+    lists: dict[str, _List]  # for each kind, and "" for all
+    structure: Shown
 
 
 def _answer_from(comparison: Comparison) -> _Answer:
     lists = {}
     for kind in ("", *KINDS):
         wanted = [it for it in comparison.differences if not kind or it.belongs_to(kind)]
-        lists[kind] = _Shown(len(wanted), some_of_each_kind(wanted, MAX_ROWS))
+        lists[kind] = _List(len(wanted), some_of_each_kind(wanted, MAX_ROWS))
     return _Answer(
         comparison.folder_a,
         comparison.folder_b,
         comparison.verdict,
         "good" if comparison.are_same and not comparison.doubts else "neutral",
-        [comparison.describe(), *(f"But: {doubt}" for doubt in comparison.doubts)],
+        comparison.describe(),
+        [f"But: {doubt}" for doubt in comparison.doubts],
         lists,
+        prepare(structure_of(comparison)),
     )
 
 
 class ComparePage(QWidget):
-    """The page with two folders next to each other, and a list of the differences."""
+    """The page with two folders next to each other, a picture of them, and a list of the differences."""
 
     check_wanted = pyqtSignal(str)  # the user wants to know whether this folder (ROOT:PATH) can be deleted
 
@@ -74,13 +84,13 @@ class ComparePage(QWidget):
         self.busy_line = BusyLine(self._search)
         self.busy_line.stopped.connect(lambda: self._show_message(STOPPED))
         self._answer: _Answer | None = None  # what the page shows
+        self._may_choose_tab = False  # after an answer. Not if the user has chosen one
         self.setAcceptDrops(True)
 
         layout = page_layout(
             self,
             "Compare folders",
-            "What is only in one of two folders, what is different, and what is in another place? This is what the last scans "
-            "have found, so the folders can also be on disks that aren't connected.",
+            "What do two folders have in common? This is what the last scans have found, so their disks needn't be connected.",
         )
         self.folder_a, self.folder_b = QLineEdit(), QLineEdit()
         for name, field in (("A", self.folder_a), ("B", self.folder_b)):
@@ -103,8 +113,10 @@ class ComparePage(QWidget):
         layout.addLayout(answer_row)
         layout.addWidget(self.busy_line)
         self.remarks = hint_label()
-        self.kind = TabChoice([("All differences", ""), *((kind[0].upper() + kind[1:], kind) for kind in KINDS)])
-        self.kind.currentChanged.connect(self._list_differences)
+        self.kind = TabChoice([("Structure", STRUCTURE), ("All differences", ""), *((kind[0].upper() + kind[1:], kind) for kind in KINDS)])
+        self.kind.currentChanged.connect(self._show_tab)
+        self.structure = StructureView(session, self._add_folder_actions)
+        self.structure.pair_wanted.connect(self.look_up)
         self.table = DataTable(
             [
                 Column("kind", "What"),
@@ -122,8 +134,11 @@ class ComparePage(QWidget):
         self.check_b_button.clicked.connect(lambda: self.check_wanted.emit(self._answer.folder_b.label))
         layout.addWidget(self.remarks)
         layout.addWidget(self.kind)
+        layout.addWidget(self.structure, stretch=1)
         layout.addWidget(self.table, stretch=1)
-        layout.addLayout(row_of(None, self.check_a_button, self.check_b_button))
+        below = row_of(self.structure.words, None, self.structure.pair_button, self.check_a_button, self.check_b_button)
+        below.setStretchFactor(self.structure.words, 1)
+        layout.addLayout(below)
         self._show_message("")
         session.catalog_changed.connect(self._drop_old_answer)
 
@@ -133,7 +148,8 @@ class ComparePage(QWidget):
         """Compare these two folders (paths, or ROOT:PATH)."""
         self.folder_a.setText(folder_a)
         self.folder_b.setText(folder_b)
-        self.kind.choose("")
+        self.kind.choose(STRUCTURE)
+        self._may_choose_tab = True
         self.compare()
 
     def wait_for_second_folder(self, folder_a: str) -> None:
@@ -165,19 +181,29 @@ class ComparePage(QWidget):
         self._answer = None
         self.kind.show_numbers({})
         self.verdict.show_verdict(text, tone)
-        self._list_differences()
+        self.structure.clear()
+        self._show_tab()
 
     def _show_answer(self, answer: "_Answer") -> None:
         self._answer = answer
         self.kind.show_numbers({kind: shown.count for kind, shown in answer.lists.items()})
         self.verdict.show_verdict(answer.verdict, answer.tone)
-        self._list_differences()
+        self.structure.show_folders(answer.folder_a, answer.folder_b, answer.structure)
+        if self._may_choose_tab and self.kind.value() == STRUCTURE and not answer.structure.structure.has_folders:
+            self.kind.choose("")  # there is only one folder on each side, so the list says more than a picture
+        self._may_choose_tab = False
+        self._show_tab()
 
-    def _list_differences(self) -> None:
-        """Show those of the chosen kind."""
+    def _show_tab(self) -> None:
+        """The picture, or the differences of the chosen kind."""
         answer = self._answer
-        shown = answer.lists[self.kind.value()] if answer else _Shown(0, [])
-        remarks = [*answer.remarks, *filter(None, [shown.remark])] if answer else []
+        is_structure = self.kind.value() == STRUCTURE
+        for widget in (self.structure, self.structure.words, self.structure.pair_button):
+            widget.setVisible(is_structure)
+        self.table.setVisible(not is_structure)
+        shown = answer.lists[self.kind.value()] if answer and not is_structure else _List(0, [])
+        # The picture has the numbers itself, and needs the room.
+        remarks = [*([] if is_structure else [answer.numbers]), *answer.doubts, *filter(None, [shown.remark])] if answer else []
         self.remarks.setText("\n".join(remarks))
         self.remarks.setVisible(bool(remarks))
         self.table.set_empty_text("There are no such differences." if answer else "")
@@ -191,7 +217,11 @@ class ComparePage(QWidget):
             field.setText(chosen)
             self.compare()
 
-    # --- single files ------------------------------------------------------------------------
+    # --- single files and folders ------------------------------------------------------------
+
+    def _add_folder_actions(self, menu: QMenu, place: Location) -> None:
+        menu.addAction("Can this folder be deleted?", lambda: self.check_wanted.emit(place.label))
+        add_place_actions(menu, self, self.session, place)
 
     def _add_file_actions(self, menu: QMenu, difference: Difference) -> None:
         for name, folder, path in (

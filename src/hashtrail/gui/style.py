@@ -33,6 +33,7 @@ class Colors:
     selection: str
     good: str  # e.g. "everything is backed up"
     bad: str  # e.g. "these files have no other copy"
+    same_place: str  # quiet, in the picture of two folders: nothing to see here
     sidebar: str
     sidebar_text: str
     sidebar_selected: str
@@ -55,6 +56,7 @@ LIGHT = Colors(
     selection="#dce6fd",
     good="#1d8348",
     bad="#c2410c",
+    same_place="#8b94a7",
     sidebar="#1c2130",
     sidebar_text="#b4bccb",
     sidebar_selected="#2c3446",
@@ -73,6 +75,7 @@ DARK = Colors(
     selection="#2a3961",
     good="#4ade80",
     bad="#fb923c",
+    same_place="#6b7385",
     sidebar="#0f1115",
     sidebar_text="#a2aaba",
     sidebar_selected="#252a35",
@@ -143,6 +146,9 @@ def style_sheet(c: Colors) -> str:
         border-bottom: 2px solid transparent;
     }}
     QTabBar::tab:selected {{ color: {c.text}; border-bottom: 2px solid {c.accent}; }}
+
+    QScrollArea#Picture {{ background: {c.surface}; border: 1px solid {c.border}; border-radius: 10px; }}
+    QScrollArea#Picture > QWidget > QWidget {{ background: transparent; }}
 
     QFrame#Card {{ background: {c.surface}; border: 1px solid {c.border}; border-radius: 12px; }}
     QLabel#CardValue {{ font-size: 22px; font-weight: 600; }}

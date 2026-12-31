@@ -14,10 +14,11 @@ import math
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from hashtrail.analysis.blind_spots import doubt_about_age, doubts_about_places, skipped_patterns
 from hashtrail.analysis.locations import Location
+from hashtrail.analysis.pairing import Pairs, pair_up
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.lookalikes import (
     FILES_TO_LOOK_AT,
@@ -81,6 +82,10 @@ class Comparison:
     contents_only_in_a: int
     contents_only_in_b: int
     doubts: list[str]
+    # For the picture of the folders (structure.py): everything in A and in B, and which files belong together.
+    files_a: dict[str, "File"] = field(default_factory=dict, repr=False, compare=False)
+    files_b: dict[str, "File"] = field(default_factory=dict, repr=False, compare=False)
+    pairs: Pairs = field(default_factory=Pairs, repr=False, compare=False)
 
     def count(self, kind: str) -> int:
         """How many files the list of this kind has."""
@@ -171,25 +176,21 @@ def compare_folders(
         also = tuple(kind for kind, file, elsewhere in only_there if file.size != 0 and file.content_id not in elsewhere)
         differences.append(Difference(DIFFERENT, path, path, one.size, other.size, also))
     # Files that are only in one of the folders in this place. Those with the same content belong together.
-    left_a, left_b = _places_of_contents(in_a, without=in_b), _places_of_contents(in_b, without=in_a)
-    for content, paths in left_a.items():
-        for number, path in enumerate(paths):
-            if content not in places_b:
-                differences.append(Difference(ONLY_IN_A, path, None, in_a[path].size, None))
-                continue
-            free = left_b.get(content, [])
-            other = free[number] if number < len(free) else places_b[content][0]
-            differences.append(Difference(MOVED, path, other, in_a[path].size, in_b[other].size))
-    for content, paths in left_b.items():
-        for path in paths[len(left_a.get(content, [])) :]:
-            if content not in places_a:
-                differences.append(Difference(ONLY_IN_B, None, path, None, in_b[path].size))
-            else:
-                other = places_a[content][0]
-                differences.append(Difference(MOVED, other, path, in_a[other].size, in_b[path].size))
+    contents_a, contents_b = ({path: file.content_id for path, file in files.items()} for files in (in_a, in_b))
+    empty = {file.content_id for files in (in_a, in_b) for file in files.values() if file.size == 0}
+    pairs = pair_up(contents_a, contents_b, meaningless=empty)
+    twins_a, twins_b = dict(pairs.twins), {other for _, other in pairs.twins}
+    for path in in_a.keys() - in_b.keys():
+        other = twins_a.get(path) or pairs.others_a.get(path)
+        kind = ONLY_IN_A if other is None else MOVED
+        differences.append(Difference(kind, path, other, in_a[path].size, None if other is None else in_b[other].size))
+    for path in in_b.keys() - in_a.keys() - twins_b:
+        other = pairs.others_b.get(path)
+        kind = ONLY_IN_B if other is None else MOVED
+        differences.append(Difference(kind, other, path, None if other is None else in_a[other].size, in_b[path].size))
     differences.sort(key=lambda it: (KINDS.index(it.kind), it.path, it.path_b or ""))
 
-    def count_missing(places: dict[int, list[str]], files: dict[str, _File], elsewhere: dict[int, list[str]]) -> int:
+    def count_missing(places: dict[int, list[str]], files: dict[str, File], elsewhere: dict[int, list[str]]) -> int:
         return sum(content not in elsewhere and files[paths[0]].size != 0 for content, paths in places.items())
 
     return Comparison(
@@ -201,11 +202,14 @@ def compare_folders(
         count_missing(places_b, in_b, places_a),
         _doubts_about_two_folders(db, (root_a, path_a), (root_b, path_b), in_a, in_b, same)
         + _doubts(db, (root_a, path_a, folder_a), (root_b, path_b, folder_b)),
+        in_a,
+        in_b,
+        pairs,
     )
 
 
 @dataclass(frozen=True, slots=True)
-class _File:
+class File:
     content_id: int
     size: int | None
     inode: int | None
@@ -213,7 +217,7 @@ class _File:
     mtime_ns: int | None  # None: only known from an imported list
 
 
-def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Callable[[], bool]) -> dict[str, _File]:
+def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Callable[[], bool]) -> dict[str, File]:
     """{path relative to the folder: file} for all current files in it and below it."""
     rows = db.execute(
         f"""
@@ -229,18 +233,16 @@ def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Call
     for number, row in enumerate(rows):
         if number % ROWS_BETWEEN_STOP_CHECKS == 0 and should_stop():
             raise ScanCancelled("The comparison was cancelled.")
-        files[path_inside(folder, join(row["folder"], row["name"])) or ""] = _File(
+        files[path_inside(folder, join(row["folder"], row["name"])) or ""] = File(
             row["content_id"], row["size"], row["inode"], row["links"], row["mtime_ns"]
         )
     return files
 
 
-def _places_of_contents(files: dict[str, _File], without: dict[str, _File] | None = None) -> dict[int, list[str]]:
-    """{content: its places}, sorted. Places that are also in `without` are left out."""
+def _places_of_contents(files: dict[str, File]) -> dict[int, list[str]]:
     places = defaultdict(list)
-    for path in sorted(files):
-        if without is None or path not in without:
-            places[files[path].content_id].append(path)
+    for path, file in files.items():
+        places[file.content_id].append(path)
     return dict(places)
 
 
@@ -248,8 +250,8 @@ def _doubts_about_two_folders(
     db: sqlite3.Connection,
     folder_a: tuple[Root, str],
     folder_b: tuple[Root, str],
-    in_a: dict[str, _File],
-    in_b: dict[str, _File],
+    in_a: dict[str, File],
+    in_b: dict[str, File],
     same: set[str],
 ) -> list[str]:
     """Why these may not be two folders on two disks, each with its own files. That matters most of all, so it comes first."""
@@ -280,7 +282,7 @@ def _doubts_about_two_folders(
 
 
 def _are_same_files(
-    folder_a: tuple[Root, str], folder_b: tuple[Root, str], in_a: dict[str, _File], in_b: dict[str, _File], same: set[str]
+    folder_a: tuple[Root, str], folder_b: tuple[Root, str], in_a: dict[str, File], in_b: dict[str, File], same: set[str]
 ) -> bool:
     """True if nearly all files that both have are the same on the disk. The rest of the two roots can be different.
 

@@ -14,7 +14,7 @@ Open the app, or start the window with `hashtrail gui`.
 | **Roots** | The scanned folders. Add folders (or drag them into the window), scan them again (also automatically), verify, rename or remove them. Scans show percent, speed and time left. Folders added during a scan wait in line. "Verified" is when all files were last read again: only that finds damage. The column "Only in cloud" appears if there are files that aren't on this Mac, so they were not read. "State" shows what is not connected, gone, could not be read, or was not scanned to the end, and disks that don't answer. |
 | **Duplicates** | Files with the same content, the ones that waste the most space first. Or, with "by folder", the folders where cleaning up is worth the most. Empty files waste no space, so they aren't counted. The page says how many there are. |
 | **Similar folders** | Folders that are copies of each other, or lie inside another one. "Compare…" and "Can A be deleted?" lead to the next two pages. If one of the two is sorted, and the other one a heap, it says which one to clean up. See [A sorted folder and a heap](cleaning-up.md#a-sorted-folder-and-a-heap). |
-| **Compare folders** | Two folders, file by file: what is only in A, only in B, different, or in another place. Each has a tab with the number of files. Files with the same name and another content, such as two photos called `IMG_0001.JPG`, are "different", and also "only in A" if B has that content nowhere. Also on disks that aren't connected. You can drag both folders into the window. |
+| **Compare folders** | Two folders. The tab "Structure" shows [their folders next to each other](#the-structure-of-two-folders), and where the files of each one are on the other side. The other tabs have lists of single files: what is only in A, only in B, different, or in another place. Files with the same name and another content, such as two photos called `IMG_0001.JPG`, are "different", and also "only in A" if B has that content nowhere. Also on disks that aren't connected. You can drag both folders into the window. |
 | **Backup check** | Can I delete a folder? Also one that was never scanned, e.g. [a memory card](cleaning-up.md#can-i-empty-this-memory-card). If only a few files are in the way: "Copy these first…" makes [a script for that](cleaning-up.md#when-a-few-files-have-to-be-copied-first). Which files have no backup? Which files got lost? "Rebuild a folder…" brings back what still exists somewhere, see [Bringing back a folder that is gone](cleaning-up.md#bringing-back-a-folder-that-is-gone). Which ones are damaged, and where is an intact copy? "Replace them by intact copies…" makes [a script for that](cleaning-up.md#replacing-damaged-files). And [what would be gone](cleaning-up.md#what-if-a-disk-dies) if a disk died? "Retire this disk…" helps if one shall go. |
 | **Clean up** | Which files of a folder could go, because a copy of them stays somewhere else? hashtrail writes a script that you look through and run yourself. See [Many files at once](cleaning-up.md#many-files-at-once). |
 | **Find a file** | By name, size, date or hash: files on all disks, also on those that aren't connected, and files that are gone. And: where else is this file? Drag a file into the window to see every place where it is, or was, under any name. Connected disks are looked at right now. |
@@ -38,6 +38,33 @@ Before you delete something because of an answer, read [Cleaning up safely](clea
   <source media="(prefers-color-scheme: dark)" srcset="images/similar-folders-dark.png">
   <img src="images/similar-folders-light.png" alt="The page “Similar folders” with three pairs, e.g. “all of A is also in B”.">
 </picture>
+
+## The structure of two folders
+
+If somebody has renamed or moved a few folders, "In another place" can be a list with thousands of files. The tab "Structure" on the page "Compare folders"
+shows the same as a picture: the folders of A on the left, those of B on the right, and a band from each folder to the ones with its files.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="images/structure-dark.png">
+  <img src="images/structure-light.png" alt="The tab “Structure”: the folders of a NAS on the left, those of a USB disk on the right. “2023 Norway” is “Old backup/Norway” there, and all 89 files of “2025 Birthday” are only in A.">
+</picture>
+
+- **Gray** files are in the same place on both sides, **blue** ones in another place, and **orange** ones are only on this side. If an orange part has a band,
+  there is a file with the same name in the same place on the other side, but with another content.
+- **The bar of a folder stands for all of its files,** whether there are 5 or 50,000. The number is next to it.
+- **Folders that belong together are next to each other,** also if they have other names. hashtrail recognises them by their files. Therefore, the folders of B
+  aren't always in the order of the alphabet.
+- **Only folders with something to see are open at first.** A folder that was moved with everything in it is one row, however many folders are in it. If a folder has
+  very many others in it, you see those with the most differences, and a row such as "24 more folders, all the same". Nothing is left out: click on that row to
+  see more. A double-click, or the arrow, opens and closes a folder, on both sides at once.
+- **Click on a folder** to read below the picture where its files are. "Compare only these two" compares it with the folder that has most of its files.
+  Right-click it for more, e.g. "Can this folder be deleted?".
+- With the keyboard: the arrow keys go from folder to folder and to the other side, and Return opens one.
+
+If A is e.g. `nas:Photos`, and B a whole disk with the folder `Backup/Photos`, every file is in another place. Then the page suggests to compare A with that folder.
+
+A file that exists in very many places, such as a licence, has no band, because any of its copies would do. It is still counted, and blue. Like the lists, the picture shows what
+the last scans have found. Before you delete a folder, always use "Can this folder be deleted?".
 
 ## Adding a folder
 

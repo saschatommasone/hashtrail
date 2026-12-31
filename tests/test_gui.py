@@ -29,6 +29,7 @@ from PyQt6.QtWidgets import QAbstractButton, QApplication, QComboBox, QDialog, Q
 from hashtrail import __version__  # noqa: E402
 from hashtrail.analysis import disk_risks  # noqa: E402
 from hashtrail.analysis.comparing import Comparison, Difference  # noqa: E402
+from hashtrail.analysis.structure import Structure  # noqa: E402
 from hashtrail.catalog import roots  # noqa: E402
 from hashtrail.catalog.database import open_catalog  # noqa: E402
 from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noqa: E402
@@ -939,6 +940,7 @@ def test_nothing_that_takes_long_runs_in_the_thread_of_the_window(window, tmp_pa
     for owner, name in (
         (compare_page, "some_of_each_kind"), (Comparison, "describe"), (Difference, "belongs_to"), (backup_check_page, "describe_losses"),
         (backup_check_page, "find_lost_contents"), (backup_check_page, "files_without_copy_in_other_roots"),
+        (compare_page, "structure_of"), (compare_page, "prepare"), (Structure, "picture"),
     ):  # fmt: skip
         watch(owner, name)
     made: list[int] = []
@@ -954,9 +956,12 @@ def test_nothing_that_takes_long_runs_in_the_thread_of_the_window(window, tmp_pa
     window.show_page(window.compare_page)
     window.compare_page.look_up("data:x", "data:b")
     wait_for_quiet(window)
+    window.compare_page.kind.choose("structure")
+    window.compare_page.structure.open_row(window.compare_page.structure.canvas.picture.rows[0][0])
+    wait_for_quiet(window)
     for kind in ("only in A", "only in B", ""):
         window.compare_page.kind.choose(kind)
-    assert "5 of 31 differences are listed" in window.compare_page.remarks.text() and window.compare_page.kind.tabText(1) == "Only in A (30)"
+    assert "5 of 31 differences are listed" in window.compare_page.remarks.text() and window.compare_page.kind.tabText(2) == "Only in A (30)"
     window.show_page(page)
     page.check_folder("data:")
     wait_for_quiet(window)
@@ -985,7 +990,7 @@ def test_two_folders_are_compared(window, tmp_path, monkeypatch):
     assert column_texts(page.table) == ["only in B", "different", "in another place"]
     assert "A 1 content, B 2 contents" in page.verdict.text() and "Files: 1 the same" in page.remarks.text()
     # All kinds can be seen at once, also those without a file. y/2 is another file than x/2, so both are also only in one folder.
-    tabs = ["All differences (3)", "Only in A (1)", "Only in B (2)", "Different (1)", "In another place (1)"]
+    tabs = ["Structure", "All differences (3)", "Only in A (1)", "Only in B (2)", "Different (1)", "In another place (1)"]
     assert [page.kind.tabText(index) for index in range(page.kind.count())] == tabs
     page.kind.choose("only in A")
     assert column_texts(page.table) == ["different"] and column_texts(page.table, 1) == ["2"]
@@ -1006,7 +1011,7 @@ def test_two_folders_are_compared(window, tmp_path, monkeypatch):
 
     scan_again(window)
     assert "Please compare again" in page.verdict.text() and page.table.rowCount() == 0 and not page.check_a_button.isEnabled()
-    assert page.kind.tabText(1) == "Only in A"  # no old numbers
+    assert page.kind.tabText(2) == "Only in A"  # no old numbers
     page.look_up("data:x", "data:missing")
     wait_for_quiet(window)
     assert "no files in data:missing" in page.verdict.text() and page.verdict.property("tone") == "bad"
