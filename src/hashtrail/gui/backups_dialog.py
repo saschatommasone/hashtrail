@@ -6,17 +6,7 @@ from typing import Any
 
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtGui import QShowEvent
-from PyQt6.QtWidgets import (
-    QCheckBox,
-    QDialog,
-    QFileDialog,
-    QHeaderView,
-    QMenu,
-    QMessageBox,
-    QPushButton,
-    QVBoxLayout,
-    QWidget,
-)
+from PyQt6.QtWidgets import QCheckBox, QDialog, QFileDialog, QHeaderView, QMenu, QMessageBox, QPushButton, QWidget
 
 from hashtrail.backups import (
     KEEP_MONTHS,
@@ -34,7 +24,7 @@ from hashtrail.gui.desktop import file_manager_name
 from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error, show_on_disk
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import PathLabel, hint_label, primary_button, row_of, set_tone
+from hashtrail.gui.widgets import PathLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of, set_tone
 from hashtrail.output import Column
 from hashtrail.restoring import Restored, restore
 from hashtrail.timestamps import format_local, to_utc_text
@@ -94,12 +84,9 @@ class BackupsDialog(QDialog):
         self.table.itemSelectionChanged.connect(self._update_restore_button)
         self.now_button = primary_button("Make a backup now")
         self.now_button.clicked.connect(self._back_up_now)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
+        close_button = close_button_of(self)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
         layout.addWidget(self.is_on)
         layout.addWidget(self.summary)
         layout.addWidget(self.problem)

@@ -377,6 +377,7 @@ class SnapshotRecorder:
         self._known_to_be_gone.update(self._removed_version_ids)
 
     def _look_at_folder(self, listing: FolderListing) -> None:
+        """Compare one folder with the catalog, and note what has to be read or stored."""
         if listing.error is not None:
             if listing.path == self._subtree:
                 raise HashtrailError(f"The folder can't be read: {listing.error}.")
@@ -641,6 +642,7 @@ class SnapshotRecorder:
                 self._keep_going()
 
     def _store_outcome(self, item: _FileToStore, outcome: HashOutcome) -> None:
+        """Store what was found out about a file by reading it, also for its other names (hard links)."""
         self._files_read += 1
         observed = item.check.observed
         other_names = self._other_names.pop(observed.identity, [])

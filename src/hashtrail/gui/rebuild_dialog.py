@@ -2,7 +2,7 @@
 
 import sqlite3
 
-from PyQt6.QtWidgets import QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QPushButton, QWidget
 
 from hashtrail.analysis.copying import folder_for_copies
 from hashtrail.analysis.rebuilding import FolderState, RebuildPlan, folder_states, fullest, plan_rebuilding, state_after
@@ -10,7 +10,18 @@ from hashtrail.gui.dialogs import error_text, save_script_with_dialog
 from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import STOPPED, BusyLine, Choice, PathLabel, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import (
+    STOPPED,
+    BusyLine,
+    Choice,
+    PathLabel,
+    VerdictLabel,
+    close_button_of,
+    dialog_layout,
+    hint_label,
+    primary_button,
+    row_of,
+)
 from hashtrail.output import Column
 from hashtrail.rebuild_script import save_script, what_next
 from hashtrail.scan.targets import resolve_location
@@ -67,12 +78,9 @@ class RebuildDialog(QDialog):
         )
         self.save_button = primary_button("Save the script…")
         self.save_button.clicked.connect(self.save)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
+        close_button = close_button_of(self)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
         layout.addLayout(form)
         self.busy_line = BusyLine(self._search)
         self.busy_line.stopped.connect(lambda: self._show(STOPPED, "neutral", None))
@@ -116,6 +124,7 @@ class RebuildDialog(QDialog):
             self._look()
 
     def _look(self) -> None:
+        """Look for what can be brought back, in the background."""
         folder_text, target, after_scan = self.folder.text(), self._target, self._after_scan
         self.target_label.setText(target)
         if not folder_text.strip():
@@ -138,6 +147,7 @@ class RebuildDialog(QDialog):
         self._search.start(work, self._show_answer, on_failure=lambda error: self._show(error_text(error), "bad", None))
 
     def _show_answer(self, answer: tuple[list[FolderState], FolderState, RebuildPlan | None]) -> None:
+        """Show the plan, and offer all states of the folder. Without a target folder, there is no plan yet."""
         states, chosen, plan = answer
         offered = [state for state in states if state.files][:MAX_STATES]
         if chosen not in offered:

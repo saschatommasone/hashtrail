@@ -373,6 +373,7 @@ class _Finder:
         return self._problems[file.version_id]
 
     def _find_problem(self, file: Copy) -> str:
+        """See `problem_with`. The questions that need no disk come first."""
         if file.location.only_in_manifest:
             return "it is only listed in an imported manifest"
         if file.root.id not in self._connected:

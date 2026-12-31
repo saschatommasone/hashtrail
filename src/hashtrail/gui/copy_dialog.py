@@ -3,7 +3,7 @@
 import sqlite3
 from collections.abc import Collection
 
-from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QWidget
 
 from hashtrail.analysis.copying import CopyPlan, FileToCopy, folder_for_copies, plan_copying
 from hashtrail.analysis.outside import read_outside_folder
@@ -12,7 +12,17 @@ from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_wit
 from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import STOPPED, BusyLine, PathLabel, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import (
+    STOPPED,
+    BusyLine,
+    PathLabel,
+    VerdictLabel,
+    close_button_of,
+    dialog_layout,
+    hint_label,
+    primary_button,
+    row_of,
+)
 from hashtrail.output import Column
 from hashtrail.scan.targets import folder_outside, resolve_location
 from hashtrail.steps import StopCheck
@@ -53,12 +63,9 @@ class CopyDialog(QDialog):
         self.table.set_row_menu(self._add_file_actions)
         self.save_button = primary_button("Save the script…")
         self.save_button.clicked.connect(self.save)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
+        close_button = close_button_of(self)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
         self.busy_line = BusyLine(self._search)
         self.busy_line.stopped.connect(lambda: self._show_message(STOPPED))
         layout.addWidget(self.verdict)
@@ -98,6 +105,7 @@ class CopyDialog(QDialog):
             self._look()
 
     def _look(self) -> None:
+        """Look for what has to be copied, in the background."""
         folder_text, target, copy_roots = self._folder, self._target, [self._copy_root] if self._copy_root else []
         known, without_roots = self.session.outside_folder, self._without_roots
         self.target_label.setText(target)

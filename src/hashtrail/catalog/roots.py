@@ -359,11 +359,17 @@ def rename_root(db: sqlite3.Connection, root: Root, new_name: str) -> Root:
     return replace(root, name=new_name)
 
 
-def set_root_note(db: sqlite3.Connection, root: Root, note: str) -> Root:
-    """Remember what the user wants to know about a root, in one line. "": nothing."""
+def tidy_note(note: str) -> str:
+    """A note of the user in one line. If it is too long, that is an error."""
     text = " ".join(without_surrogates(note).split())
     if len(text) > MAX_NOTE:
         raise HashtrailError(f"A note can have {MAX_NOTE} characters, but this one has {len(text)}.")
+    return text
+
+
+def set_root_note(db: sqlite3.Connection, root: Root, note: str) -> Root:
+    """Remember what the user wants to know about a root, in one line. "": nothing."""
+    text = tidy_note(note)
     db.execute("UPDATE root SET note = ? WHERE id = ?", (text or None, root.id))
     db.commit()
     if (text or None) != root.note:

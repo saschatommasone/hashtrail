@@ -72,6 +72,7 @@ class InodeCheck:
         return self._is_reliable[root.id, disk]
 
     def _look_at_sample(self, root: Root, disk: str) -> bool:
+        """See `keeps_numbers`. Looks at some files that haven't changed since the last scan."""
         # Multiplying with a big odd number mixes the order, so that the files come from everywhere.
         rows = self._db.execute(
             """
@@ -172,6 +173,7 @@ class DiskCheck:
         return self._real_folder(copy.root.path) / place.parent.relative_to(copy.root.path)
 
     def _problem_with(self, copy: Copy, place: Path, details: os.stat_result | None) -> str:
+        """Why this copy can't be relied on, as far as its disk tells. "" if it can."""
         folder = self._folder_of(copy, place)
         if self._real_folder(folder) != folder:
             return self.GONE_OR_CHANGED  # a folder above it was replaced with a symbolic link

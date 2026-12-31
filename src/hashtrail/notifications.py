@@ -128,7 +128,7 @@ def tell_about_backup(catalog: Path, problem: str, is_watched: bool = False) -> 
 
 def _first_problem(unreadable: Sequence[UnreadablePath]) -> UnreadablePath | None:
     """A file that is only in the cloud is no problem."""
-    return next((it for it in unreadable if not is_only_in_cloud(it.reason)), None)
+    return next((problem for problem in unreadable if not is_only_in_cloud(problem.reason)), None)
 
 
 # --- telling it once -----------------------------------------------------------------------

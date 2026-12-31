@@ -79,7 +79,7 @@ class SyncedFolders:
         for file in files:
             if place := self._place_of(file):
                 by_place[place].append(file)
-        return {file for group in by_place.values() if len({self._computer_of(it.root_name) for it in group}) > 1 for file in group}
+        return {file for group in by_place.values() if len({self._computer_of(place.root_name) for place in group}) > 1 for file in group}
 
     def _place_of(self, file: Location) -> tuple[str, str, str] | None:
         """The cloud, the folder in it, and the name. None if the file isn't in one."""

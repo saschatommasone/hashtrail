@@ -161,6 +161,7 @@ class MainWindow(QMainWindow):
     # --- parts of the window -----------------------------------------------------------------
 
     def _make_sidebar(self) -> QWidget:
+        """The left part of the window: the names of the pages, and which catalog is open."""
         sidebar = QWidget()
         sidebar.setObjectName("Sidebar")
         sidebar.setFixedWidth(210)
@@ -204,6 +205,7 @@ class MainWindow(QMainWindow):
         return panel
 
     def _make_menus(self) -> None:
+        """The menus "Roots" and "View", with their shortcuts."""
         def add(menu: QMenu, text: str, action: Callable[[], None], shortcut: str) -> QAction:
             entry = menu.addAction(text, action)
             entry.setShortcut(QKeySequence(shortcut))  # "Ctrl" is the Command key on a Mac
@@ -268,6 +270,7 @@ class MainWindow(QMainWindow):
         self.session.run_in_background(work, on_success=finish, on_failure=fail)
 
     def _switch_finder_actions(self) -> None:
+        """Add the entries to the menu of the Finder, or remove them."""
         # They stay for a long time. So they are never about a backup or another catalog that is only open to look at it.
         catalog, is_on = self.first_catalog, self.finder_action.isChecked()
 

@@ -161,7 +161,7 @@ def test_places_that_make_no_sense(db, tmp_path, monkeypatch):
     (tmp_path / "line\nbreak").mkdir()
     with pytest.raises(HashtrailError, match="line break"):
         plan(db, "usb:old", tmp_path / "line\nbreak")
-    monkeypatch.setattr(copying.shutil, "disk_usage", lambda folder: shutil._ntuple_diskusage(10, 10, 0))
+    monkeypatch.setattr(shutil, "disk_usage", lambda folder: shutil._ntuple_diskusage(10, 10, 0))
     with pytest.raises(HashtrailError, match="There isn't enough space"):
         plan(db, "usb:old", tmp_path / "nas")
 

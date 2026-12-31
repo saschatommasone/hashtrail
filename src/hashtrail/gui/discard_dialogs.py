@@ -1,7 +1,7 @@
 """The dialogs about what was discarded on purpose: marking a file, a folder or a hash, and the list of all marks (see catalog/discards.py)."""
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtWidgets import QCheckBox, QDialog, QFormLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QCheckBox, QDialog, QFormLayout, QLabel, QLineEdit, QPushButton, QWidget
 
 from hashtrail.analysis.discarding import DiscardPlan, mark_as_discarded, plan_discarding
 from hashtrail.catalog.discards import Discard, DiscardedContent, contents_of, list_discards, take_back
@@ -9,7 +9,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.gui.dialogs import confirm, error_text, show_error
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import VerdictLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location, parse_location, split
 from hashtrail.timestamps import format_local
@@ -57,11 +57,8 @@ class DiscardDialog(QDialog):
         self.mark_button.clicked.connect(self.mark)
         list_button = QPushButton("What was discarded so far…")
         list_button.clicked.connect(self.list_wanted)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        close_button = close_button_of(self)
+        layout = dialog_layout(self)
         layout.addLayout(form)
         layout.addWidget(self.verdict)
         layout.addWidget(self.remarks)
@@ -182,9 +179,7 @@ class DiscardsDialog(QDialog):
         mark_button.clicked.connect(lambda: self.marking_wanted.emit(""))
         close_button = primary_button("Close")
         close_button.clicked.connect(self.close)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
         explanation = "Nobody has to miss these contents: “Lost files” doesn't list them, and the checks don't ask for a copy of them."
         layout.addWidget(hint_label(explanation))
         layout.addWidget(self.marks, stretch=1)

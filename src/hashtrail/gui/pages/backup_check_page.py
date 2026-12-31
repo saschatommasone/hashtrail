@@ -477,6 +477,7 @@ class _DisksTab(_CheckTab):
             self.disks.selectRow(0)
 
     def _list_files(self) -> None:
+        """List what is only on the selected disk."""
         risk: DiskRisk | None = self.disks.selected_key()
         self.retire_button.setEnabled(risk is not None)
         self.table.set_rows([])

@@ -7,9 +7,7 @@ had. So the script can also be stopped, and run twice.
 What it has in common with other scripts is in shell_scripts.py.
 """
 
-import os
 import shlex
-import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -17,7 +15,7 @@ import structlog
 
 from hashtrail.analysis.rebuilding import FileToRebuild, RebuildPlan
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import HASH_OF, READ_ANSWER, fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import for_comment, make_script, quoted, save
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
 
@@ -157,28 +155,21 @@ def what_next(plan: RebuildPlan) -> str:
 
 
 def script_for(plan: RebuildPlan, name: str) -> bytes:
-    """The text of the script. As bytes, because names on Linux don't have to be valid UTF-8."""
+    """The text of the script."""
     amount = f"{plural(len(plan.files), 'file')} ({format_size(plan.total_bytes)})"
-    command = f"hashtrail scan {shlex.quote(plan.target_root or str(plan.target))}"
+    then_run = f"hashtrail scan {shlex.quote(plan.target_root or str(plan.target))}"
     texts = {
-        "READ_ANSWER": READ_ANSWER,
-        "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
         "FOLDER": for_comment(f"{plan.folder.label}  ({plan.folder.disk_path})"),
         "STATE": format_local(plan.state.started_at),
         "TARGET": for_comment(str(plan.target)),
         "TARGET_QUOTED": quoted(str(plan.target)),
-        "NAME": for_comment(name),
-        "AMOUNT": amount,
-        "AMOUNT_QUOTED": quoted(amount),
-        "HASH_OF": HASH_OF,
-        "ID": uuid.uuid4().hex[:12],
-        "WHAT_NEXT": quoted(for_comment(f"{what_next(plan)} (On the command line: {command})")),
+        "WHAT_NEXT": quoted(for_comment(f"{what_next(plan)} (On the command line: {then_run})")),
     }
-    lines = [
+    commands = [
         f"rebuild {quoted(str(file.copy_on_disk))} \\\n    {quoted(str(file.new_file))} \\\n    {file.sha256.hex()} '{_date_for_touch(file)}'\n"
         for file in plan.files
     ]
-    return os.fsencode(fill_in(_SCRIPT, texts) + "".join(lines) + "finish\n")
+    return make_script(_SCRIPT, name, amount, texts, commands)
 
 
 def _date_for_touch(file: FileToRebuild) -> str:

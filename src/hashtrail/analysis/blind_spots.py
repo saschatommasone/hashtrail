@@ -335,6 +335,15 @@ def _skipped_files(db: sqlite3.Connection, root: Root) -> str:
     return f"Scans of {root.name} skip {', '.join(patterns)}, so whether such files have a backup is unknown."
 
 
+def _files_in(root_names: Sequence[str], rows: Iterable[sqlite3.Row]) -> list[Location]:
+    """The files in these roots (in all roots if empty)."""
+    return [
+        Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"]))
+        for row in rows
+        if not root_names or row["root_name"] in root_names
+    ]
+
+
 def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[str]) -> str:
     """Files that were read once, but not by the last scan, and that are the only ones with their content."""
     rows = db.execute(
@@ -358,11 +367,7 @@ def _contents_not_readable_anymore(db: sqlite3.Connection, root_names: Sequence[
         """,
         {"unreadable": json.dumps(list(unreadable_version_ids(db)))},
     )
-    files = [
-        Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"]))
-        for row in rows
-        if not root_names or row["root_name"] in root_names
-    ]
+    files = _files_in(root_names, rows)
     if not files:
         return ""
     return (
@@ -449,11 +454,7 @@ def _contents_only_left_in(
             "unreadable": json.dumps(list(unreadable_version_ids(db))),
         },
     )
-    files = [
-        Location(row["root_name"], row["root_folder"], join(row["folder"], row["name"]))
-        for row in rows
-        if not root_names or row["root_name"] in root_names
-    ]
+    files = _files_in(root_names, rows)
     if not files:
         return ""
     return f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only left {where}, e.g. {files[0].label}."

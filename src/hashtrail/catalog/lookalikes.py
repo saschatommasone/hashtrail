@@ -206,6 +206,7 @@ def _count_files(db: sqlite3.Connection, root_id: int) -> int:
 
 
 def _roots_with_same_inodes(db: sqlite3.Connection, root: Root) -> list[str]:
+    """The names of other roots in which nearly all files have the same numbers, contents and dates as in `root`."""
     # Network disks round modification times, so they are compared in microseconds.
     rows = db.execute(
         """

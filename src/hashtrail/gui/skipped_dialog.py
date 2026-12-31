@@ -1,7 +1,7 @@
 """The dialog about what scans of a root skip, and how much that is (see analysis/skipped.py)."""
 
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QDialog, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QLabel, QMenu, QWidget
 
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.skipped import SkippedName, SkippedReport, look_at_skipped, skipped_by_last_scan
@@ -11,7 +11,7 @@ from hashtrail.gui.dialogs import error_text, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import STOPPED, BusyLine, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BusyLine, VerdictLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.units import format_count, format_size
 
@@ -52,11 +52,8 @@ class SkippedDialog(QDialog):
         self.look_button = primary_button("Look at the disk")
         self.look_button.setToolTip("Count the files in the skipped folders right now. On a network disk, that can take some minutes.")
         self.look_button.clicked.connect(self.look)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        close_button = close_button_of(self)
+        layout = dialog_layout(self)
         layout.addWidget(self.verdict)
         layout.addWidget(self.busy_line)
         layout.addWidget(self.remarks)

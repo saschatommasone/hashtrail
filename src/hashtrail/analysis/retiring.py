@@ -15,7 +15,7 @@ from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from hashtrail.analysis.coverage import CoverageReport, check_coverage, describe_either_or
+from hashtrail.analysis.coverage import CoverageReport, check_coverage, describe_either_or, with_source
 from hashtrail.analysis.disk_risks import disks_with_roots, number_of
 from hashtrail.analysis.locations import Location
 from hashtrail.backups import read_status
@@ -129,13 +129,11 @@ class RetirePlan:
         discarded = sum(len(root.report.discarded) for root in self.roots if root.report)
         if discarded:
             places = [place for root in self.roots if root.report for place in root.report.copy_places]
-            when = "E" if self.was_looked_at and all(place.checked_now for place in places) else "According to the last scans, e"
-            return (
-                f"{when}verything that was scanned on {self.disk_name} is also on other disks, apart from {plural(discarded, 'file')} that "
-                "you have discarded on purpose."
-            )
+            on_others = f"Everything that was scanned on {self.disk_name} is also on other disks"
+            answer = f"{on_others}, apart from {plural(discarded, 'file')} that you have discarded on purpose."
+            return with_source(answer, self.was_looked_at and all(place.checked_now for place in places))
         if self.tone == "neutral":
-            return f"According to the last scans, everything that was scanned on {self.disk_name} is also on other disks."
+            return with_source(f"Everything that was scanned on {self.disk_name} is also on other disks.", checked_now=False)
         return f"{self.disk_name} can go: everything on it is also on other disks."
 
     @property
@@ -223,36 +221,36 @@ def _check(db: sqlite3.Connection, root: Root, names: list[str], should_stop: St
 
 
 def _find_never_scanned(volumes: Iterable[Path], roots: Iterable[Path], skipped: Collection[str]) -> Iterator[str]:
-    """What is on these volumes, but in none of the roots. A folder counts as one, with all that is in it."""
-    clutter, scanned = ExcludeRules(), {Path(os.path.realpath(root)) for root in roots}
+    """What is on these volumes, but in none of the roots, in any order. A folder counts as one, with all that is in it."""
+    clutter = ExcludeRules()
+    scanned = {Path(os.path.realpath(root)) for root in roots}
     above_roots = {folder for root in scanned for folder in root.parents}
-    all_volumes = [Path(os.path.realpath(volume)) for volume in volumes]
-    for volume in all_volumes:
-        to_look_at = [volume]
-        while to_look_at:
-            folder = to_look_at.pop()
-            if any(folder == root or folder.is_relative_to(root) for root in scanned):
+    tops = [Path(os.path.realpath(volume)) for volume in volumes]
+    to_look_at = list(tops)
+    while to_look_at:
+        folder = to_look_at.pop()
+        if any(folder.is_relative_to(root) for root in scanned):
+            continue
+        if folder not in above_roots and folder not in tops:
+            if _has_files(folder, clutter):
+                yield str(folder)
+            continue
+        try:
+            entries = list(os.scandir(folder))
+        except OSError:
+            yield str(folder)  # nobody can tell what is in it
+            continue
+        for entry in entries:
+            is_folder = entry.is_dir(follow_symlinks=False)
+            if is_folder and why_not_only_clutter(entry.path, skipped):
+                yield entry.path
+            elif clutter.matches(entry.name) or entry.name in _MADE_BY_SYSTEMS or entry.path in skipped or entry.is_symlink():
                 continue
-            if folder not in above_roots and folder != volume:
-                if _has_files(folder, clutter):
-                    yield str(folder)
-                continue
-            try:
-                entries = sorted(os.scandir(folder), key=lambda entry: entry.name, reverse=True)
-            except OSError:
-                yield str(folder)  # nobody can tell what is in it
-                continue
-            for entry in entries:
-                if entry.is_dir(follow_symlinks=False) and why_not_only_clutter(entry.path, skipped):
-                    yield entry.path
-                    continue
-                if clutter.matches(entry.name) or entry.name in _MADE_BY_SYSTEMS or entry.path in skipped or entry.is_symlink():
-                    continue
-                if entry.is_dir(follow_symlinks=False):
-                    if Path(entry.path) not in all_volumes:
-                        to_look_at.append(Path(entry.path))
-                elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size:
-                    yield entry.path
+            elif is_folder:
+                if Path(entry.path) not in tops:
+                    to_look_at.append(Path(entry.path))
+            elif entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_size:
+                yield entry.path
 
 
 def _has_files(folder: Path, clutter: ExcludeRules) -> bool:

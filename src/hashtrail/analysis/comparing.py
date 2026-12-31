@@ -13,7 +13,7 @@ import heapq
 import math
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 
 from hashtrail.analysis.blind_spots import doubt_about_age, doubts_about_places, skipped_patterns
@@ -120,7 +120,9 @@ class Comparison:
         parts = [f"{self.same_count:,} the same"]
         for kind in KINDS:
             if counts[kind]:
-                size = sum(getattr(it, sizes[kind]) or 0 for it in self.differences if it.kind == kind) if kind in sizes else 0
+                size = 0
+                if kind in sizes:
+                    size = sum(getattr(difference, sizes[kind]) or 0 for difference in self.differences if difference.kind == kind)
                 parts.append(f"{counts[kind]:,} {kind}{f' ({format_size(size)})' if size else ''}")
         text = f"Files: {', '.join(parts)}."
         elsewhere = Counter(kind for difference in self.differences for kind in difference.also)
@@ -167,29 +169,15 @@ def compare_folders(
         if not files:
             raise HashtrailError(f"The catalog has no files in {folder.label}. Is it spelled right, a folder, and was it scanned?")
 
-    differences = []
     same = {path for path in in_a.keys() & in_b.keys() if in_a[path].content_id == in_b[path].content_id}
     places_a, places_b = _places_of_contents(in_a), _places_of_contents(in_b)
-    for path in in_a.keys() & in_b.keys() - same:
-        one, other = in_a[path], in_b[path]
-        # Nobody misses an empty file: the answer doesn't count it either (see count_missing).
-        only_there = ((ONLY_IN_A, one, places_b), (ONLY_IN_B, other, places_a))
-        also = tuple(kind for kind, file, elsewhere in only_there if file.size != 0 and file.content_id not in elsewhere)
-        differences.append(Difference(DIFFERENT, path, path, one.size, other.size, also))
     # Files that are only in one of the folders in this place. Those with the same content belong together.
     contents_a, contents_b = ({path: file.content_id for path, file in files.items()} for files in (in_a, in_b))
     empty = {file.content_id for files in (in_a, in_b) for file in files.values() if file.size == 0}
     pairs = pair_up(contents_a, contents_b, meaningless=empty)
-    twins_a, twins_b = dict(pairs.twins), {other for _, other in pairs.twins}
-    for path in in_a.keys() - in_b.keys():
-        other = twins_a.get(path) or pairs.others_a.get(path)
-        kind = ONLY_IN_A if other is None else MOVED
-        differences.append(Difference(kind, path, other, in_a[path].size, None if other is None else in_b[other].size))
-    for path in in_b.keys() - in_a.keys() - twins_b:
-        other = pairs.others_b.get(path)
-        kind = ONLY_IN_B if other is None else MOVED
-        differences.append(Difference(kind, other, path, None if other is None else in_a[other].size, in_b[path].size))
-    differences.sort(key=lambda it: (KINDS.index(it.kind), it.path, it.path_b or ""))
+
+    differences = _different_files(in_a.keys() & in_b.keys() - same, in_a, in_b, places_a, places_b) + _files_in_other_places(in_a, in_b, pairs)
+    differences.sort(key=lambda difference: (KINDS.index(difference.kind), difference.path, difference.path_b or ""))
 
     def count_missing(places: dict[int, list[str]], files: dict[str, File], elsewhere: dict[int, list[str]]) -> int:
         return sum(content not in elsewhere and files[paths[0]].size != 0 for content, paths in places.items())
@@ -218,6 +206,35 @@ class File:
     inode: int | None
     links: int | None  # number of names (hard links) on the disk
     mtime_ns: int | None  # None: only known from an imported list
+
+
+def _different_files(
+    paths: Iterable[str], in_a: dict[str, File], in_b: dict[str, File], places_a: Collection[int], places_b: Collection[int]
+) -> list[Difference]:
+    """The files that are in the same place in both folders, but with different contents. `places_a` and `places_b` have all contents."""
+    differences = []
+    for path in paths:
+        one, other = in_a[path], in_b[path]
+        # Nobody misses an empty file: the answer doesn't count it either (see count_missing).
+        only_there = ((ONLY_IN_A, one, places_b), (ONLY_IN_B, other, places_a))
+        also = tuple(kind for kind, file, elsewhere in only_there if file.size != 0 and file.content_id not in elsewhere)
+        differences.append(Difference(DIFFERENT, path, path, one.size, other.size, also))
+    return differences
+
+
+def _files_in_other_places(in_a: dict[str, File], in_b: dict[str, File], pairs: Pairs) -> list[Difference]:
+    """The files whose place is empty in the other folder. If their content is somewhere else there, `pairs` knows where."""
+    differences = []
+    twins_a, twins_b = dict(pairs.twins), {other for _, other in pairs.twins}
+    for path in in_a.keys() - in_b.keys():
+        other = twins_a.get(path) or pairs.others_a.get(path)
+        kind = ONLY_IN_A if other is None else MOVED
+        differences.append(Difference(kind, path, other, in_a[path].size, None if other is None else in_b[other].size))
+    for path in in_b.keys() - in_a.keys() - twins_b:
+        other = pairs.others_b.get(path)
+        kind = ONLY_IN_B if other is None else MOVED
+        differences.append(Difference(kind, other, path, None if other is None else in_a[other].size, in_b[path].size))
+    return differences
 
 
 def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: StopCheck) -> dict[str, File]:

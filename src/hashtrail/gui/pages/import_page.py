@@ -164,6 +164,7 @@ class ImportPage(QWidget):
     # --- running the import ------------------------------------------------------------------
 
     def start_import(self, allow_mass_removal: bool = False) -> None:
+        """Import the chosen lists, in the background."""
         paths, root_name, prefix = self._chosen_files(), self._root_name(), self._prefix()
 
         def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> list[ScanResult]:  # runs in the background

@@ -7,7 +7,6 @@ moved. What exists nowhere anymore is listed.
 hashtrail copies nothing. It writes a script (see rebuild_script.py). That checks the hash of every file it has made.
 """
 
-import shutil
 import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Sequence
@@ -26,7 +25,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.paths import join, path_inside
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk, root_containing
-from hashtrail.shell_scripts import fits_into_script
+from hashtrail.shell_scripts import fits_into_script, refuse_if_too_full, refuse_unusable_target
 from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
@@ -155,10 +154,7 @@ def plan_rebuilding(
     states = folder_states(db, root, folder)
     state = fullest(states) if after_scan is None else state_after(states, after_scan)
     target = path_as_on_disk(target)
-    if not target.is_dir():
-        raise HashtrailError(f"{target} is not a folder. Is its disk connected?")
-    if not fits_into_script(target):
-        raise HashtrailError(f"There is a line break or the like in the name of {str(target)!r}. Please choose another folder.")
+    refuse_unusable_target(target)
 
     wanted = db.execute(
         f"""
@@ -209,9 +205,7 @@ def plan_rebuilding(
         remarks.append(f"{plural(renamed, 'file gets', 'files get')} another name or folder, because there is something else in {target}.")
     target_name = target_root.name if target_root else ""
     plan = RebuildPlan(place, state, target, target_name, tuple(files), there_count, tuple(missing), tuple(remarks), empty_count)
-    free = shutil.disk_usage(target).free
-    if free < plan.total_bytes:
-        raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")
+    refuse_if_too_full(target, plan.total_bytes)
     return plan
 
 

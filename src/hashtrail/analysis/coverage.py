@@ -38,7 +38,7 @@ import sqlite3
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import closing
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 from pathlib import Path
 
@@ -74,6 +74,8 @@ from hashtrail.steps import StopCheck, tell
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_size, plural
 
+
+_TouchedFile = tuple[int, Path, CatalogFile, str]  # (its size, where it is on the disk, what the catalog knows, its path in the root)
 
 
 @dataclass(frozen=True)
@@ -188,14 +190,11 @@ class CoverageReport:
         if self.unreadable:
             return f"Don't delete {self.folder.label} yet: some of its files can't be read."
         if self.discarded and not self.copy_places:
-            when, count = "" if self.checked_now else "According to the last scans, ", plural(len(self.discarded), "file")
-            return (
-                f"{when}{'n' if when else 'N'}othing in {self.folder.label} exists anywhere else, but you have discarded all of it on "
-                f"purpose ({count}, {format_size(self.total_bytes)})."
-            )
+            amount = f"{plural(len(self.discarded), 'file')}, {format_size(self.total_bytes)}"
+            answer = f"Nothing in {self.folder.label} exists anywhere else, but you have discarded all of it on purpose ({amount})."
+            return with_source(answer, self.checked_now)
         if not self.copy_places:
-            when = "" if self.checked_now else "According to the last scans, "
-            return f"{when}{'t' if when else 'T'}here are only empty files in {folder}."
+            return with_source(f"There are only empty files in {folder}.", self.checked_now)
         if self.only_because_named:
             names = ", ".join(place.root_name for place in self.copy_places)
             is_one, are_all = self.doubtful_count == 1, self.doubtful_count == sum(place.file_count for place in self.copy_places)
@@ -209,15 +208,10 @@ class CoverageReport:
         if self.maybe_synced:
             return f"Everything in {folder} also exists somewhere else, but maybe not for long!"
         if self.discarded:
-            when = "" if self.checked_now and all(place.checked_now for place in self.copy_places) else "According to the last scans, "
-            count = len(self.discarded)
-            return (
-                f"{when}{'e' if when else 'E'}verything in {folder} also exists somewhere else, apart from {plural(count, 'file')} that "
-                "you have discarded on purpose."
-            )
-        if self.was_checked_completely:
-            return f"Everything in {folder} also exists somewhere else."
-        return f"According to the last scans, everything in {folder} also exists somewhere else."
+            count = plural(len(self.discarded), "file")
+            answer = f"Everything in {folder} also exists somewhere else, apart from {count} that you have discarded on purpose."
+            return with_source(answer, self.checked_now and all(place.checked_now for place in self.copy_places))
+        return with_source(f"Everything in {folder} also exists somewhere else.", self.was_checked_completely)
 
     @property
     def remarks(self) -> list[str]:
@@ -298,6 +292,11 @@ class CoverageReport:
                     f"Scans of {self.folder.root_name} skip {', '.join(self.skipped_patterns)}: look for such files yourself."
                 )
         return remarks
+
+
+def with_source(answer: str, checked_now: bool) -> str:
+    """The same sentence. If the disks weren't looked at right now, it says that only the last scans know it."""
+    return answer if checked_now else f"According to the last scans, {answer[0].lower()}{answer[1:]}"
 
 
 def describe_either_or(folder: str, others: Sequence[str], count: int) -> str:
@@ -447,6 +446,18 @@ def _is_file(db: sqlite3.Connection, root: Root, path: str) -> bool:
     return folder_id is not None and name in current_files_in_folder(db, folder_id)
 
 
+def _read_touched_files(report: CoverageReport, touched: TouchedFiles, to_read: Sequence[_TouchedFile]) -> None:
+    """Note in the report which of these files aren't what the catalog knows."""
+    smallest_first = sorted(to_read, key=lambda file: file[0])  # so that few are left if there is too much to read
+    for number, (size, place, known, path) in enumerate(smallest_first):
+        tell("Reading files again that were touched since the last scan", number, len(to_read))
+        problem = touched.problem_with(place, size, known.sha256, replace(report.folder, path=path))
+        if problem == CHANGED_WITH_OLD_DATE:
+            report.changed_since_scan.append(path)
+        elif problem and problem != TOO_BIG:  # that is noted already
+            report.unreadable.append(UnreadablePath(path, problem))
+
+
 def _compare_with_disk(
     db: sqlite3.Connection,
     root: Root,
@@ -465,7 +476,7 @@ def _compare_with_disk(
     report.unreadable = []
 
     inodes = InodeCheck(db)
-    to_read: list[tuple[int, Path, CatalogFile, str]] = []  # files that were touched
+    to_read: list[_TouchedFile] = []
     rules = ExcludeRules.from_text(root.excludes)
     without_own_patterns = ExcludeRules(use_defaults=rules.use_defaults)
     seen, in_catalog = 0, sum(map(len, files_by_folder.values()))
@@ -503,13 +514,7 @@ def _compare_with_disk(
             version = known.version_id, known.added_in_scan_id
             if touched.is_touched(root.id, listing.path, *version, file.size, file.touched_ns, was_not_readable=path in problems_in_last_scan):
                 to_read.append((file.size, Path(file.disk_path), known, path))
-    for number, (size, place, known, path) in enumerate(sorted(to_read, key=lambda it: it[0])):  # the small ones first, so that few are left
-        tell("Reading files again that were touched since the last scan", number, len(to_read))
-        problem = touched.problem_with(place, size, known.sha256, Location(root.name, root.path, path))
-        if problem == CHANGED_WITH_OLD_DATE:
-            report.changed_since_scan.append(path)
-        elif problem and problem != TOO_BIG:  # that is noted already
-            report.unreadable.append(UnreadablePath(path, problem))
+    _read_touched_files(report, touched, to_read)
 
 
 ONLY_RESOURCE_FORK = "it seems to be empty, but its data is in the resource fork, as in old files of a Mac, and hashtrail doesn't read that"
@@ -581,6 +586,10 @@ class _CopyFinder:
         return found
 
     def _look_for_copy(self, file: CatalogFile, where: Location) -> tuple[Copy | None, str]:
+        """See `find_copy`. A copy without any doubt is the best answer.
+
+        Then one in the same place of the same cloud, then one that is probably none.
+        """
         why_not, doubtful, synced = self._why_not_others.get(file.content_id, ""), None, None
         copies = self._copies.get(file.content_id, [])
         for copy in self._best_first(file.content_id):

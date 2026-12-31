@@ -18,11 +18,11 @@ from hashtrail.catalog.roots import (
     forget_root,
     list_roots,
     rename_root,
-    set_root_backup,
-    set_root_note,
     require_root,
     root_summaries,
+    set_root_backup,
     set_root_excludes,
+    set_root_note,
     set_root_schedule,
 )
 from hashtrail.catalog.scans import list_scans, resolve_scan_reference
@@ -384,7 +384,7 @@ def backup(
             switch(ctx.obj.catalog_path, is_on=what is Backups.on)
             back_up_if_due(db)  # a problem is shown below
         overview = look_at_backups(db)
-    rows = [{"made_at": to_utc_text(it.made_at), "size": it.size, "folder": str(it.folder)} for it in overview.backups]
+    rows = [{"made_at": to_utc_text(saved.made_at), "size": saved.size, "folder": str(saved.folder)} for saved in overview.backups]
     columns = [
         Column("made_at", "Backup of", format_local),
         Column("size", "Size", format_size, align_right=True),

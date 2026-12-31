@@ -8,7 +8,7 @@ from datetime import date
 from pathlib import Path
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMenu, QMessageBox, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox, QFileDialog, QMenu, QMessageBox, QWidget
 
 from hashtrail.analysis.locations import Location, PlaceOutside
 from hashtrail.catalog.roots import get_root, require_root
@@ -18,7 +18,7 @@ from hashtrail.gui.desktop import file_manager_name, show_in_file_manager
 from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import PLEASE_WAIT, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import VerdictLabel, hint_label
+from hashtrail.gui.widgets import VerdictLabel, dialog_layout, hint_label
 from hashtrail.output import Column
 from hashtrail.scan.results import DifferentFolder, FolderIsGone, MassRemovalRefused
 from hashtrail.steps import StopCheck
@@ -139,9 +139,7 @@ class ListDialog(QDialog):
         close_button = QDialogButtonBox(QDialogButtonBox.StandardButton.Close)
         close_button.rejected.connect(self.reject)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        layout = dialog_layout(self)
         layout.addWidget(heading)
         layout.addWidget(self.table, stretch=1)
         if advice:

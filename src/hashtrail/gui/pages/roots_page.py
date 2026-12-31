@@ -19,11 +19,11 @@ from hashtrail.catalog.roots import (
     get_root,
     list_roots,
     rename_root,
-    set_root_backup,
-    set_root_note,
     require_root,
     root_summaries,
+    set_root_backup,
     set_root_excludes,
+    set_root_note,
     set_root_schedule,
     suggest_root_name,
 )
@@ -415,6 +415,7 @@ class RootsPage(QWidget):
         self._change_catalog(set_root_backup, root, not root.is_backup)
 
     def remove_selected_root(self) -> None:
+        """Remove it from the catalog, if the user agrees. The files stay."""
         root = self.selected_root()
         if not confirm(
             self,

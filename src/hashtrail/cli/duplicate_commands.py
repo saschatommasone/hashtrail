@@ -123,6 +123,7 @@ def dupes(
 
 
 def _print_folders(folders: list[FolderWaste], summary: DuplicateSummary, output_format: OutputFormat) -> None:
+    """List the folders that waste the most space."""
     rows = [
         {
             "folder": folder.location.label,
@@ -276,12 +277,19 @@ def compare(
     """
     with catalog_connection(ctx) as db, one_moment(db):
         comparison = compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b))
-    wanted = [it for it in comparison.differences if only is None or it.belongs_to(_KINDS[only])]
+    wanted = [difference for difference in comparison.differences if only is None or difference.belongs_to(_KINDS[only])]
     is_table = output_format is OutputFormat.table
     row_count = rows_to_show(ctx, limit, output_format)
     shown = wanted if row_count is None else some_of_each_kind(wanted, row_count)
     rows = [
-        {"kind": it.kind, "path_a": it.path_a, "path_b": it.path_b, "size_a": it.size_a, "size_b": it.size_b} for it in shown
+        {
+            "kind": difference.kind,
+            "path_a": difference.path_a,
+            "path_b": difference.path_b,
+            "size_a": difference.size_a,
+            "size_b": difference.size_b,
+        }
+        for difference in shown
     ]
     columns = [
         Column("kind", "What"),
@@ -297,7 +305,7 @@ def compare(
         print_rows(rows, columns, output_format)
     if is_table and not comparison.are_same:
         if len(shown) < len(wanted):
-            of_each = ", some of each kind" if len({it.kind for it in wanted}) > 1 else ""
+            of_each = ", some of each kind" if len({difference.kind for difference in wanted}) > 1 else ""
             say(f"{len(shown):,} of {len(wanted):,} are shown{of_each} (--limit 0 shows all).")
         say(comparison.describe())
     say_doubts(comparison.doubts, output_format)

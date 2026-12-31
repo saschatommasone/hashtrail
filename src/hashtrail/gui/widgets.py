@@ -1,4 +1,4 @@
-"""Building blocks of the pages: page header, buttons, drop-down lists, cards and progress."""
+"""Building blocks of the pages and dialogs: page header, buttons, drop-down lists, cards and progress."""
 
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -7,10 +7,11 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QElapsedTimer, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QDropEvent, QPaintEvent, QPainter
+from PyQt6.QtGui import QDropEvent, QPainter, QPaintEvent
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -48,6 +49,21 @@ def page_layout(page: QWidget, title: str, subtitle: str) -> QVBoxLayout:
     layout.addWidget(hint_label(subtitle))
     layout.addSpacing(4)
     return layout
+
+
+def dialog_layout(dialog: QDialog) -> QVBoxLayout:
+    """Give a dialog its standard look. Returns the layout for its widgets."""
+    layout = QVBoxLayout(dialog)
+    layout.setContentsMargins(24, 20, 24, 18)
+    layout.setSpacing(12)
+    return layout
+
+
+def close_button_of(dialog: QDialog) -> QPushButton:
+    """A button that closes the dialog."""
+    button = QPushButton("Close")
+    button.clicked.connect(dialog.close)
+    return button
 
 
 def hint_label(text: str = "", is_long: bool = True) -> QLabel:

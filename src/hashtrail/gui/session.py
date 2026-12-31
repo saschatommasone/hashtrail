@@ -166,6 +166,7 @@ class LatestSearch(QObject):
         on_failure: Callable[[Exception], None],
         on_progress: Callable[[Any], None] = lambda progress: None,
     ) -> None:
+        """Run `work` in the background, instead of the search that may be running."""
         self.drop()
 
         def if_latest(callback: Callable[[Any], None]) -> Callable[[Any], None]:

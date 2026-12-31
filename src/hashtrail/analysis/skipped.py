@@ -86,6 +86,7 @@ class SkippedReport:
 
     @property
     def remarks(self) -> list[str]:
+        """What the numbers mean, and how sure they are."""
         if not self.was_counted:
             return ["The last scan was made by an older version. The next one will count it. Or have a look at the disk right now."]
         remarks = []

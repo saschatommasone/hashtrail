@@ -105,6 +105,7 @@ class HistoryPage(QWidget):
     # --- what a scan changed -----------------------------------------------------------------
 
     def _compare_selected_scan(self) -> None:
+        """Show what the selected scan has changed."""
         self._comparison.drop()
         self.changes_table.set_rows([])
         selected = self.table.selected_key()

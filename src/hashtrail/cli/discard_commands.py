@@ -1,5 +1,6 @@
 """The command discard: remember that something was thrown away on purpose."""
 
+import sqlite3
 from typing import Annotated, Optional
 
 import typer
@@ -52,19 +53,7 @@ def discard(
             return
         if what:
             for text in what:
-                plan = plan_discarding(db, text, also_copies)
-                if plan.contents:
-                    mark = mark_as_discarded(db, plan, note)
-                    say(
-                        f"{plural(len(plan.contents), 'content')} ({format_size(plan.bytes)}) of {plan.what} "
-                        f"{'counts' if len(plan.contents) == 1 else 'count'} as discarded on purpose now."
-                    )
-                    remarks = [*plan.remarks, f"To take that back: hashtrail discard --undo {mark.id}"]
-                else:
-                    say(plan.verdict, style="yellow")
-                    remarks = plan.remarks
-                for remark in remarks:
-                    say(f"- {remark}")
+                _mark(db, text, also_copies, note)
             return
         marks = list_discards(db)
     rows = [
@@ -91,6 +80,23 @@ def discard(
     print_rows(rows[: rows_to_show(ctx, limit, output_format)], columns, output_format, if_empty="Nothing was discarded on purpose so far.")
     if output_format is OutputFormat.table and rows:
         say("What a mark stands for: hashtrail discard --show NUMBER. To take it back: hashtrail discard --undo NUMBER", style="dim")
+
+
+def _mark(db: sqlite3.Connection, what: str, also_copies: bool, note: str) -> None:
+    """Mark something as discarded on purpose, and say what that means."""
+    plan = plan_discarding(db, what, also_copies)
+    remarks = plan.remarks
+    if plan.contents:
+        mark = mark_as_discarded(db, plan, note)
+        say(
+            f"{plural(len(plan.contents), 'content')} ({format_size(plan.bytes)}) of {plan.what} "
+            f"{'counts' if len(plan.contents) == 1 else 'count'} as discarded on purpose now."
+        )
+        remarks = [*remarks, f"To take that back: hashtrail discard --undo {mark.id}"]
+    else:
+        say(plan.verdict, style="yellow")
+    for remark in remarks:
+        say(f"- {remark}")
 
 
 def _print_contents(ctx: typer.Context, contents: list[DiscardedContent], limit: int, output_format: OutputFormat, title: str) -> None:

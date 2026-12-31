@@ -8,17 +8,14 @@ program has kept its old date on purpose.
 What it has in common with other scripts is in shell_scripts.py.
 """
 
-import os
 import shlex
-import uuid
-from datetime import datetime
 from pathlib import Path
 
 import structlog
 
 from hashtrail.analysis.damage import DamageReport
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import HASH_OF, READ_ANSWER, fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import for_comment, make_script, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -171,24 +168,17 @@ def what_next(report: DamageReport) -> str:
 
 
 def script_for(report: DamageReport, name: str) -> bytes:
-    """The text of the script. As bytes, because names on Linux don't have to be valid UTF-8."""
+    """The text of the script."""
     files = report.repairable
     amount = f"{plural(len(files), 'file')} ({format_size(sum(file.size or 0 for file in files))})"
     roots = dict.fromkeys(file.location.root_name for file in files)
-    commands = " && ".join(f"hashtrail scan {shlex.quote(root)}" for root in roots)
+    then_run = " && ".join(f"hashtrail scan {shlex.quote(root)}" for root in roots)
     texts = {
-        "READ_ANSWER": READ_ANSWER,
-        "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
-        "NAME": for_comment(name),
-        "AMOUNT": amount,
-        "AMOUNT_QUOTED": quoted(amount),
-        "HASH_OF": HASH_OF,
-        "ID": uuid.uuid4().hex[:12],
-        "WHAT_NEXT": quoted(for_comment(f"{what_next(report)} (On the command line: {commands})")),
+        "WHAT_NEXT": quoted(for_comment(f"{what_next(report)} (On the command line: {then_run})")),
     }
-    lines = [
+    commands = [
         f"repair {quoted(str(file.repair.file_on_disk))} \\\n    {quoted(str(file.repair.copy_on_disk))} \\\n"
         f"    {quoted(str(file.repair.kept_as))} \\\n    {file.intact_sha256.hex()} {file.sha256.hex()}\n"
         for file in files
     ]
-    return os.fsencode(fill_in(_SCRIPT, texts) + "".join(lines) + "finish\n")
+    return make_script(_SCRIPT, name, amount, texts, commands)

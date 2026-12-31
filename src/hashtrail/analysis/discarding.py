@@ -59,6 +59,7 @@ class DiscardPlan:
 
     @property
     def remarks(self) -> list[str]:
+        """What the user has to know besides: what isn't marked, and why."""
         remarks = []
         if self.elsewhere:
             file, other = self.example
@@ -115,6 +116,7 @@ def mark_as_discarded(db: sqlite3.Connection, plan: DiscardPlan, note: str = "")
 
 
 def _plan_for_hash(db: sqlite3.Connection, sha256: bytes, name: str) -> DiscardPlan:
+    """One content, wherever it was. `name` is what the user has called it."""
     row = db.execute("SELECT id, size FROM content WHERE sha256 = ?", (sha256,)).fetchone()
     place = db.execute(
         """
@@ -136,6 +138,10 @@ def _plan_for_hash(db: sqlite3.Connection, sha256: bytes, name: str) -> DiscardP
 
 
 def _plan_for_place(db: sqlite3.Connection, root: Root, path: str, also_copies: bool) -> DiscardPlan:
+    """What exists only in this file or folder, and what was lost there.
+
+    With `also_copies`, also what exists somewhere else, too.
+    """
     folder, name = split(path)
     found: dict[bytes, DiscardedContent] = {}
     # Everything that the catalog lists there. Not `size > 0` alone: it is unknown if only an imported list has the file.

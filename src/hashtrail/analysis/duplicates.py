@@ -140,6 +140,7 @@ def _duplicate_groups_sql(
 def _current_locations(
     db: sqlite3.Connection, content_id: int, root_names: Sequence[str], unreadable_ids: Collection[int]
 ) -> list[Location]:
+    """All places where a content is now, in these roots (in all roots if empty)."""
     root_filter, params = _root_filter(root_names)
     rows = db.execute(
         f"""

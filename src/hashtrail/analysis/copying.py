@@ -11,14 +11,13 @@ them, and says where in another folder they could go. hashtrail doesn't copy the
 """
 
 import os
-import shutil
 import sqlite3
 from collections.abc import Collection, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from hashtrail.analysis.cleanup import refuse_what_cannot_be_looked_at
-from hashtrail.analysis.coverage import check_coverage, check_outside_folder
+from hashtrail.analysis.coverage import CoverageReport, check_coverage, check_outside_folder
 from hashtrail.analysis.disk_check import DiskCheck, identity_of
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.outside import OutsideFolder
@@ -32,7 +31,7 @@ from hashtrail.paths import comparable, join
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import local_path, path_as_on_disk, path_in_root, resolve_location, root_containing
-from hashtrail.shell_scripts import fits_into_script, for_comment
+from hashtrail.shell_scripts import fits_into_script, for_comment, refuse_if_too_full, refuse_unusable_target
 from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
@@ -135,44 +134,17 @@ def plan_copying(
         report = check_coverage(db, root, folder, copy_roots, should_stop=should_stop, without_roots=without_roots)
 
     disk = DiskCheck(db, checked_folder=None)
-    # Without a hash, it wasn't read, because the catalog has nothing of its size. Then nobody knows whether two of them are the same.
-    content_of = {
-        join(folder_path, name): file.sha256 or join(folder_path, name)
-        for folder_path, files in (outside.files if outside else current_files_by_folder(db, root.id, folder)).items()
-        for name, file in files.items()
-    }
     top = disk.place_of(place)
-    files: list[FileToCopy] = []
-    remarks = []
-    seen_contents, names = set(), FreeNames(target, root.name, top, should_stop)
-    same_count = there_count = 0
-    odd_names: list[str] = []
-    # What the catalog says about these isn't true anymore. If one of them stood for a content, another file that still has it
-    # would be left out, and that one could be the last.
-    changed = set(report.changed_since_scan)
-    not_readable = {problem.path for problem in list_unreadable(db, root.id, folder)}
-    for missing in sorted(report.uncovered, key=lambda file: (file.location.path in not_readable, file.location.path)):
-        content, source = content_of[missing.location.path], disk.place_of(missing.location)
-        if missing.location.path in changed or not source.is_file():
-            continue  # the remarks say so
-        if content in seen_contents:
-            same_count += 1
-        elif not fits_into_script(source):
-            odd_names.append(missing.location.label)
-        else:
-            seen_contents.add(content)
-            copy = names.find_free_one(source, source.relative_to(top))
-            if copy is None:
-                there_count += 1
-            else:
-                files.append(FileToCopy(missing.location, missing.size, source, copy))
-    if same_count:
-        remarks.append(f"{plural(same_count, 'more file has', 'more files have')} the same content as one of these: one copy is enough.")
-    if odd_names:
-        remarks.append(f"Copy {plural(len(odd_names), 'file')} yourself, because of a line break or the like in the name, e.g. {odd_names[0]!r}.")
-    if there_count:
-        remarks.append(f"{plural(there_count, 'file is', 'files are')} in {target} already, but no scan has seen that yet.")
+    chosen = _choose_files(db, root, folder, report, outside, disk, FreeNames(target, root.name, top, should_stop))
+    target_root = root_containing(list_roots(db), target, host=None)
+    if target_root is not None and target_root.name in without_roots:
+        raise HashtrailError(f"{target} is in {target_root.name}, and copies there don't count now. Please choose a folder on another disk.")
     unknown = len(report.changed_since_scan) + len(report.unreadable) + len(report.skipped)
+
+    remarks = list(report.only_because_named)
+    if report.own_catalog:
+        remarks.append(f"The catalog of hashtrail, its log and its backups are in {place.label}, too. They aren't in this list.")
+    remarks += chosen.remarks(target)
     if unknown and outside:
         remarks.append(f"{plural(unknown, 'more file or folder', 'more files or folders')} can't be read, and can't be in this list.")
     elif unknown:
@@ -180,48 +152,111 @@ def plan_copying(
             f"{plural(unknown, 'more file isn’t', 'more files aren’t')} in the catalog as {'it is' if unknown == 1 else 'they are'} now (new, "
             f"changed, not readable or skipped by scans), and can't be in this list. Scan {root.name} again, then make a new one."
         )
-    target_root = root_containing(list_roots(db), target, host=None)
-    if target_root is not None and target_root.name in without_roots:
-        raise HashtrailError(f"{target} is in {target_root.name}, and copies there don't count now. Please choose a folder on another disk.")
-    if target_root is None:
-        remarks.append(f"{target} isn't in the catalog yet. Add it after that: copies only count when a scan has seen them.")
-    top_of_target, rules = (target_root.path, ExcludeRules.from_text(target_root.excludes)) if target_root else (target, ExcludeRules())
-    skipped = list(filter(rules.matches_any_part, (path_in_root(file.copy_on_disk, top_of_target) for file in files)))
-    if skipped:
-        remarks.append(
-            f"{len(skipped):,} of these copies will never count, because scans of {target_root.name if target_root else target} skip their "
-            f"names, e.g. {skipped[0]}. Change which names it skips before."
-        )
-    disk_of_target = disk_behind(target, is_there=True)
-    if disk_of_target.key == disk_behind(top, is_there=True).key:
-        remarks.append(f"Both folders are on {disk_of_target.name if disk_of_target.is_machine else 'the same disk'}. If it breaks, both are gone.")
-    if report.own_catalog:
-        remarks.insert(0, f"The catalog of hashtrail, its log and its backups are in {place.label}, too. They aren't in this list.")
-    if report.discarded and files:
+    remarks += _doubts_about_target(target, target_root, top, chosen.files)
+    if report.discarded and chosen.files:
         count = len(report.discarded)
         remarks.append(
             f"{plural(count, 'file')} that you have discarded on purpose {'isn’t' if count == 1 else 'aren’t'} in the list, e.g. "
             f"{report.discarded[0].location.label}."
         )
-    remarks = [*report.only_because_named, *remarks]
-    files.sort(key=lambda file: file.file.path)
     plan = CopyPlan(
         place,
         target,
         target_root.name if target_root else "",
-        tuple(files),
+        tuple(sorted(chosen.files, key=lambda file: file.file.path)),
         tuple(remarks),
         unknown,
-        len(odd_names),
-        there_count,
+        len(chosen.odd_names),
+        chosen.there_count,
         bool(report.own_catalog),
         report.was_checked_completely,
         len(report.discarded),
     )
-    free = shutil.disk_usage(target).free
-    if free < plan.total_bytes:
-        raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")
+    refuse_if_too_full(target, plan.total_bytes)
     return plan
+
+
+@dataclass
+class _ChosenFiles:
+    """Which files have to be copied, and how many others don't have to be, or can't be."""
+
+    files: list[FileToCopy] = field(default_factory=list)
+    same_count: int = 0  # more files with the same content as one of these
+    there_count: int = 0  # files that are in the target folder already
+    odd_names: list[str] = field(default_factory=list)  # of files that can't be named in a script
+
+    def remarks(self, target: Path) -> list[str]:
+        """What the user has to know about the files that aren't in the list."""
+        remarks = []
+        if self.same_count:
+            remarks.append(f"{plural(self.same_count, 'more file has', 'more files have')} the same content as one of these: one copy is enough.")
+        if self.odd_names:
+            count = plural(len(self.odd_names), "file")
+            remarks.append(f"Copy {count} yourself, because of a line break or the like in the name, e.g. {self.odd_names[0]!r}.")
+        if self.there_count:
+            remarks.append(f"{plural(self.there_count, 'file is', 'files are')} in {target} already, but no scan has seen that yet.")
+        return remarks
+
+
+def _choose_files(
+    db: sqlite3.Connection,
+    root: Root,
+    folder: str,
+    report: CoverageReport,
+    outside: OutsideFolder | None,
+    disk: DiskCheck,
+    names: "FreeNames",
+) -> _ChosenFiles:
+    """One file for each content that exists nowhere else according to the report, and a place for its copy."""
+    # Without a hash, it wasn't read, because the catalog has nothing of its size. Then nobody knows whether two of them are the same.
+    content_of = {
+        join(folder_path, name): file.sha256 or join(folder_path, name)
+        for folder_path, files in (outside.files if outside else current_files_by_folder(db, root.id, folder)).items()
+        for name, file in files.items()
+    }
+    top = disk.place_of(report.folder)
+    # What the catalog says about these isn't true anymore. If one of them stood for a content, another file that still has it
+    # would be left out, and that one could be the last.
+    changed = set(report.changed_since_scan)
+    not_readable = {problem.path for problem in list_unreadable(db, root.id, folder)}
+    chosen, seen_contents = _ChosenFiles(), set()
+    for missing in sorted(report.uncovered, key=lambda file: (file.location.path in not_readable, file.location.path)):
+        content, source = content_of[missing.location.path], disk.place_of(missing.location)
+        if missing.location.path in changed or not source.is_file():
+            continue  # the remarks say so
+        if content in seen_contents:
+            chosen.same_count += 1
+            continue
+        if not fits_into_script(source):
+            chosen.odd_names.append(missing.location.label)
+            continue
+        seen_contents.add(content)
+        copy = names.find_free_one(source, source.relative_to(top))
+        if copy is None:
+            chosen.there_count += 1
+        else:
+            chosen.files.append(FileToCopy(missing.location, missing.size, source, copy))
+    return chosen
+
+
+def _doubts_about_target(target: Path, target_root: Root | None, original: Path, files: Sequence[FileToCopy]) -> list[str]:
+    """Why these copies may not count, or not help. `original` is the folder that they are made of."""
+    doubts = []
+    if target_root is None:
+        doubts.append(f"{target} isn't in the catalog yet. Add it after that: copies only count when a scan has seen them.")
+        name, top_of_target, rules = target, target, ExcludeRules()
+    else:
+        name, top_of_target, rules = target_root.name, target_root.path, ExcludeRules.from_text(target_root.excludes)
+    skipped = [path for file in files if rules.matches_any_part(path := path_in_root(file.copy_on_disk, top_of_target))]
+    if skipped:
+        doubts.append(
+            f"{len(skipped):,} of these copies will never count, because scans of {name} skip their "
+            f"names, e.g. {skipped[0]}. Change which names it skips before."
+        )
+    disk = disk_behind(target, is_there=True)
+    if disk.key == disk_behind(original, is_there=True).key:
+        doubts.append(f"Both folders are on {disk.name if disk.is_machine else 'the same disk'}. If it breaks, both are gone.")
+    return doubts
 
 
 def folder_for_copies(db: sqlite3.Connection, text: str) -> Path:
@@ -242,10 +277,7 @@ def folder_for_copies(db: sqlite3.Connection, text: str) -> Path:
 
 
 def _refuse_target(target: Path, folder: Location) -> None:
-    if not target.is_dir():
-        raise HashtrailError(f"{target} is not a folder. Is its disk connected?")
-    if not fits_into_script(target):
-        raise HashtrailError(f"There is a line break or the like in the name of {str(target)!r}. Please choose another folder.")
+    refuse_unusable_target(target)
     top = path_as_on_disk(folder.disk_path)
     if any(_is_the_folder(parent, top) for parent in (target, *target.parents)):
         raise HashtrailError(f"{target} is in {folder.label} itself. The copies would be deleted together with it.")

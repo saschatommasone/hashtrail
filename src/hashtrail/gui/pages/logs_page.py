@@ -193,6 +193,7 @@ class LogsPage(QWidget):
     # --- the results -------------------------------------------------------------------------
 
     def _show_entries(self, entries: list[LogEntry], is_refresh: bool) -> None:
+        """`is_refresh`: the same search as before. Then the list stays where the user has scrolled to."""
         shown = entries[:MAX_ENTRIES_SHOWN]
         self._entries = {entry.position: entry for entry in shown}
         rows = [

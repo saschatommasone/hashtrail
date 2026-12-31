@@ -34,6 +34,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import structlog
 
@@ -195,28 +196,23 @@ def import_manifests(
         left_out = []  # names of manifests that were imported before
         try:
             for path in sorted(manifest_paths, key=manifest_date):
-                if _is_older_than_root(db, root, path):
-                    if not _was_imported(db, root, path):
-                        raise _older_than_root_error(db, root, path)
+                if not _is_older_than_root(db, root, path):
+                    results.append(
+                        _import_manifest(
+                            db,
+                            root,
+                            read_manifest(path),
+                            prefix,
+                            excludes,
+                            allow_mass_removal=allow_mass_removal,
+                            on_progress=on_progress,
+                            should_stop=should_stop,
+                        )
+                    )
+                elif _was_imported(db, root, path):
                     left_out.append(path.name)
-                    continue
-                manifest = read_manifest(path)
-                covered_part, listings = manifest_listings(manifest, prefix, excludes)
-                result = record_snapshot(
-                    db,
-                    root,
-                    covered_part,
-                    listings,
-                    kind="import",
-                    source=str(manifest.source),
-                    started_at=manifest.created_at,
-                    excludes=excludes,
-                    allow_mass_removal=allow_mass_removal,
-                    on_progress=on_progress,
-                    should_stop=should_stop,
-                )
-                skipped_count = len(manifest.files) - result.stats.files_seen
-                results.append(replace(result, notes=tuple(_describe_oddities(manifest, skipped_count))))
+                else:
+                    raise _older_than_root_error(db, root, path)
         except BaseException:
             if is_new_root and latest_scan_start(db, root.id) is None:
                 # Nothing got into the new root, e.g. because of a wrong prefix. It would remember that prefix.
@@ -231,6 +227,24 @@ def import_manifests(
 
 
 # --- helpers -------------------------------------------------------------------------------
+
+
+def _import_manifest(db: sqlite3.Connection, root: Root, manifest: Manifest, prefix: str, excludes: ExcludeRules, **options: Any) -> ScanResult:
+    """Import one manifest. The `options` are those of `record_snapshot`."""
+    covered_part, listings = manifest_listings(manifest, prefix, excludes)
+    result = record_snapshot(
+        db,
+        root,
+        covered_part,
+        listings,
+        kind="import",
+        source=str(manifest.source),
+        started_at=manifest.created_at,
+        excludes=excludes,
+        **options,
+    )
+    skipped_count = len(manifest.files) - result.stats.files_seen
+    return replace(result, notes=tuple(_describe_oddities(manifest, skipped_count)))
 
 
 def _numbered_lines(path: Path) -> Iterator[tuple[int, str]]:

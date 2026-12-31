@@ -13,9 +13,8 @@ from dataclasses import dataclass
 
 import structlog
 
-from hashtrail.catalog.roots import MAX_NOTE
+from hashtrail.catalog.roots import tidy_note
 from hashtrail.errors import HashtrailError
-from hashtrail.paths import without_surrogates
 from hashtrail.timestamps import format_day, utc_now
 
 log = structlog.get_logger(__name__)
@@ -50,9 +49,7 @@ class DiscardedContent:
 
 def add_discard(db: sqlite3.Connection, what: str, note: str, contents: Iterable[DiscardedContent]) -> Discard:
     """Remember that these contents were discarded on purpose."""
-    text = " ".join(without_surrogates(note).split())
-    if len(text) > MAX_NOTE:
-        raise HashtrailError(f"A note can have {MAX_NOTE} characters, but this one has {len(text)}.")
+    text = tidy_note(note)
     discard_id = db.execute("INSERT INTO discard (discarded_at, what, note) VALUES (?, ?, ?)", (utc_now(), what, text or None)).lastrowid
     db.executemany(
         "INSERT INTO discarded_content (discard_id, sha256, size, place) VALUES (?, ?, ?, ?)",

@@ -41,7 +41,7 @@ class _List:
     def remark(self) -> str:
         if self.count <= len(self.rows):
             return ""
-        of_each = ", some of each kind" if len({it.kind for it in self.rows}) > 1 else ""
+        of_each = ", some of each kind" if len({row.kind for row in self.rows}) > 1 else ""
         return f"{len(self.rows):,} of {self.count:,} differences are listed{of_each}."
 
 
@@ -65,7 +65,7 @@ class _Answer:
 def _answer_from(comparison: Comparison) -> _Answer:
     lists = {}
     for kind in ("", *KINDS):
-        wanted = [it for it in comparison.differences if not kind or it.belongs_to(kind)]
+        wanted = [difference for difference in comparison.differences if not kind or difference.belongs_to(kind)]
         lists[kind] = _List(len(wanted), some_of_each_kind(wanted, MAX_ROWS))
     return _Answer(
         comparison.folder_a,

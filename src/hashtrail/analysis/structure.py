@@ -196,8 +196,8 @@ class Structure:
             )
         )
         self._links = (
-            sorted(_Link(a, b, kind, in_a, in_b) for (a, b, kind), (in_a, in_b) in links.items()),
-            sorted(_Link(b, a, kind, in_b, in_a) for (a, b, kind), (in_a, in_b) in links.items()),
+            sorted(_Link(one, other, kind, in_a, in_b) for (one, other, kind), (in_a, in_b) in links.items()),
+            sorted(_Link(other, one, kind, in_b, in_a) for (one, other, kind), (in_a, in_b) in links.items()),
         )
         self._first_links = tuple([link.folder for link in links_of_side] for links_of_side in self._links)
         self._relations: dict[tuple[int, int], _Relation | None] = {}
@@ -235,7 +235,7 @@ class Structure:
                 replaced_in[folder] += 1
                 other, kind = other_numbers[folder_path], OTHER_CONTENT
             links[(folder, other, kind) if side == A else (other, folder, kind)][side] += 1
-        sums = (accumulate(it, initial=0) for it in (files_in, size_in, same_in, moved_in, only_in, only_size_in, replaced_in))
+        sums = (accumulate(counts, initial=0) for counts in (files_in, size_in, same_in, moved_in, only_in, only_size_in, replaced_in))
         return [Numbers(*row) for row in zip(*sums, strict=True)]
 
     # --- which folder is which one -----------------------------------------------------------
@@ -269,6 +269,7 @@ class Structure:
         return self._relations[side, folder]
 
     def _find_relation(self, side: int, folder: int) -> _Relation | None:
+        """Compares the folder with each one on the other side that has some of its files, and with those above them."""
         tree, other_tree = self._trees[side], self._trees[1 - side]
         directly: Counter[int] = Counter()
         kept: Counter[int] = Counter()  # files that are at the same path within this folder and within that one
@@ -343,11 +344,11 @@ class Structure:
         candidates: dict[tuple[int, int], int] = {(A, 0): 1, (B, 0): 1}  # {folder that can be seen: how much its row doesn't explain}
         while candidates:
             side, folder = max(candidates, key=candidates.__getitem__)
-            both = [it for it in self._with_partner(side, folder) if it in candidates]
+            both = [place for place in self._with_partner(side, folder) if place in candidates]
             new_rows = [0, 0]
-            for it in both:
-                del candidates[it]
-                new_rows[it[0]] += self._rows_in(*it)
+            for place in both:
+                del candidates[place]
+                new_rows[place[0]] += self._rows_in(*place)
             if folder and any(rows[side] + new_rows[side] > ROWS_AT_FIRST for side in (A, B)):
                 continue
             for side, folder in both:
@@ -367,16 +368,16 @@ class Structure:
         now = dict(opened)
         both = self._with_partner(side, folder)
         if (side, folder) in now:
-            for it in both:
-                now.pop(it, None)
+            for place in both:
+                now.pop(place, None)
         else:
-            now.update({it: FOLDERS_AT_ONCE for it in both if self._trees[it[0]].folders[it[1]] and it not in now})
+            now.update({place: FOLDERS_AT_ONCE for place in both if self._trees[place[0]].folders[place[1]] and place not in now})
         return now
 
     def show_more(self, opened: Opened, side: int, folder: int) -> Opened:
         """More of the folders in an open one, and in its partner."""
         both = self._with_partner(side, folder)
-        return {it: count * MORE_TIMES if it in both else count for it, count in opened.items()}
+        return {place: count * MORE_TIMES if place in both else count for place, count in opened.items()}
 
     def _with_partner(self, side: int, folder: int) -> list[tuple[int, int]]:
         """This folder and its partner, as they are shown."""
@@ -398,21 +399,22 @@ class Structure:
     def _folders_to_show(self, side: int, folder: int, count: int) -> tuple[list[int], list[int]]:
         """The folders in this one: those that are shown, and the rest of them."""
         tree = self._trees[side]
-        folders = sorted((tree.deepest[it] for it in tree.folders[folder]), key=lambda it: natural_key(tree.name_within(it, folder)))
+        folders = [tree.deepest[inside] for inside in tree.folders[folder]]
+        folders.sort(key=lambda inside: natural_key(tree.name_within(inside, folder)))
 
-        def rank(it: int) -> tuple:  # the same for both partners, so that both are shown
-            other = self.partner(side, it)
-            mine, theirs = self.numbers(side, it), Numbers() if other is None else self.numbers(1 - side, other)
-            name = tree.name(it) if side == A or other is None else self._trees[A].name(other)
+        def rank(inside: int) -> tuple:  # the same for both partners, so that both are shown
+            other = self.partner(side, inside)
+            mine, theirs = self.numbers(side, inside), Numbers() if other is None else self.numbers(1 - side, other)
+            name = tree.name(inside) if side == A or other is None else self._trees[A].name(other)
             return -(mine.files - mine.same + theirs.files - theirs.same), -(mine.files + theirs.files), natural_key(name)
 
-        ranks = {it: rank(it) for it in folders}
-        with_differences = sum(ranks[it][0] < 0 for it in folders)
+        ranks = {inside: rank(inside) for inside in folders}
+        with_differences = sum(ranks[inside][0] < 0 for inside in folders)
         room = min(count, max(with_differences, count // 2))
         if len(folders) <= room + 1:  # a row that says "1 more folder" could as well be that folder
             return folders, []
         shown = set(sorted(folders, key=ranks.__getitem__)[:room])
-        return [it for it in folders if it in shown], [it for it in folders if it not in shown]
+        return [inside for inside in folders if inside in shown], [inside for inside in folders if inside not in shown]
 
     def _are_same(self, side: int, above: int, folders: Iterable[int]) -> bool:
         """Whether nobody has to look into these folders in `above`: everything is in the same place on the other side, and there is no more."""
@@ -428,6 +430,7 @@ class Structure:
     # --- the picture -------------------------------------------------------------------------
 
     def picture(self, opened: Opened) -> Picture:
+        """The rows of both sides, and the bands between them, if these folders are open."""
         rows_a, row_of_a = self._list_rows(A, opened, None)
         rows_b, row_of_b = self._list_rows(B, opened, row_of_a)
         files: dict[tuple[int, int, str], list[int]] = defaultdict(lambda: [0, 0])
@@ -437,7 +440,7 @@ class Structure:
             both[B] += link.other_files
         lines_a, lines_b, line_count = self._align(rows_a, rows_b, files)
 
-        bands = sorted(files, key=lambda it: (it[0], it[1], it[2]))
+        bands = sorted(files)
         parts = tuple(self._parts_of_rows(side, rows, bands, files) for side, rows in ((A, rows_a), (B, rows_b)))
         spans: tuple[dict[int, tuple[float, float]], ...] = ({}, {})
         for side in (A, B):
@@ -497,14 +500,14 @@ class Structure:
             if kind == FILES:
                 add_row(_PlainRow(FILES, folder, depth), (folder, folder + 1))
             elif kind == MORE:
-                add_row(_PlainRow(MORE, folder, depth, hidden=tuple(hidden)), *((it, tree.end[it]) for it in hidden))
+                add_row(_PlainRow(MORE, folder, depth, hidden=tuple(hidden)), *((one, tree.end[one]) for one in hidden))
             elif (side, folder) not in opened or not tree.folders[folder]:
                 add_row(_PlainRow(FOLDER, folder, depth, above=above), (folder, tree.end[folder]))
             else:
                 add_row(_PlainRow(FOLDER, folder, depth, above=above, is_open=True))
                 shown, hidden = self._folders_to_show(side, folder, opened[side, folder])
                 below = [(FILES, folder, folder, depth + 1, ())] if self._numbers_directly_in(side, folder).files else []
-                below += [(FOLDER, it, folder, depth + 1, ()) for it in sorted(shown, key=lambda it: position(it, folder))]
+                below += [(FOLDER, inside, folder, depth + 1, ()) for inside in sorted(shown, key=lambda inside: position(inside, folder))]
                 below += [(MORE, folder, folder, depth + 1, hidden)] if hidden else []
                 waiting.extend(reversed(below))
         return rows, row_of
@@ -531,7 +534,7 @@ class Structure:
         for (one, other, _), counts in files.items():
             in_common[one, other] += sum(counts)
         used = set(partners)
-        for one, other in sorted(in_common, key=lambda it: (-in_common[it], it)):
+        for one, other in sorted(in_common, key=lambda pair: (-in_common[pair], pair)):
             if one not in used and other not in taken:
                 partners[one] = other
             used.add(one)
@@ -601,7 +604,7 @@ class Structure:
 
     def _describe(self, side: int, row: "_PlainRow", numbers: Numbers) -> str:
         """Where the files of a row are on the other side, in one or two sentences."""
-        me, other = NAMES[side], NAMES[1 - side]
+        here, other = NAMES[side], NAMES[1 - side]
         is_one = numbers.files == 1
         if numbers.same == numbers.files:
             text = f"{'It' if is_one else 'All of them'} {'is' if is_one else 'are'} in the same place in {other}."
@@ -619,11 +622,11 @@ class Structure:
             if numbers.moved:
                 parts.append(f"{numbers.moved:,} in another place in {other}{self._say_where(side, row, numbers)}")
             if numbers.only:
-                parts.append(f"{numbers.only:,} only in {me}{f' ({format_size(numbers.only_size)})' if numbers.only_size else ''}")
+                parts.append(f"{numbers.only:,} only in {here}{f' ({format_size(numbers.only_size)})' if numbers.only_size else ''}")
             text = f"{', '.join(parts[:-1])}, and {parts[-1]}."
         if numbers.replaced:
             text += (
-                f" In the place of {numbers.replaced:,} that {'is' if numbers.replaced == 1 else 'are'} only in {me}, {other} has another "
+                f" In the place of {numbers.replaced:,} that {'is' if numbers.replaced == 1 else 'are'} only in {here}, {other} has another "
                 "file with the same name."
             )
         if row.kind == FOLDER:
@@ -651,7 +654,7 @@ class Structure:
         def named(folder: int) -> str:
             return f"“{tree.paths[folder]}”" if folder else f"the top folder of {NAMES[1 - side]}"
 
-        biggest = sorted(folders, key=lambda it: (-folders[it], it))
+        biggest = sorted(folders, key=lambda place: (-folders[place], place))
         most_like_it = self._relation(side, row.folder).folder if row.kind == FOLDER else 0
         inside = sum(folders[folder] for folder in folders if most_like_it <= folder < tree.end[most_like_it])
         if len(folders) == 1:

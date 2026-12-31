@@ -10,7 +10,7 @@ doesn't say how big its files are: if the user wants to know whether everything 
 
 import sqlite3
 from collections import deque
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -33,6 +33,8 @@ UNKNOWN_CONTENT = -1  # instead of a content's id
 JOBS = 4  # files read at the same time
 FILES_WAITING = 64
 WAIT_SECONDS = 0.2
+
+_ListedFile = tuple[str, ObservedFile]  # (path of its folder, the file)
 
 
 @dataclass(frozen=True)
@@ -81,12 +83,27 @@ def read_outside_folder(
     if not folder.is_dir():
         raise HashtrailError(f"{folder} is not a folder. Is its disk connected?")
     outside = OutsideFolder(Root(0, suggest_root_name(folder, ()), folder, current_host()))
+    before = known.files if known is not None and known.root.path == folder else {}
+    to_read = _list_files(db, outside, before, copy_roots, should_stop)
+    _read_files(outside, to_read, on_progress, should_stop)
+    if not outside.unreadable and not any(outside.files.values()):
+        raise HashtrailError(f"There are no files in {folder}.")
+    return outside
+
+
+def _list_files(
+    db: sqlite3.Connection,
+    outside: OutsideFolder,
+    before: Mapping[str, Mapping[str, CatalogFile]],
+    copy_roots: Sequence[str],
+    should_stop: StopCheck,
+) -> list[_ListedFile]:
+    """Note in `outside` what is in the folder. Returns the files that have to be read. `before` is what was found there a moment ago."""
+    folder = outside.root.path
     # Also of what was discarded on purpose: then it needs no copy, see catalog/discards.py.
     sizes = {row[0] for row in db.execute("SELECT size FROM content UNION SELECT size FROM discarded_content")}
     reads_all = any(_has_unknown_sizes(db, require_root(db, name)) for name in copy_roots)
-    before = known.files if known is not None and known.root.path == folder else {}
-    to_read: deque[tuple[str, ObservedFile]] = deque()
-    bytes_to_read = 0
+    to_read = []
     for listing in walk_folders(folder, "", ExcludeRules(), skip_files=own_files(db), before_deleting=True):
         if should_stop():
             raise ScanCancelled("The check was cancelled.")
@@ -107,42 +124,48 @@ def read_outside_folder(
             files[observed.name] = _file(observed, sha256)
             if not sha256 and observed.size and (reads_all or observed.size in sizes):
                 to_read.append((listing.path, observed))
-                bytes_to_read += observed.size
+    return to_read
 
-    def store(path: str, observed: ObservedFile, outcome: HashOutcome) -> None:
-        if outcome.sha256 is not None and (outcome.size, outcome.mtime_ns) == observed.size_and_time:
-            outside.files[path][observed.name] = _file(observed, outcome.sha256)
-            return
-        del outside.files[path][observed.name]
-        reason = NOT_FOUND if outcome.vanished else outcome.error or "changed while it was read"
-        outside.unreadable.append(UnreadablePath(join(path, observed.name), reason))
+
+def _read_files(
+    outside: OutsideFolder, to_read: Sequence[_ListedFile], on_progress: Callable[[ReadingProgress], None], should_stop: StopCheck
+) -> None:
+    """Read these files, and note their hashes in `outside`."""
+    bytes_to_read = sum(observed.size for _, observed in to_read)
+    hasher = LocalHasher(JOBS)
 
     def report() -> None:
         on_progress(ReadingProgress(hasher.bytes_read, bytes_to_read))
 
-    not_there: list[tuple[str, ObservedFile]] = []  # when they should be read
-    hasher = LocalHasher(JOBS)
     try:
+        not_there: list[_ListedFile] = []
         for path, observed, outcome in _read(hasher, to_read, report, should_stop):
             if outcome.vanished:
                 not_there.append((path, observed))
             else:
-                store(path, observed, outcome)
+                _note_outcome(outside, path, observed, outcome)
         # Were they deleted? Some network disks also list files that they can't open: see SnapshotRecorder.read_what_is_still_listed.
-        gone = set(find_gone(str(folder), [join(path, observed.name) for path, observed in not_there]))
-        still_listed: deque[tuple[str, ObservedFile]] = deque()
+        gone = set(find_gone(str(outside.root.path), [join(path, observed.name) for path, observed in not_there]))
+        still_listed: list[_ListedFile] = []
         for path, observed in not_there:
             if join(path, observed.name) in gone:
                 del outside.files[path][observed.name]
             else:
                 still_listed.append((path, observed))
         for path, observed, outcome in _read(hasher, still_listed, report, should_stop):
-            store(path, observed, outcome)
+            _note_outcome(outside, path, observed, outcome)
     finally:
         hasher.close()
-    if not outside.unreadable and not any(outside.files.values()):
-        raise HashtrailError(f"There are no files in {folder}.")
-    return outside
+
+
+def _note_outcome(outside: OutsideFolder, path: str, observed: ObservedFile, outcome: HashOutcome) -> None:
+    """Note the hash of a file, or why there is none."""
+    if outcome.sha256 is not None and (outcome.size, outcome.mtime_ns) == observed.size_and_time:
+        outside.files[path][observed.name] = _file(observed, outcome.sha256)
+        return
+    del outside.files[path][observed.name]
+    reason = NOT_FOUND if outcome.vanished else outcome.error or "changed while it was read"
+    outside.unreadable.append(UnreadablePath(join(path, observed.name), reason))
 
 
 def _has_unknown_sizes(db: sqlite3.Connection, root: Root) -> bool:
@@ -159,10 +182,10 @@ def _has_unknown_sizes(db: sqlite3.Connection, root: Root) -> bool:
 
 
 def _read(
-    hasher: LocalHasher, to_read: deque[tuple[str, ObservedFile]], report: Callable[[], None], should_stop: StopCheck
+    hasher: LocalHasher, files: Iterable[_ListedFile], report: Callable[[], None], should_stop: StopCheck
 ) -> Iterator[tuple[str, ObservedFile, HashOutcome]]:
     """Read these files, a few at the same time."""
-    waiting: deque[tuple[str, ObservedFile, Future[HashOutcome]]] = deque()
+    to_read, waiting = deque(files), deque[tuple[str, ObservedFile, Future[HashOutcome]]]()
     while to_read or waiting:
         while to_read and len(waiting) < FILES_WAITING:
             path, file = to_read.popleft()

@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Collection
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtWidgets import QDialog, QFrame, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PyQt6.QtWidgets import QDialog, QFrame, QPushButton, QScrollArea, QWidget
 
 from hashtrail.analysis.retiring import RetirePlan, RootToRetire, plan_retiring
 from hashtrail.catalog.lock import catalog_lock
@@ -13,7 +13,17 @@ from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error
 from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import STOPPED, BestBefore, BusyLine, VerdictLabel, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import (
+    STOPPED,
+    BestBefore,
+    BusyLine,
+    VerdictLabel,
+    close_button_of,
+    dialog_layout,
+    hint_label,
+    primary_button,
+    row_of,
+)
 from hashtrail.output import Column
 from hashtrail.steps import StopCheck
 from hashtrail.units import format_count, format_size
@@ -62,11 +72,8 @@ class RetireDialog(QDialog):
         self.copy_button.clicked.connect(self._copy)
         self.remove_button = primary_button("Remove its roots from the catalog…")
         self.remove_button.clicked.connect(self.remove)
-        close_button = QPushButton("Close")
-        close_button.clicked.connect(self.close)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
-        layout.setSpacing(12)
+        close_button = close_button_of(self)
+        layout = dialog_layout(self)
         self.busy_line = BusyLine(self._search)
         self.busy_line.stopped.connect(lambda: self._show(STOPPED, "neutral", None))
         layout.addWidget(self.verdict)
@@ -97,6 +104,7 @@ class RetireDialog(QDialog):
         )
 
     def _show(self, verdict: str, tone: str, plan: RetirePlan | None) -> None:
+        """If the disk can go, all of its folders can. The session remembers that for the next answers (see `could_go`)."""
         self._plan = plan
         self.verdict.show_verdict(verdict, tone)
         self.best_before.stop()

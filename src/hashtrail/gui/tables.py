@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QSignalBlocker, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QPaintEvent, QPainter
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QPainter, QPaintEvent
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,

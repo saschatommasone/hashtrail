@@ -133,6 +133,7 @@ class ScanRunner(QObject):
             self._show(report)
 
     def _start(self, request: ScanRequest) -> None:
+        """Begin this scan in the background."""
         def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> ScanResult:  # runs in the background
             with keep_awake(only_if_plugged_in=request.is_automatic):
                 with time_limit(request.stop_after, should_stop, request.verify) as should_stop:
@@ -245,6 +246,7 @@ class ScanRunner(QObject):
     # --- the report --------------------------------------------------------------------------
 
     def _show(self, report: _Report) -> None:
+        """Show the results of all scans, and what the user has to decide: whether many missing files are really gone."""
         if not _lines(report):
             self.card.hide()
             return

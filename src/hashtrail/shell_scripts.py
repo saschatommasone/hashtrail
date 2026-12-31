@@ -7,11 +7,16 @@ The scripts are for the `sh` of every Mac and Linux (they were tested with bash,
 single quotes, where no character has a meaning. Names with line breaks and the like never get into a script.
 """
 
+import os
 import re
+import shutil
 import uuid
+from collections.abc import Iterable
+from datetime import datetime
 from pathlib import Path
 
 from hashtrail.errors import HashtrailError
+from hashtrail.units import format_size
 
 # For scripts that need to know whether a file is intact.
 HASH_OF = r"""hash_of() { # FILE
@@ -56,6 +61,39 @@ def for_comment(text: str) -> str:
 def fill_in(template: str, texts: dict[str, str]) -> str:
     """Replace each @NAME@ in the template. The new texts can have an @ in them, too."""
     return re.sub("@([A-Z_]+)@", lambda match: texts[match[1]], template)
+
+
+def make_script(template: str, name: str, amount: str, texts: dict[str, str], commands: Iterable[str]) -> bytes:
+    """The whole script: the template with these texts, and with those that all scripts have. Then one command for each file.
+
+    `name` is what the file of the script is called, `amount` says how much it is about. As bytes, because names on Linux
+    don't have to be valid UTF-8.
+    """
+    common_texts = {
+        "READ_ANSWER": READ_ANSWER,
+        "HASH_OF": HASH_OF,
+        "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
+        "NAME": for_comment(name),
+        "AMOUNT": amount,
+        "AMOUNT_QUOTED": quoted(amount),
+        "ID": uuid.uuid4().hex[:12],
+    }
+    return os.fsencode(fill_in(template, common_texts | texts) + "".join(commands) + "finish\n")
+
+
+def refuse_unusable_target(target: Path) -> None:
+    """For a script that puts new files into this folder."""
+    if not target.is_dir():
+        raise HashtrailError(f"{target} is not a folder. Is its disk connected?")
+    if not fits_into_script(target):
+        raise HashtrailError(f"There is a line break or the like in the name of {str(target)!r}. Please choose another folder.")
+
+
+def refuse_if_too_full(target: Path, needed_bytes: int) -> None:
+    """The same, once it is known how big the files are."""
+    free = shutil.disk_usage(target).free
+    if free < needed_bytes:
+        raise HashtrailError(f"There isn't enough space in {target}: {format_size(needed_bytes)} are needed, and {format_size(free)} are free.")
 
 
 def save(script: bytes, file: Path) -> None:

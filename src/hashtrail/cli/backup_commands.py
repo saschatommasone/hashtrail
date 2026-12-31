@@ -21,8 +21,9 @@ from hashtrail.analysis.disk_risks import (
     files_only_on,
     what_if_disks_die,
 )
+from hashtrail.analysis.locations import FileInfo
 from hashtrail.analysis.outside import OutsideFolder, read_outside_folder
-from hashtrail.analysis.rebuilding import folder_states, fullest, plan_rebuilding
+from hashtrail.analysis.rebuilding import FolderState, folder_states, fullest, plan_rebuilding
 from hashtrail.analysis.retiring import plan_retiring
 from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import known_names, require_root
@@ -263,12 +264,7 @@ def disks(
         risks = what_if_disks_die(db)
         if disk_name is not None:
             files, doubts = files_only_on(db, disk_name), doubts_about_risks(db, risks, disk_name)
-            shown = files[: rows_to_show(ctx, limit, output_format)]
-            rows = [{"location": file.location.label, "size": file.size} for file in shown]
-            columns = [Column("location", f"Only on {disk_name}"), Column("size", "Size", format_size, align_right=True)]
-            print_rows(rows, columns, output_format, if_empty=f"Everything that was scanned on {disk_name} also exists on another disk.")
-            if is_table and len(shown) < len(files):
-                say(f"The first {len(shown):,} of {len(files):,} are shown (--limit 0 shows all).")
+            _print_files_only_on(ctx, disk_name, files, limit, output_format)
             say_doubts(doubts, output_format)
             return
         doubts = doubts_about_risks(db, risks)
@@ -303,6 +299,16 @@ def disks(
         if at_risk:
             say(f"To list these files: hashtrail disks {shlex.quote(at_risk.name)}", style="dim")
     say_doubts(doubts, output_format)
+
+
+def _print_files_only_on(ctx: typer.Context, disk_name: str, files: Sequence[FileInfo], limit: int, output_format: OutputFormat) -> None:
+    """List what would be gone with this disk."""
+    shown = files[: rows_to_show(ctx, limit, output_format)]
+    rows = [{"location": file.location.label, "size": file.size} for file in shown]
+    columns = [Column("location", f"Only on {disk_name}"), Column("size", "Size", format_size, align_right=True)]
+    print_rows(rows, columns, output_format, if_empty=f"Everything that was scanned on {disk_name} also exists on another disk.")
+    if output_format is OutputFormat.table and len(shown) < len(files):
+        say(f"The first {len(shown):,} of {len(files):,} are shown (--limit 0 shows all).")
 
 
 @app.command(rich_help_panel=BACKUPS)
@@ -368,19 +374,12 @@ def rebuild(
         root, folder = resolve_location(db, folder_text)
         if target is None:
             states = folder_states(db, root, folder)
-            rows = [{"scan": state.scan_id, "date": state.started_at, "files": state.files, "size": state.bytes} for state in states]
-            columns = [
-                Column("scan", "Scan", align_right=True),
-                Column("date", "After the scan of", format_local),
-                Column("files", "Files", format_count, align_right=True),
-                Column("size", "Size", format_size, align_right=True),
-            ]
-            print_rows(rows[: rows_to_show(ctx, limit, output_format)], columns, output_format)
+            _print_states(ctx, states, limit, output_format)
             if is_table:
-                best = fullest(states)
+                scan_id = fullest(states).scan_id
                 say(
-                    f"To see what can be brought back, e.g. from scan {best.scan_id}: hashtrail rebuild {shlex.quote(folder_text)} "
-                    f"OTHER_FOLDER --at {best.scan_id}"
+                    f"To see what can be brought back, e.g. from scan {scan_id}: hashtrail rebuild {shlex.quote(folder_text)} "
+                    f"OTHER_FOLDER --at {scan_id}"
                 )
             return
         after_scan = resolve_scan_reference(db, root.id, at) if at else None
@@ -410,6 +409,18 @@ def rebuild(
         say(rebuild_script.what_next(plan))
     elif plan.files:
         say("hashtrail copies nothing. To get a script that you can run yourself, add: -o rebuild.sh", style="dim")
+
+
+def _print_states(ctx: typer.Context, states: Sequence[FolderState], limit: int, output_format: OutputFormat) -> None:
+    """List how a folder was after each scan that has changed something in it."""
+    rows = [{"scan": state.scan_id, "date": state.started_at, "files": state.files, "size": state.bytes} for state in states]
+    columns = [
+        Column("scan", "Scan", align_right=True),
+        Column("date", "After the scan of", format_local),
+        Column("files", "Files", format_count, align_right=True),
+        Column("size", "Size", format_size, align_right=True),
+    ]
+    print_rows(rows[: rows_to_show(ctx, limit, output_format)], columns, output_format)
 
 
 @app.command(rich_help_panel=BACKUPS)

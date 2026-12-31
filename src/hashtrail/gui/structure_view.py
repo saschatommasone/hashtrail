@@ -19,9 +19,9 @@ from PyQt6.QtGui import (
     QFontMetrics,
     QKeyEvent,
     QMouseEvent,
-    QPaintEvent,
     QPainter,
     QPainterPath,
+    QPaintEvent,
     QPen,
     QResizeEvent,
 )
@@ -29,6 +29,8 @@ from PyQt6.QtWidgets import QMenu, QPushButton, QScrollArea, QSizePolicy, QToolT
 
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.structure import (
+    A,
+    B,
     FILES,
     FOLDER,
     MORE,
@@ -37,8 +39,6 @@ from hashtrail.analysis.structure import (
     OTHER_CONTENT,
     OTHER_PLACE,
     SAME_PLACE,
-    A,
-    B,
     Opened,
     Picture,
     Row,
@@ -375,7 +375,7 @@ class _Canvas(QWidget):
 
     def _paint_bands(self, painter: QPainter, visible: QRectF) -> None:
         active = self._active_bands()
-        order = sorted(range(len(self._paths)), key=lambda it: (it in active, self.picture.bands[it].kind != SAME_PLACE))
+        order = sorted(range(len(self._paths)), key=lambda band_number: (band_number in active, self.picture.bands[band_number].kind != SAME_PLACE))
         painter.setPen(Qt.PenStyle.NoPen)
         for number in order:
             if not self._paths[number].controlPointRect().intersects(visible):
@@ -396,9 +396,10 @@ class _Canvas(QWidget):
         if row.is_open:  # all rows in it
             rows = self.picture.rows[row.side]
             end = next((other - 1 for other in range(number + 1, len(rows)) if rows[other].depth <= row.depth), len(rows) - 1)
-        return {band for it in range(number, end + 1) for band in self._bands_of.get((row.side, it), ())}
+        return {band for row_number in range(number, end + 1) for band in self._bands_of.get((row.side, row_number), ())}
 
     def _paint_row(self, painter: QPainter, row: Row) -> None:
+        """One row: its background, the bar, the arrow, the numbers and the name."""
         colors = current_colors()
         area, text_area = self.row_area(row), self._text_area(row)
         is_selected = self._selected is not None and row.key == self._selected.key
@@ -507,7 +508,7 @@ class _Canvas(QWidget):
             self._go_to(rows[max(0, min(len(rows) - 1, number + (1 if key == Qt.Key.Key_Down else -1)))])
         elif key in (Qt.Key.Key_Left, Qt.Key.Key_Right):
             others = self.picture.rows[A if key == Qt.Key.Key_Left else B]
-            self._go_to(min(others, key=lambda it: abs(it.line - row.line)))
+            self._go_to(min(others, key=lambda candidate: abs(candidate.line - row.line)))
         elif key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
             self.row_opened.emit(row)
         else:
@@ -529,7 +530,7 @@ class _Canvas(QWidget):
         if number is None:
             return ""
         band = self.picture.bands[number]
-        one, other = (self.picture.rows[side][it] for side, it in ((A, band.row_a), (B, band.row_b)))
+        one, other = (self.picture.rows[side][row_number] for side, row_number in ((A, band.row_a), (B, band.row_b)))
         what = {
             SAME_PLACE: "in the same place",
             OTHER_PLACE: "with the same content, in another place",

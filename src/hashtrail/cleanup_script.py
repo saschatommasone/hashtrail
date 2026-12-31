@@ -14,16 +14,14 @@ its name back.
 What it has in common with other scripts is in shell_scripts.py.
 """
 
-import os
 import shlex
-from datetime import datetime
 from pathlib import Path
 
 import structlog
 
 from hashtrail.analysis.cleanup import CleanupPlan
 from hashtrail.errors import HashtrailError
-from hashtrail.shell_scripts import READ_ANSWER, fill_in, for_comment, quoted, save
+from hashtrail.shell_scripts import for_comment, make_script, quoted, save
 from hashtrail.units import format_size, plural
 
 log = structlog.get_logger(__name__)
@@ -200,19 +198,13 @@ def save_script(plan: CleanupPlan, file: Path) -> None:
 
 
 def script_for(plan: CleanupPlan, name: str) -> bytes:
-    """The text of the script. As bytes, because names on Linux don't have to be valid UTF-8."""
+    """The text of the script."""
     amount = f"{plural(len(plan.files), 'file')} ({format_size(plan.total_bytes)})"
     root = plan.folder.root_name
     scan_again = f"Now scan {root} again, so that hashtrail knows about it. (On the command line: hashtrail scan {shlex.quote(root)})"
     texts = {
-        "READ_ANSWER": READ_ANSWER,
-        "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
         "FOLDER": for_comment(f"{plan.folder.label}  ({plan.folder.disk_path})"),
-        "NAME": for_comment(name),
-        "AMOUNT": amount,
-        "AMOUNT_QUOTED": quoted(amount),
         "SCAN_AGAIN": quoted(for_comment(scan_again)),
     }
-    script = fill_in(_SCRIPT, texts)
-    lines = [f"remove {quoted(str(file.file_on_disk))} {quoted(str(file.stays_on_disk))}\n" for file in plan.files]
-    return os.fsencode(script + "".join(lines) + "finish\n")
+    commands = [f"remove {quoted(str(file.file_on_disk))} {quoted(str(file.stays_on_disk))}\n" for file in plan.files]
+    return make_script(_SCRIPT, name, amount, texts, commands)

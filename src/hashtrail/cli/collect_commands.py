@@ -162,6 +162,7 @@ def _scan_due(ctx: typer.Context, db: sqlite3.Connection, options: dict) -> bool
 
 
 def _scan_those(ctx: typer.Context, db: sqlite3.Connection, roots: RootsToScan, options: dict) -> bool:
+    """Scan these roots, one after the other. False if there was a problem with one of them."""
     for root in roots.not_connected:
         say(f"{root.name}: skipped, {root.path} is not connected.", style="yellow")
     for root in roots.gone:

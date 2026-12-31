@@ -80,7 +80,7 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 | `analysis/coverage.py` | can this folder be deleted? |
 | `analysis/cleanup.py`, `cleanup_script.py` | which files of a folder could go because a copy stays, and writing a script for that |
 | `analysis/copying.py`, `copy_script.py` | what has to be copied first so that a folder can go, and writing a script for that |
-| `shell_scripts.py` | what both scripts have in common: names in quotes, and never replacing another file |
+| `shell_scripts.py` | what all scripts have in common: names in quotes, the texts at their beginning, and never replacing another file |
 | `analysis/disk_check.py` | looks at the disks right now, for the backup check, for cleaning up, and for the places of a file: are the copies still there, and still the same? |
 | `analysis/synced_folders.py` | folders that a cloud keeps the same on several computers, e.g. Dropbox: no copy there lasts if the original is deleted |
 | `analysis/touched_files.py` | files that were changed, but have their old size and date, as the containers of encrypted disks |

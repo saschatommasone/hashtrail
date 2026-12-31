@@ -18,7 +18,7 @@ from hashtrail.analysis.file_history import describe_copies
 from hashtrail.catalog.unreadable import UnreadablePath, describe_unreadable, hints_for, problems_first
 from hashtrail.gui.dialogs import ListDialog
 from hashtrail.gui.session import Session
-from hashtrail.gui.widgets import Choice, hint_label
+from hashtrail.gui.widgets import Choice, dialog_layout, hint_label
 from hashtrail.output import Column
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
 from hashtrail.scan.results import SilentChange, how_it_goes_on
@@ -63,8 +63,7 @@ class FormDialog(QDialog):
         self.form.setVerticalSpacing(14)
         self.form.setHorizontalSpacing(16)
         self.form.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(24, 20, 24, 18)
+        layout = dialog_layout(self)
         layout.setSpacing(18)
         layout.addLayout(self.form)
         layout.addStretch()

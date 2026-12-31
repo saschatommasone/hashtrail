@@ -208,7 +208,8 @@ class _RepairFinder:
         place = self._disk.place_of(file.location)
         sightings = sightings_of_content(self._db, intact_sha256, self._should_stop)
         # Also one in a recycle bin helps right now, if there is no better one.
-        there = [(it.location, self._disk.place_of(it.location)) for state in (THERE, IN_BIN) for it in sightings if it.state == state]
+        in_order = [sighting for state in (THERE, IN_BIN) for sighting in sightings if sighting.state == state]
+        there = [(sighting.location, self._disk.place_of(sighting.location)) for sighting in in_order]
         copy = next(((location, path) for location, path in there if fits_into_script(path)), None)
         if copy is None:
             return None, "no intact copy is known" if not sightings else "no intact copy can be reached right now"
