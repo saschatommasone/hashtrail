@@ -68,7 +68,8 @@ class DiscardDialog(QDialog):
         layout.addWidget(self.table, stretch=1)
         layout.addWidget(
             hint_label(
-                "“Lost files” doesn't list it anymore then, and nobody asks for a copy of it. hashtrail recognises it wherever it turns up again, under any "
+                "“Lost files” doesn't list it anymore then, and nobody asks for a copy of it. hashtrail recognises it wherever it turns "
+                "up again, under any "
                 "name. It deletes nothing, and you can take the mark back."
             )
         )
@@ -184,7 +185,8 @@ class DiscardsDialog(QDialog):
         layout = QVBoxLayout(self)
         layout.setContentsMargins(24, 20, 24, 18)
         layout.setSpacing(12)
-        layout.addWidget(hint_label("Nobody has to miss these contents: “Lost files” doesn't list them, and the checks don't ask for a copy of them."))
+        explanation = "Nobody has to miss these contents: “Lost files” doesn't list them, and the checks don't ask for a copy of them."
+        layout.addWidget(hint_label(explanation))
         layout.addWidget(self.marks, stretch=1)
         self.title = QLabel()
         self.title.setObjectName("SectionTitle")

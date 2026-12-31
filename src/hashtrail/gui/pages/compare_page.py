@@ -3,15 +3,18 @@
 The lists are the same as those of `hashtrail compare`. The picture is in gui/structure_view.py.
 """
 
+import sqlite3
 from dataclasses import dataclass
 
 from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtWidgets import QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QWidget
 
 from hashtrail.analysis.comparing import KINDS, Comparison, Difference, compare_folders, some_of_each_kind
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.structure import structure_of
 from hashtrail.gui.dialogs import add_place_actions, error_text
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.structure_view import Shown, StructureView, prepare
 from hashtrail.gui.tables import DataTable
@@ -19,6 +22,7 @@ from hashtrail.gui.widgets import STOPPED, BusyLine, TabChoice, VerdictLabel, dr
 from hashtrail.output import Column
 from hashtrail.paths import put_into
 from hashtrail.scan.targets import resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size
 
 STRUCTURE = "structure"  # the tab with the picture
@@ -43,7 +47,10 @@ class _List:
 
 @dataclass(frozen=True)
 class _Answer:
-    """What the page shows of a comparison. Two big folders can have a million differences: to count them all takes a while, so that is done in the background."""
+    """What the page shows of a comparison.
+
+    Two big folders can have a million differences: to count them all takes a while, so that is done in the background.
+    """
 
     folder_a: Location
     folder_b: Location
@@ -166,7 +173,7 @@ class ComparePage(QWidget):
         if not text_a.strip() or not text_b.strip():
             return
 
-        def work(db, report_progress, should_stop) -> _Answer:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> _Answer:  # runs in the background
             return _answer_from(compare_folders(db, *resolve_location(db, text_a), *resolve_location(db, text_b), should_stop))
 
         self._show_message("Comparing…")
@@ -235,11 +242,11 @@ class ComparePage(QWidget):
 
     # Folders dropped here are compared: two at once, or one after the other. Anything else is left to the window.
 
-    def dragEnterEvent(self, event) -> None:
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if any(path.is_dir() for path in dropped_paths(event)):
             event.acceptProposedAction()
 
-    def dropEvent(self, event) -> None:
+    def dropEvent(self, event: QDropEvent) -> None:
         folders = [str(path) for path in dropped_paths(event) if path.is_dir()]
         if len(folders) > 1:
             self.look_up(folders[0], folders[1])

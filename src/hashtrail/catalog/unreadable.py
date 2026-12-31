@@ -82,7 +82,8 @@ def hints_for(problems: Iterable[UnreadablePath]) -> list[str]:
     if NOT_FOUND in reasons:
         hints.append(
             f"“{NOT_FOUND}” means that the disk lists a file, but can't open it. On a network disk, that is mostly because of an umlaut or "
-            "another special character in the name, which was written in another way by another program. Scan the folder over SSH, or rename the file on "
+            "another special character in the name, which was written in another way by another program. Scan the folder over SSH, or "
+            "rename the file on "
             "the NAS itself."
         )
     in_cloud = {reason for reason in reasons if is_only_in_cloud(reason)}

@@ -1,7 +1,9 @@
 """Page "Roots": the scanned folder trees. Add a folder, scan or verify a root, manage it."""
 
+import sqlite3
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import Any
 
 from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtGui import QAction
@@ -31,6 +33,7 @@ from hashtrail.gui.automatic_scans import AutomaticScans
 from hashtrail.gui.automatic_scans_bar import AutomaticScansBar
 from hashtrail.gui.desktop import file_manager_name
 from hashtrail.gui.dialogs import confirm, error_text, export_with_dialog, show_busy, show_error, show_place
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.new_root_dialog import NewRootDialog
 from hashtrail.gui.root_dialogs import ScanOptionsDialog, SkippedNamesDialog, show_unreadable_files
 from hashtrail.gui.scan_runner import ScanRequest, ScanRunner
@@ -44,6 +47,7 @@ from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.scanner import RootsToScan, roots_to_scan_again
 from hashtrail.scan.schedule import SCHEDULES, describe_schedule
 from hashtrail.scan.targets import find_root_containing, roots_inside
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, plural
 
@@ -124,7 +128,7 @@ class RootsPage(QWidget):
     # --- the list ----------------------------------------------------------------------------
 
     def refresh(self) -> None:
-        def work(db, report_progress, should_stop) -> list[dict]:
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> list[dict]:
             # In the background, because a network share can take long to answer.
             return [
                 {
@@ -396,7 +400,10 @@ class RootsPage(QWidget):
         """What the user wants to know about a root, e.g. where its disk is."""
         with self.session.catalog() as db:
             root = require_root(db, self.table.selected_key())
-        question = f"A note about {root.name}, e.g. “the blue one, in the drawer”.\nIt is shown whenever this disk is needed, but isn't connected."
+        question = (
+            f"A note about {root.name}, e.g. “the blue one, in the drawer”.\n"
+            "It is shown whenever this disk is needed, but isn't connected."
+        )
         note, accepted = QInputDialog.getText(self, "Note", question, text=root.note or "")
         if accepted and note.strip() != (root.note or ""):
             self._change_catalog(set_root_note, root, note)
@@ -422,7 +429,8 @@ class RootsPage(QWidget):
             show_busy(self)
             return
 
-        def work(db, report_progress, should_stop) -> Path | None:  # runs in the background: it can take a while
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> Path | None:
+            # Runs in the background: it can take a while.
             with catalog_lock(db):
                 return forget_root(db, require_root(db, root["name"]))
 
@@ -438,7 +446,7 @@ class RootsPage(QWidget):
         self.scans.card.start(f"Removing {root['name']} from the catalog", can_be_cancelled=False)
         self.session.run_in_background(work, on_success=show_result, on_failure=show_failure, collects=True)
 
-    def _change_catalog(self, change, *arguments) -> None:
+    def _change_catalog(self, change: Callable[..., object], *arguments: Any) -> None:
         """Make a quick change to a root, such as `rename_root(db, root, new_name)`."""
         try:
             with self.session.catalog() as db, catalog_lock(db):
@@ -491,7 +499,7 @@ def _can_be_scanned(root: dict | None) -> bool:
     return root is not None and root["host"] is not None
 
 
-def _scan_again(address: str, root_name: str, **options) -> ScanRequest:
+def _scan_again(address: str, root_name: str, **options: Any) -> ScanRequest:
     """A scan of a root that is in the catalog already. (Another program can remove it before it is its turn.)"""
     return ScanRequest(address, root_name, root_must_exist=True, **options)
 

@@ -4,7 +4,7 @@ import os
 import re
 import sqlite3
 from collections import Counter
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 
 from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_same_folders
@@ -22,6 +22,7 @@ from hashtrail.scan.excludes import can_be_gone_tomorrow
 from hashtrail.scan.hashing import sha256_of_file
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import local_path, resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.units import plural
 
 _HEX_SHA256 = re.compile(r"[0-9a-fA-F]{64}")
@@ -97,7 +98,7 @@ def versions_of_file(db: sqlite3.Connection, root_id: int, path: str) -> list[Fi
 
 @about_one_moment
 def sightings_of_content(
-    db: sqlite3.Connection, sha256: bytes, should_stop: Callable[[], bool] = lambda: False, read_again: bool = False
+    db: sqlite3.Connection, sha256: bytes, should_stop: StopCheck = lambda: False, read_again: bool = False
 ) -> list[Sighting]:
     """Every place where the content is now or was before: the current places first.
 
@@ -242,7 +243,7 @@ def latest_hash_of_file(db: sqlite3.Connection, root_id: int, path: str) -> byte
 
 
 def resolve_content_hash(
-    db: sqlite3.Connection, what: str, should_stop: Callable[[], bool] = lambda: False
+    db: sqlite3.Connection, what: str, should_stop: StopCheck = lambda: False
 ) -> bytes:
     """The SHA-256 meant by `what`: a hash, a file on this computer, or a file in the catalog.
 

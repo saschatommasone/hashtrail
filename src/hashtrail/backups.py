@@ -34,6 +34,7 @@ from contextlib import closing
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from typing import Any
 from urllib.parse import quote
 
 import structlog
@@ -118,7 +119,7 @@ def read_status(catalog: Path) -> BackupStatus:
     return status
 
 
-def _change_status(catalog: Path, **changes) -> None:
+def _change_status(catalog: Path, **changes: Any) -> None:
     """Remember something. The rest stays as it is right now: another program can have changed it in the meantime."""
     file = backup_status_file_for(catalog)
     unfinished = file.with_name(f"{file.name}.unfinished")
@@ -256,7 +257,8 @@ def _describe_content(db: sqlite3.Connection) -> str:
     return hashlib.sha256(everything.encode()).hexdigest()[:16]
 
 
-def _try_to_remember(catalog: Path, **changes) -> None:
+def _try_to_remember(catalog: Path, **changes: Any) -> None:
+    """Like `_change_status`, but only the log hears of it if that isn't possible."""
     try:
         _change_status(catalog, **changes)
     except OSError as error:  # e.g. a full disk. Then there is a backup too many, or a problem is mentioned twice
@@ -516,9 +518,9 @@ def _worth_keeping(backups: Sequence[Backup]) -> list[Backup]:
 def _has_everything(backup: Backup, other: Backup) -> bool:
     """True if nothing would be lost without `other`, because everything that is in it is in `backup`, too.
 
-    - Every scan, every version of a file, every hash, and every mark of what was discarded. The history of a root that was removed from the catalog is only
-      in backups from before that. And if somebody has begun a new catalog, or has gone back to an old one, both have
-      something that the other one doesn't have.
+    - Every scan, every version of a file, every hash, and every mark of what was discarded. The history of a root that was
+      removed from the catalog is only in backups from before that. And if somebody has begun a new catalog, or has gone back
+      to an old one, both have something that the other one doesn't have.
     - The whole log. If it was deleted, a new one was begun.
 
     Besides, `backup` must be intact, and nothing else may be in the folder of `other`. If anything can't be read, the answer

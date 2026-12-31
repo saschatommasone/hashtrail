@@ -29,7 +29,12 @@ People delete folders because of what hashtrail says. So:
 - When in doubt, a check says "Don't delete".
 - History and logs are never deleted or shortened. A backup of them is only deleted if a newer one has everything that is in it.
 - Every fixed bug gets a test that fails without the fix.
-- Code should be easy to read and to change: small modules, clear names, comments that say why.
+- Code should be easy to read and to change: small modules, clear names, comments that say why. The simplest way that is correct is the best one.
+- Every function has type hints for all of its parameters and its result. Lines have at most 150 characters. If a function does something that its name
+  doesn't tell, a docstring says so.
+- Paths of files on this computer are `Path` objects. Paths in the catalog are plain text, relative to their root, and `paths.py` has all that is needed for
+  them. To ask whether something is there, use `os.path.isdir` and the like if its disk could refuse the answer: up to Python 3.13, `Path.is_dir()` raises an
+  error then. And use `os.scandir` to list a folder of the user: it can tell the kind of each entry without asking the disk again.
 - The documentation is kept up to date, in plain words. If the window looks different after a change, run
   [`make_screenshots.py`](make_screenshots.py).
 - Code, tests, pictures and examples only contain invented names, paths and hashes.

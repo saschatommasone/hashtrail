@@ -1,16 +1,20 @@
 """The dialog for rebuilding a folder as it was before (see analysis/rebuilding.py), and saving a script for that."""
 
+import sqlite3
+
 from PyQt6.QtWidgets import QComboBox, QDialog, QFileDialog, QFormLayout, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.analysis.copying import folder_for_copies
 from hashtrail.analysis.rebuilding import FolderState, RebuildPlan, folder_states, fullest, plan_rebuilding, state_after
 from hashtrail.gui.dialogs import error_text, save_script_with_dialog
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BusyLine, Choice, PathLabel, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.rebuild_script import save_script, what_next
 from hashtrail.scan.targets import resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
 
@@ -119,7 +123,10 @@ class RebuildDialog(QDialog):
             self._show("Which folder do you want back?", "neutral", None)
             return
 
-        def work(db, report_progress, should_stop) -> tuple[list[FolderState], FolderState, RebuildPlan | None]:  # runs in the background
+        def work(
+            db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck
+        ) -> tuple[list[FolderState], FolderState, RebuildPlan | None]:
+            # Runs in the background.
             root, folder = resolve_location(db, folder_text)
             states = folder_states(db, root, folder)
             state = fullest(states) if after_scan is None else state_after(states, after_scan)
@@ -136,7 +143,12 @@ class RebuildDialog(QDialog):
         if chosen not in offered:
             offered.append(chosen)
         self.state.blockSignals(True)  # that isn't the user choosing something
-        self.state.set_items([(f"{format_local(state.started_at)}: {plural(state.files, 'file')} ({format_size(state.bytes)})", state.scan_id) for state in offered])
+        self.state.set_items(
+            [
+                (f"{format_local(state.started_at)}: {plural(state.files, 'file')} ({format_size(state.bytes)})", state.scan_id)
+                for state in offered
+            ]
+        )
         self.state.choose(chosen.scan_id)
         self.state.blockSignals(False)
         if plan is None:

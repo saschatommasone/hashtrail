@@ -1,5 +1,6 @@
 """The line below the roots: when automatic scans run, whether they work, and a switch for the closed window."""
 
+import sqlite3
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -11,9 +12,11 @@ from hashtrail import launch_agent
 from hashtrail.background_scans import describe_automatic_scans
 from hashtrail.catalog.roots import list_roots
 from hashtrail.gui.dialogs import confirm, show_error
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.widgets import hint_label, row_of, set_tone
 from hashtrail.installation import name_for_macos
+from hashtrail.steps import StopCheck
 
 REFRESH_EVERY_MS = 5_000  # as long as it is visible: the background job tells here what it has found out
 ONLY_LOOKED_AT = "Nothing is scanned automatically in this catalog, because the window was opened with another one."
@@ -63,7 +66,7 @@ class AutomaticScansBar(QWidget):
     def refresh(self) -> None:
         catalog, is_other_catalog = self._session.catalog_path, self._session.shows_other_catalog()
 
-        def work(db, report_progress, should_stop) -> _State:
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> _State:
             has_schedules = any(root.schedule for root in list_roots(db))
             if is_other_catalog:
                 return _State(has_schedules, is_other_catalog=True, when=ONLY_LOOKED_AT)

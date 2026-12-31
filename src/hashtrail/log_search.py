@@ -13,6 +13,7 @@ from typing import Any, BinaryIO
 
 from hashtrail.catalog.unreadable import is_only_in_cloud
 from hashtrail.paths import comparable
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local
 
 BLOCK_SIZE = 256 * 1024  # how many bytes are read at once
@@ -186,7 +187,7 @@ def query_for_unreadable(scan_id: int, counts_cloud_files: bool = False) -> LogQ
 
 
 def search_log(
-    log_file: Path, query: LogQuery, limit: int, should_stop: Callable[[], bool] = lambda: False
+    log_file: Path, query: LogQuery, limit: int, should_stop: StopCheck = lambda: False
 ) -> list[LogEntry]:
     """The entries that match the query, the newest first, and at most `limit` of them.
 

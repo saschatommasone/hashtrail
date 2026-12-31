@@ -1,5 +1,6 @@
 """Page "Find a file": by its name, size, date or hash (see file_search_tab.py), or every place where a content is or was."""
 
+import sqlite3
 from collections import Counter
 from collections.abc import Sequence
 from pathlib import Path
@@ -33,11 +34,13 @@ from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.discards import describe_mark
 from hashtrail.catalog.roots import require_root
 from hashtrail.gui.dialogs import add_place_actions, error_text, show_place
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.pages.file_search_tab import FileSearchTab
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BestBefore, BusyLine, VerdictLabel, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, with_note
 
@@ -161,7 +164,8 @@ class FilePlacesTab(QWidget):
         if not what.strip():
             return
 
-        def work(db, report_progress, should_stop) -> tuple[list[Sighting], list[str], str]:  # in the background: hashing takes a while
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple[list[Sighting], list[str], str]:
+            # In the background: hashing takes a while.
             sha256 = resolve_content_hash(db, what, should_stop)
             with one_moment(db):
                 sightings = sightings_of_content(db, sha256, should_stop, read_again=True)
@@ -227,7 +231,7 @@ class FilePlacesTab(QWidget):
         place = sighting.location
         self.versions_title.setText(f"Every version of {place.label}")
 
-        def work(db, report_progress, should_stop) -> list[FileVersion]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> list[FileVersion]:  # runs in the background
             return versions_of_file(db, require_root(db, place.root_name).id, place.path)
 
         self._version_search.start(

@@ -126,7 +126,8 @@ def doubts_about_same_disk(db: sqlite3.Connection, root: Root, other_roots: Sequ
         return []
     where = f"machine ({disk.name})" if disk.is_machine else "disk"
     return [
-        f"{plural(count, 'file')} of {root.name} only {'has a copy' if count == 1 else 'have copies'} on the same {where}, in {', '.join(neighbours.values())}. "
+        f"{plural(count, 'file')} of {root.name} only {'has a copy' if count == 1 else 'have copies'} on the same {where}, in "
+        f"{', '.join(neighbours.values())}. "
         "If that breaks, both are gone. “If a disk dies” (hashtrail disks) doesn't count such copies."
     ]
 
@@ -149,11 +150,17 @@ def describe_risks(risks: Sequence[DiskRisk]) -> str:
     at_risk = [risk for risk in risks if risk.only_here]
     if not at_risk:
         return "Whichever disk breaks: everything that was scanned on it also exists on another one."
-    return f"{plural(len(at_risk), 'disk holds', 'disks hold')} something that exists nowhere else. The most is on {at_risk[0].name}: {at_risk[0].loss}."
+    return (
+        f"{plural(len(at_risk), 'disk holds', 'disks hold')} something that exists nowhere else. The most is on {at_risk[0].name}: "
+        f"{at_risk[0].loss}."
+    )
 
 
 def _oldest_scan(db: sqlite3.Connection, roots: Sequence[Root]) -> str | None:
-    """When the roots were last scanned: all of them, or if that has never happened, a part. The oldest of these moments, and None if one never was."""
+    """When the roots were last scanned: all of them, or if that has never happened, a part.
+
+    The oldest of these moments, and None if one never was.
+    """
     moments = []
     for root in roots:
         scan = last_scan_of_whole_root(db, root.id, only_complete=True)
@@ -162,7 +169,10 @@ def _oldest_scan(db: sqlite3.Connection, roots: Sequence[Root]) -> str | None:
 
 
 def doubts_about_risks(db: sqlite3.Connection, risks: Sequence[DiskRisk], disk_name: str = "") -> list[str]:
-    """Why the disks may be other ones than it seems, and which files aren't counted. `disk_name`: only what matters for the answer about this disk."""
+    """Why the disks may be other ones than it seems, and which files aren't counted.
+
+    `disk_name`: only what matters for the answer about this disk.
+    """
     names = next((risk.roots for risk in risks if risk.name == disk_name), ())
     # What is only in the cloud isn't on the disk, so it isn't gone with it.
     in_catalog = doubts_about_places(db) + doubts_about_old_scans(db)
@@ -178,17 +188,24 @@ def _discarded_on_one_disk(db: sqlite3.Connection) -> list[str]:
     count = db.execute(query, {**parameters, "discarded": "[]", "these": parameters["discarded"]}).fetchone()[0]
     if not count:
         return []
-    return [f"{plural(count, 'content')} that you have discarded on purpose {'is' if count == 1 else 'are'} only on one disk, too, but {'doesn’t' if count == 1 else 'don’t'} count here."]
+    is_only, does_not = ("is", "doesn’t") if count == 1 else ("are", "don’t")
+    return [f"{plural(count, 'content')} that you have discarded on purpose {is_only} only on one disk, too, but {does_not} count here."]
 
 
 def _doubts_about_disks(risks: Sequence[DiskRisk]) -> list[str]:
     doubts = []
     machines = [risk.name for risk in risks if risk.is_machine]
     if len(machines) > 1:
-        doubts.append(f"If some of these are one and the same machine under two names, their files are no copies of each other: {', '.join(machines)}.")
+        doubts.append(
+            "If some of these are one and the same machine under two names, their files are no copies of each other: "
+            f"{', '.join(machines)}."
+        )
     away = [risk.name for risk in risks if not risk.is_connected and not risk.is_machine]
     if away and len(risks) > 1:
-        doubts.append(f"{'This disk is' if len(away) == 1 else 'These disks are'} not connected, so nobody can tell whether it is one of the others, with another name: {', '.join(away)}.")
+        doubts.append(
+            f"{'This disk is' if len(away) == 1 else 'These disks are'} not connected, so nobody can tell whether it is one of the others, "
+            f"with another name: {', '.join(away)}."
+        )
     return doubts
 
 

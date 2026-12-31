@@ -1,5 +1,6 @@
 """Page "History": every scan and import, and what the selected one changed."""
 
+import sqlite3
 from collections import Counter
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -9,12 +10,14 @@ from hashtrail.analysis.changes import ADDED, MODIFIED, MOVED, REMOVED, FileChan
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.scans import ABORTED, COMPLETE, list_scans, previous_scan_id
 from hashtrail.gui.dialogs import error_text, export_with_dialog
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.pages.logs_page import show_unreadable_text
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import RootChoice, page_layout, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_count, format_size
 
@@ -111,17 +114,18 @@ class HistoryPage(QWidget):
         root_name, scan_id = selected
         self.changes_title.setText(f"Loading the changes of scan {scan_id}…")
 
-        def work(db, report_progress, should_stop):  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple[int, list[FileChange]]:
+            # Runs in the background.
             root = require_root(db, root_name)
             previous = previous_scan_id(db, root.id, scan_id)
-            return scan_id, previous, changes_between(db, root.id, previous, scan_id)
+            return previous, changes_between(db, root.id, previous, scan_id)
 
         self._comparison.start(
             work, self._show_changes, on_failure=lambda error: self.changes_title.setText(error_text(error))
         )
 
-    def _show_changes(self, result: tuple[int, int, list[FileChange]]) -> None:
-        scan_id, previous, changes = result
+    def _show_changes(self, result: tuple[int, list[FileChange]]) -> None:
+        previous, changes = result
         kinds = Counter(change.kind for change in changes)
         compared_with = f"Changes since scan {previous}" if previous else "The first scan of this root"
         counts = ", ".join(f"{kinds[kind]:,} {kind}" for kind in (ADDED, MODIFIED, MOVED, REMOVED) if kinds[kind])

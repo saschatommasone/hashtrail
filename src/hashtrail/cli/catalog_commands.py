@@ -193,7 +193,11 @@ def skipped(
     ctx: typer.Context,
     root_name: RootArgument,
     look: Annotated[
-        bool, typer.Option("--look", help="Look at the disk right now, and count the files in the skipped folders. That can take some minutes on a network disk.")
+        bool,
+        typer.Option(
+            "--look",
+            help="Look at the disk right now, and count the files in the skipped folders. That can take some minutes on a network disk.",
+        ),
     ] = False,
     places: Annotated[bool, typer.Option("--places", help="List every single file and folder that is skipped. (Also looks at the disk.)")] = False,
     limit: LimitOption = 100,
@@ -211,9 +215,16 @@ def skipped(
         columns = [Column("location", "Skipped"), Column("name", "Because of")]
     else:
         rows = [vars(name) for name in report.names]
-        columns = [Column("name", "Skipped"), Column("folders", "Folders", format_count, align_right=True), Column("files", "Files", format_count, align_right=True)]
+        columns = [
+            Column("name", "Skipped"),
+            Column("folders", "Folders", format_count, align_right=True),
+            Column("files", "Files", format_count, align_right=True),
+        ]
         if look:
-            columns += [Column("files_inside", "Files in these folders", format_count, align_right=True), Column("bytes", "Size", format_size, align_right=True)]
+            columns += [
+                Column("files_inside", "Files in these folders", format_count, align_right=True),
+                Column("bytes", "Size", format_size, align_right=True),
+            ]
     most = rows_to_show(ctx, limit, output_format)
     if rows or output_format is not OutputFormat.table:
         print_rows(rows[:most], columns, output_format)
@@ -281,6 +292,8 @@ def note(
 
 
 class OnOrOff(str, Enum):
+    """What can be written after a command that switches something."""
+
     on = "on"
     off = "off"
 
@@ -339,7 +352,10 @@ def backup(
     ] = None,
     restore_name: Annotated[
         Optional[str],
-        typer.Option("--restore", help="Go back to this backup: the name of its folder, or its path, or: last. What is in the catalog now is saved before."),
+        typer.Option(
+            "--restore",
+            help="Go back to this backup: the name of its folder, or its path, or: last. What is in the catalog now is saved before.",
+        ),
     ] = None,
     output_format: FormatOption = OutputFormat.table,
 ) -> None:

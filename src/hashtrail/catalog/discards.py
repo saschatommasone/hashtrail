@@ -41,6 +41,8 @@ class Discard:
 
 @dataclass(frozen=True)
 class DiscardedContent:
+    """One content that nobody has to miss."""
+
     sha256: bytes
     size: int | None
     place: str  # where the file was at that time (ROOT:PATH). "" if only its hash was known
@@ -103,7 +105,8 @@ def contents_of(db: sqlite3.Connection, discard_id: int) -> list[DiscardedConten
 def discarded_hashes(db: sqlite3.Connection) -> dict[bytes, int]:
     """{hash of everything that was discarded on purpose: the number of the mark}. If there are several, the first one."""
     rows = db.execute(
-        "SELECT it.sha256, MIN(it.discard_id) FROM discarded_content AS it JOIN discard AS d ON d.id = it.discard_id WHERE d.taken_back_at IS NULL GROUP BY 1"
+        "SELECT it.sha256, MIN(it.discard_id) FROM discarded_content AS it JOIN discard AS d ON d.id = it.discard_id WHERE "
+        "d.taken_back_at IS NULL GROUP BY 1"
     )
     return dict(map(tuple, rows))
 

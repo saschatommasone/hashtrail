@@ -4,11 +4,13 @@ Each question is a tab of its own (a small class below), and calls the same func
 the commands `hashtrail covered`, `unique`, `lost` and `damaged`.
 """
 
-from collections.abc import Sequence
+import sqlite3
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QTabWidget, QVBoxLayout, QWidget
 
 from hashtrail.analysis.backup_checks import describe_losses, files_without_copy_in_other_roots, find_lost_contents
@@ -29,7 +31,7 @@ from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import require_root
 from hashtrail.catalog.unreadable import hints_for
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog, show_place
-from hashtrail.gui.jobs import Work
+from hashtrail.gui.jobs import ReportProgress, Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import (
@@ -48,6 +50,7 @@ from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.repair_script import save_script, what_next
 from hashtrail.scan.targets import folder_outside, resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_count, format_size, plural
 
@@ -120,7 +123,8 @@ class _CheckTab(QWidget):
         if self.verdict.text():
             self._show(OUTDATED, "neutral")
 
-    def start_check(self, work: Work, on_success, on_progress=lambda progress: None) -> None:
+    def start_check(self, work: Work, on_success: Callable[[Any], None], on_progress: ReportProgress = lambda progress: None) -> None:
+        """Look for the answer in the background. `on_success` shows it."""
         self._show("Checking…", "neutral")
         self._search.start(work, on_success, lambda error: self._show(error_text(error), "bad"), on_progress)
 
@@ -192,7 +196,8 @@ class _FolderTab(_CheckTab):
         copy_root = self.copies_in.value()
         copy_roots, known, could_go = [copy_root] if copy_root else [], self.session.outside_folder, list(self.session.could_go)
 
-        def work(db, report_progress, should_stop) -> tuple[CoverageReport, OutsideFolder | None]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple[CoverageReport, OutsideFolder | None]:
+            # Runs in the background.
             path = folder_outside(db, text)
             if path is not None:  # e.g. a memory card
                 outside = read_outside_folder(db, path, known, report_progress, should_stop, copy_roots)
@@ -216,7 +221,7 @@ class _FolderTab(_CheckTab):
         if report.is_covered:
             self.best_before.begin()
 
-    def _show(self, *answer, **details) -> None:
+    def _show(self, *answer: Any, **details: Any) -> None:
         super()._show(*answer, **details)
         for button in (self.copy_button, self.cleanup_button):
             button.hide()  # until it is known that there is anything to copy or to clean up
@@ -245,11 +250,11 @@ class _FolderTab(_CheckTab):
 
     # Folders dropped here are checked. Anything else is left to the window (see MainWindow.receive).
 
-    def dragEnterEvent(self, event) -> None:
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if any(path.is_dir() for path in dropped_paths(event)):
             event.acceptProposedAction()
 
-    def dropEvent(self, event) -> None:
+    def dropEvent(self, event: QDropEvent) -> None:
         folder = next(path for path in dropped_paths(event) if path.is_dir())
         self.folder.setText(str(folder))
         self.check()
@@ -275,7 +280,7 @@ class _WithoutBackupTab(_CheckTab):
         if not root_name:
             return
 
-        def work(db, report_progress, should_stop) -> tuple:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple:  # runs in the background
             others = [backup_root] if backup_root else []
             with one_moment(db):
                 root = require_root(db, root_name)
@@ -329,7 +334,7 @@ class _LostFilesTab(_CheckTab):
         root_name = self.root_choice.value()
         include_changed = self.include_changed.isChecked()
 
-        def work(db, report_progress, should_stop) -> tuple:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple:  # runs in the background
             root_names = [root_name] if root_name else []
             with one_moment(db):
                 everything, doubts = find_lost_contents(db, root_names, include_changed=True), doubts_about_losses(db, root_names)
@@ -373,12 +378,12 @@ class _DamagedFilesTab(_CheckTab):
     def check(self) -> None:
         root_name = self.root_choice.value()
 
-        def work(db, report_progress, should_stop) -> DamageReport:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> DamageReport:  # runs in the background
             return find_damaged_files(db, [root_name] if root_name else [], should_stop)
 
         self.start_check(work, self._show_report)
 
-    def _show(self, *answer, **details) -> None:
+    def _show(self, *answer: Any, **details: Any) -> None:
         super()._show(*answer, **details)
         self.repair_button.hide()
 
@@ -447,14 +452,15 @@ class _DisksTab(_CheckTab):
         self.retire_button.clicked.connect(lambda: self.retiring_wanted.emit(self.disks.selected_key().name))
 
     def check(self) -> None:
-        def work(db, report_progress, should_stop) -> tuple[list[DiskRisk], list[str]]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple[list[DiskRisk], list[str]]:
+            # Runs in the background.
             with one_moment(db):
                 risks = what_if_disks_die(db)
                 return risks, doubts_about_risks(db, risks)
 
         self.start_check(work, lambda answer: self._show_risks(*answer))
 
-    def _show(self, *answer, **details) -> None:
+    def _show(self, *answer: Any, **details: Any) -> None:
         super()._show(*answer, **details)
         self._files.drop()
         self.disks.set_rows([])
@@ -484,4 +490,8 @@ class _DisksTab(_CheckTab):
             self.table.set_empty_text("")
             self.table.set_rows([{"location": file.location.label, "size": file.size} for file in files], keys=[file.location for file in files])
 
-        self._files.start(lambda db, report_progress, should_stop: files_only_on(db, risk.name, MAX_ROWS), show, lambda error: self._show(error_text(error), "bad"))
+        self._files.start(
+            lambda db, report_progress, should_stop: files_only_on(db, risk.name, MAX_ROWS),
+            on_success=show,
+            on_failure=lambda error: self._show(error_text(error), "bad"),
+        )

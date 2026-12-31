@@ -36,6 +36,8 @@ class NotPossible(Exception):
 
 
 class _Question(ctypes.Structure):
+    """Which details macOS shall tell: "struct attrlist" in sys/attr.h, whose names these are."""
+
     _fields_ = [
         ("bitmapcount", ctypes.c_ushort),
         ("reserved", ctypes.c_uint16),

@@ -1,4 +1,4 @@
-"""What a long piece of work is doing right now, so that whoever waits for it can see that.
+"""What a long piece of work is doing right now, so that whoever waits for it can see that, and whether it shall stop.
 
 On a slow network disk, a check can take many minutes. If nothing moves in all that time, it looks as if the program hangs. So a long analysis
 calls `tell` now and then, and the window listens (see BackgroundJob in gui/jobs.py). If nobody does, nothing happens.
@@ -12,6 +12,8 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 
+StopCheck = Callable[[], bool]  # a long piece of work asks this now and then: True once nobody wants its answer anymore
+
 SECONDS_BETWEEN = 0.1  # nobody can read faster than that
 
 _this_thread = threading.local()
@@ -19,6 +21,8 @@ _this_thread = threading.local()
 
 @dataclass(frozen=True)
 class Step:
+    """One thing that a long piece of work does, and how far it is with that."""
+
     what: str  # e.g. "Looking for copies". "": nothing in particular
     done: int = 0
     total: int = 0  # 0: nobody knows how many there are
@@ -29,6 +33,8 @@ class Step:
 
 
 class _Listener:
+    """Passes on what is new to `listen`, and leaves out what would come too fast."""
+
     def __init__(self, listen: Callable[[Step], None]):
         self._listen = listen
         self._last, self._told_at = Step(""), 0.0

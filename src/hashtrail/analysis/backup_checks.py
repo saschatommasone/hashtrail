@@ -124,7 +124,8 @@ def files_without_copy_in_other_roots(
 def files_with_doubtful_copy(db: sqlite3.Connection, root: Root, other_roots: Sequence[str], **stricter: Any) -> int:
     """How many files of `root` only have copies that don't count with these stricter arguments of `files_without_copy_in_other_roots`.
 
-    Files that were discarded on purpose are counted, too: they need no copy, but if one of them has a doubtful one, no answer may be good without a word.
+    Files that were discarded on purpose are counted, too: they need no copy, but if one of them has a doubtful one, no answer may be good
+    without a word.
     """
     without = [files_without_copy_in_other_roots(db, root, other_roots, also_discarded=True, **options) for options in (stricter, {})]
     return len(without[0]) - len(without[1])
@@ -247,6 +248,7 @@ def describe_losses(everything: Sequence[LostContent], include_changed: bool) ->
         remarks.append(f"Not listed: {plural(old_contents, 'old content')} of files that were changed since.")
     if skipped:
         remarks.append(
-            f"Not listed: {plural(skipped, 'content')} of files that scans skip now, because of the names a root skips. Whether they still exist is unknown."
+            f"Not listed: {plural(skipped, 'content')} of files that scans skip now, because of the names a root skips. Whether they still "
+            "exist is unknown."
         )
     return lost, verdict, remarks

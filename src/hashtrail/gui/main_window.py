@@ -2,6 +2,7 @@
 
 import os
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 
 import structlog
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QListWidget,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -30,6 +32,7 @@ from hashtrail.gui.backups_dialog import BackupsDialog
 from hashtrail.gui.copy_dialog import CopyDialog
 from hashtrail.gui.dialogs import confirm, show_busy, show_error
 from hashtrail.gui.discard_dialogs import DiscardDialog, DiscardsDialog
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.log_view import ActivityLog, GuiLogHandler
 from hashtrail.gui.pages.backup_check_page import BackupCheckPage
 from hashtrail.gui.pages.cleanup_page import CleanupPage
@@ -48,6 +51,7 @@ from hashtrail.gui.session import Session
 from hashtrail.gui.widgets import dropped_paths, set_tone
 from hashtrail.logging_setup import configure_logging
 from hashtrail.settings import log_file_for
+from hashtrail.steps import StopCheck
 
 log = structlog.get_logger(__name__)
 
@@ -200,7 +204,7 @@ class MainWindow(QMainWindow):
         return panel
 
     def _make_menus(self) -> None:
-        def add(menu, text: str, action, shortcut: str) -> QAction:
+        def add(menu: QMenu, text: str, action: Callable[[], None], shortcut: str) -> QAction:
             entry = menu.addAction(text, action)
             entry.setShortcut(QKeySequence(shortcut))  # "Ctrl" is the Command key on a Mac
             return entry
@@ -249,7 +253,7 @@ class MainWindow(QMainWindow):
         """If they are switched on, macOS shows one right away: then the user sees whether it allows that."""
         catalog, is_on = self.first_catalog, self.notifications_action.isChecked()  # never a backup that is only looked at
 
-        def work(db, report_progress, should_stop) -> bool:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> bool:  # runs in the background
             notifications.switch(catalog, is_on)
             return notifications.show_example() if is_on else True
 
@@ -283,7 +287,9 @@ class MainWindow(QMainWindow):
 
         self._in_background(lambda: finder_actions.switch_on(catalog) if is_on else finder_actions.switch_off(), explain, show_state)
 
-    def _in_background(self, action, on_success=lambda: None, on_failure=lambda: None) -> None:
+    def _in_background(
+        self, action: Callable[[], None], on_success: Callable[[], None] = lambda: None, on_failure: Callable[[], None] = lambda: None
+    ) -> None:
         """Do something that has nothing to do with the catalog, but can take a moment."""
 
         def fail(error: Exception) -> None:
@@ -294,7 +300,7 @@ class MainWindow(QMainWindow):
             lambda db, report_progress, should_stop: action(), on_success=lambda result: on_success(), on_failure=fail
         )
 
-    def _on_roots_page(self, action):
+    def _on_roots_page(self, action: Callable[[], None]) -> Callable[[], None]:
         """The same action, but the page "Roots" is shown first: that is where its results appear."""
 
         def show_page_and_act() -> None:

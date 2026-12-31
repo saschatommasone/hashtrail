@@ -10,7 +10,7 @@ import sqlite3
 import stat
 import sys
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -23,6 +23,7 @@ from hashtrail.paths import catalog_name, join
 from hashtrail.remote.helper import InodeNumbers
 from hashtrail.scan.known_files import FEW_FILES
 from hashtrail.scan.walker import SF_DATALESS
+from hashtrail.steps import StopCheck
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,7 @@ class DiskCheck:
     GONE_OR_CHANGED = "the copy is gone or has changed since the last scan"
     ONLY_IN_CLOUD = "the copy is only in the cloud, not on this Mac"
 
-    def __init__(self, db: sqlite3.Connection, checked_folder: Path | None, should_stop: Callable[[], bool] = lambda: False):
+    def __init__(self, db: sqlite3.Connection, checked_folder: Path | None, should_stop: StopCheck = lambda: False):
         """`checked_folder` is where the folder is that the backup check is about: a file in there is no copy.
 
         None if there is no such folder, or if it can't be looked at.

@@ -28,11 +28,11 @@ Folder paths are relative to "top" and use "/". "top" lies "depth" folders below
 root (0: it is the root's folder). A file is [name, size, modification time in nanoseconds, inode
 (see InodeNumbers), number of hard links]. "disk" is where the disk of the files is mounted,
 relative to the root ("": the disk of the root's folder). A folder that can't be listed has an "error"
-instead of files. "skipped" is what was left out because of its name, and what is no real file ("other"). A file that can't be hashed has an "error", or "vanished": true if it
-was deleted since its folder was listed. The walk and the hashing run in threads of their
-own, so big files don't hold up the conversation.
+instead of files. "skipped" is what was left out because of its name, and what is no real file ("other").
+A file that can't be hashed has an "error", or "vanished": true if it was deleted since its folder was
+listed. The walk and the hashing run in threads of their own, so big files don't hold up the conversation.
 
-This file must stay compatible with Python 3.6: no newer syntax or library functions.
+This file must stay compatible with Python 3.6: no newer syntax or library functions. (Hints in quotes can be newer: Python doesn't look at them.)
 """
 
 import fnmatch
@@ -43,6 +43,7 @@ import re
 import sys
 import threading
 import time
+import typing
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
@@ -56,7 +57,7 @@ KINDS_OF_DISKS_WITHOUT_NUMBERS = ("vfat", "msdos", "exfat")  # on Linux; a Mac m
 SF_DATALESS = 0x40000000  # on a Mac: the file is only in the cloud, e.g. iCloud; reading it would download it
 
 
-def is_placeholder(name, size):
+def is_placeholder(name: str, size: int) -> bool:
     """True if a file only stands for one in a cloud that isn't here: its content says nothing about the real one.
 
     iCloud Drive did that before macOS 14: ".photo.jpg.icloud". Nextcloud and ownCloud do it on Linux: "photo.jpg.nextcloud". Somebody can
@@ -70,11 +71,11 @@ def is_placeholder(name, size):
 class Output:
     """Writes the answers to stdout. Several threads write, one message at a time."""
 
-    def __init__(self, stream):
+    def __init__(self, stream: "typing.BinaryIO"):
         self._stream = stream
         self._lock = threading.Lock()
 
-    def send(self, message):
+    def send(self, message: dict) -> None:
         # ASCII only: names that aren't valid UTF-8 travel as \\udcXX escapes and come back intact.
         line = json.dumps(message, ensure_ascii=True).encode("ascii") + b"\n"
         with self._lock:
@@ -85,13 +86,13 @@ class Output:
 class ReadCounter:
     """Counts the bytes that all threads have read, and reports the total now and then."""
 
-    def __init__(self, output):
+    def __init__(self, output: Output):
         self._output = output
         self._lock = threading.Lock()
         self._bytes_read = 0
         self._last_report = time.monotonic()
 
-    def add(self, byte_count):
+    def add(self, byte_count: int) -> None:
         with self._lock:
             self._bytes_read += byte_count
             bytes_read = self._bytes_read
@@ -102,7 +103,8 @@ class ReadCounter:
         self._output.send({"type": "progress", "bytes_read": bytes_read})
 
 
-def main():
+def main() -> None:
+    """Answers one request after the other, until hashtrail says "quit" or the connection ends."""
     output = Output(sys.stdout.buffer)
     counter = ReadCounter(output)
     output.send({"type": "hello", "protocol": PROTOCOL, "python": sys.version.split()[0]})
@@ -138,7 +140,7 @@ def main():
     os._exit(0)
 
 
-def folder_is_gone(path):
+def folder_is_gone(path: str) -> bool:
     """True if a folder was deleted or moved away. False if it exists, or if its disk may just not be connected.
 
     A disk that is unplugged takes the folders above along, up to a place where disks appear, such as
@@ -160,7 +162,7 @@ def folder_is_gone(path):
         return False
 
 
-def find_gone(root_folder, paths):
+def find_gone(root_folder: str, paths: "typing.Sequence[str]") -> "list[str]":
     """Which of these files (paths as in the catalog) a scan of the root certainly wouldn't find anymore.
 
     It looks at the names that are really in the folders, and doesn't follow symbolic links, like a scan. So a file is also gone if
@@ -170,7 +172,7 @@ def find_gone(root_folder, paths):
     """
     known = {}  # path of a folder -> its subfolders {name: place on the disk}, and the names of its files. None: nobody knows
 
-    def look_into(folder):
+    def look_into(folder: str) -> "typing.Optional[tuple[dict[str, str], set[str]]]":
         if folder not in known:
             place = root_folder
             if folder:
@@ -193,7 +195,7 @@ def find_gone(root_folder, paths):
     return gone if has_content(root_folder) else []
 
 
-def names_in(folder):
+def names_in(folder: str) -> "typing.Optional[tuple[dict[str, str], set[str]]]":
     """The subfolders {name: place on the disk} and the names of the files in a folder. Names are written as in the catalog.
 
     None if the folder can't be opened.
@@ -214,7 +216,7 @@ def names_in(folder):
     return subfolders, files
 
 
-def cannot_be_found(entry):
+def cannot_be_found(entry: os.DirEntry) -> bool:
     """True if a folder lists something that the system can't find then. Some network disks do that with odd names."""
     try:
         entry.stat(follow_symlinks=False)
@@ -223,7 +225,7 @@ def cannot_be_found(entry):
     return False
 
 
-def has_content(folder):
+def has_content(folder: "typing.Union[str, os.PathLike]") -> bool:
     """False if the folder doesn't exist, or is empty: when a disk is unplugged, the folder it was mounted at can stay.
 
     Also used for the folders on hashtrail's own computer (scan/scanner.py).
@@ -234,7 +236,7 @@ def has_content(folder):
         return False
 
 
-def disks_with_invented_numbers(list_of_mounts=LIST_OF_MOUNTS):
+def disks_with_invented_numbers(list_of_mounts: str = LIST_OF_MOUNTS) -> "set[int]":
     """The disks (as in st_dev) that have no inode numbers, so that Linux invents them. Empty on other systems.
 
     It can give a file another number at any time, e.g. after it has forgotten about the file for a while.
@@ -266,19 +268,19 @@ class InodeNumbers:
     number both ways.
     """
 
-    def __init__(self, root_folder):
+    def __init__(self, root_folder: str):
         self._root_folder = root_folder
         self._mounted_at = {self._device(root_folder): ""}  # disk -> its place, relative to the root
         self._disks_with_invented_numbers = disks_with_invented_numbers()
 
-    def place_of_disk(self, info, folder):
+    def place_of_disk(self, info: os.stat_result, folder: str) -> str:
         """Where the disk of a file in `folder` is mounted, relative to the root's folder. For `info` see `unique`."""
         if info.st_dev not in self._mounted_at:
             self._mounted_at[info.st_dev] = self._mount_point(folder, info.st_dev)
         return self._mounted_at[info.st_dev]
 
-    def unique(self, info, folder):
-        """The number for a file in `folder`. `info` is what os.stat says about it."""
+    def unique(self, info: os.stat_result, folder: str) -> int:
+        """The number for a file in `folder`. `info` is what os.stat says about it, or an `Entry` (scan/bulk_listing.py), which has the same names."""
         if info.st_dev in self._disks_with_invented_numbers:
             return 0
         place = self.place_of_disk(info, folder)
@@ -287,27 +289,27 @@ class InodeNumbers:
         text = "{}/{}".format(unicodedata.normalize("NFC", place), info.st_ino)
         return int.from_bytes(hashlib.sha256(text.encode("utf-8", "backslashreplace")).digest()[:8], "big")
 
-    def _mount_point(self, folder, device):
+    def _mount_point(self, folder: str, device: int) -> str:
         """The highest folder above `folder` that is on this disk, relative to the root's folder."""
         while folder != self._root_folder and self._device(os.path.dirname(folder)) == device:
             folder = os.path.dirname(folder)
         return "" if folder == self._root_folder else os.path.relpath(folder, self._root_folder)
 
-    def _device(self, folder):
+    def _device(self, folder: str) -> "typing.Optional[int]":
         try:
             return os.stat(folder).st_dev
         except OSError:  # the walk notices that the folder can't be read, and reports it
             return None
 
 
-def walk(top, depth, exclude_patterns, output):
+def walk(top: str, depth: int, exclude_patterns: "list[str]", output: Output) -> None:
     """List `top` and every folder below it, depth-first; one message per folder."""
     try:
         combined = "|".join(fnmatch.translate(pattern) for pattern in exclude_patterns) or "(?!)"
         excluded_names = re.compile(combined, re.IGNORECASE)
 
-        def is_excluded(name):  # the patterns have their umlauts in the form NFC
-            return excluded_names.match(unicodedata.normalize("NFC", name))
+        def is_excluded(name: str) -> bool:  # the patterns have their umlauts in the form NFC
+            return bool(excluded_names.match(unicodedata.normalize("NFC", name)))
 
         root_folder = top
         for _ in range(depth):
@@ -332,7 +334,7 @@ def walk(top, depth, exclude_patterns, output):
         output.send({"type": "walk_failed", "message": "{}: {}".format(type(error).__name__, error)})
 
 
-def list_folder(folder, is_excluded, inode_numbers):
+def list_folder(folder: str, is_excluded: "typing.Callable[[str], bool]", inode_numbers: InodeNumbers) -> "tuple[list, str, list, list[str], list]":
     """The files of a folder, the disk they are on, unreadable names, subfolders, and what was skipped, also links and special files."""
     files, disk, unreadable, subfolders, skipped = [], "", [], [], []
     with os.scandir(folder) as entries:
@@ -367,14 +369,15 @@ def list_folder(folder, is_excluded, inode_numbers):
     return files, disk, unreadable, subfolders, skipped
 
 
-def is_folder(entry):
+def is_folder(entry: os.DirEntry) -> bool:
+    """False also if nobody can tell."""
     try:
         return entry.is_dir(follow_symlinks=False)
     except OSError:
         return False
 
 
-def send_hash(request, output, counter):
+def send_hash(request: dict, output: Output, counter: ReadCounter) -> None:
     """Hash one file and send the result, whatever it is."""
     answer = {"type": "hash", "id": request["id"]}
     try:
@@ -384,7 +387,7 @@ def send_hash(request, output, counter):
     output.send(answer)
 
 
-def hash_file(path, counter):
+def hash_file(path: str, counter: ReadCounter) -> dict:
     """The file's hash, and the size and modification time it had while it was read."""
     digest = hashlib.sha256()
     bytes_read = 0
@@ -405,7 +408,7 @@ def hash_file(path, counter):
     return {"sha256": digest.hexdigest(), "size": before.st_size, "mtime_ns": before.st_mtime_ns}
 
 
-def describe(error):
+def describe(error: Exception) -> str:
     """ "Permission denied" instead of "[Errno 13] Permission denied: '/volume1/photos/a.jpg'"."""
     return getattr(error, "strerror", None) or "{}: {}".format(type(error).__name__, error)
 

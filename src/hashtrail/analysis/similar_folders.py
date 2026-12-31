@@ -45,7 +45,7 @@ import sqlite3
 import time
 from array import array
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from itertools import combinations, product
 
@@ -59,6 +59,7 @@ from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.catalog.sql import named_list
 from hashtrail.paths import join
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_share
 
 log = structlog.get_logger(__name__)
@@ -116,7 +117,7 @@ def find_similar_folders(
     min_size: int = 1,
     max_folders: int = 50,
     include_nested: bool = False,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
 ) -> list[SimilarFolders]:
     """Pairs of folders with contents in common, the ones sharing the most first.
 
@@ -261,7 +262,7 @@ class _FolderTree:
 
 
 def _group_contents(
-    db: sqlite3.Connection, tree: _FolderTree, min_size: int, max_folders: int, should_stop: Callable[[], bool]
+    db: sqlite3.Connection, tree: _FolderTree, min_size: int, max_folders: int, should_stop: StopCheck
 ) -> tuple[list[_ContentGroup], _CommonContents]:
     """Group the current contents by the set of folders they are in (see step 1 above), and count them in the tree.
 
@@ -354,7 +355,7 @@ class _PairSearch:
         min_common: int,
         by_bytes: bool,
         include_nested: bool,
-        should_stop: Callable[[], bool],
+        should_stop: StopCheck,
     ):
         self._tree = tree
         self._common_ones = common_ones

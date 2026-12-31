@@ -12,7 +12,19 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRect, QRectF, QSize, Qt, pyqtSignal
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen
+from PyQt6.QtGui import (
+    QColor,
+    QContextMenuEvent,
+    QFont,
+    QFontMetrics,
+    QKeyEvent,
+    QMouseEvent,
+    QPaintEvent,
+    QPainter,
+    QPainterPath,
+    QPen,
+    QResizeEvent,
+)
 from PyQt6.QtWidgets import QMenu, QPushButton, QScrollArea, QSizePolicy, QToolTip, QVBoxLayout, QWidget
 
 from hashtrail.analysis.locations import Location
@@ -176,7 +188,8 @@ class StructureView(QWidget):
                 self._pair = better
                 side = A if better[A] else B
                 self.text.setText(
-                    f"Most of {NAMES[1 - side]} is in “{better[side]}” of {NAMES[side]}, with the same folders. If you compare {NAMES[1 - side]} only "
+                    f"Most of {NAMES[1 - side]} is in “{better[side]}” of {NAMES[side]}, with the same folders. If you compare "
+                    f"{NAMES[1 - side]} only "
                     "with that folder, most files are in the same place, and the real differences are easier to see."
                 )
         else:
@@ -217,7 +230,7 @@ class _Swatch(QWidget):
         self._kind = kind
         self.setFixedSize(12, 12)
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
@@ -342,13 +355,13 @@ class _Canvas(QWidget):
             path.closeSubpath()
             self._paths.append(path)
 
-    def resizeEvent(self, event) -> None:
+    def resizeEvent(self, event: QResizeEvent) -> None:
         super().resizeEvent(event)
         self._lay_out_bands()
 
     # --- painting ----------------------------------------------------------------------------
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         if self.picture is None:
             return
         painter = QPainter(self)
@@ -401,7 +414,9 @@ class _Canvas(QWidget):
         # The numbers first: they always fit, and the name gets the rest.
         normal, bold = QFont(self.font()), bold_font(self.font())
         numbers = row.numbers
-        only = "" if not numbers.only else f"all only in {NAMES[row.side]}" if numbers.only == numbers.files else f"{numbers.only:,} only in {NAMES[row.side]}"
+        only = ""
+        if numbers.only:
+            only = f"{'all' if numbers.only == numbers.files else f'{numbers.only:,}'} only in {NAMES[row.side]}"
         for text, font, color in ((only, bold, colors.text), (f"{numbers.files:,}{'  ·  ' if only else ''}", normal, colors.muted_text)):
             painter.setFont(font)
             painter.setPen(QColor(color))
@@ -450,14 +465,14 @@ class _Canvas(QWidget):
             self._hovered, self._hovered_band = row, band
             self.update()
 
-    def mouseMoveEvent(self, event) -> None:
+    def mouseMoveEvent(self, event: QMouseEvent) -> None:
         row = self.row_at(event.position().toPoint())
         self._hover(row, None if row is not None else self.band_at(event.position()))
 
-    def leaveEvent(self, event) -> None:
+    def leaveEvent(self, event: QEvent) -> None:
         self._hover(None, None)
 
-    def mousePressEvent(self, event) -> None:
+    def mousePressEvent(self, event: QMouseEvent) -> None:
         if event.button() != Qt.MouseButton.LeftButton:
             return
         row = self.row_at(event.position().toPoint())
@@ -465,17 +480,17 @@ class _Canvas(QWidget):
         if row is not None and row.can_open and (row.kind == MORE or self.arrow_area(row).contains(event.position().toPoint())):
             self.row_opened.emit(row)
 
-    def mouseDoubleClickEvent(self, event) -> None:
+    def mouseDoubleClickEvent(self, event: QMouseEvent) -> None:
         row = self.row_at(event.position().toPoint())
         if row is not None and row.kind == FOLDER and not self.arrow_area(row).contains(event.position().toPoint()):
             self.row_opened.emit(row)
 
-    def contextMenuEvent(self, event) -> None:
+    def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         row = self.row_at(event.pos())
         if row is not None:
             self.menu_wanted.emit(row, event.globalPos())
 
-    def keyPressEvent(self, event) -> None:
+    def keyPressEvent(self, event: QKeyEvent) -> None:
         """Up and down in one side, left and right to the other one, Return opens a folder."""
         if self.picture is None:
             return
@@ -515,11 +530,15 @@ class _Canvas(QWidget):
             return ""
         band = self.picture.bands[number]
         one, other = (self.picture.rows[side][it] for side, it in ((A, band.row_a), (B, band.row_b)))
-        what = {SAME_PLACE: "in the same place", OTHER_PLACE: "with the same content, in another place", OTHER_CONTENT: "with the same name, but another content"}
+        what = {
+            SAME_PLACE: "in the same place",
+            OTHER_PLACE: "with the same content, in another place",
+            OTHER_CONTENT: "with the same name, but another content",
+        }
         count = f"{band.files_a:,} in A, {band.files_b:,} in B" if band.files_a != band.files_b else plural(band.files_a, "file")
         return f"A: {one.path or self._labels[A]}\nB: {other.path or self._labels[B]}\n{count}, {what[band.kind]}"
 
-    def event(self, event) -> bool:
+    def event(self, event: QEvent) -> bool:
         if event.type() == QEvent.Type.ToolTip:
             text = self.tip_at(event.pos())
             if text:

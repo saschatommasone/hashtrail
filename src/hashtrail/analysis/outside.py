@@ -27,6 +27,7 @@ from hashtrail.scan.hashing import HashOutcome, LocalHasher
 from hashtrail.scan.listing import ObservedFile
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.walker import walk_folders
+from hashtrail.steps import StopCheck
 
 UNKNOWN_CONTENT = -1  # instead of a content's id
 JOBS = 4  # files read at the same time
@@ -36,6 +37,8 @@ WAIT_SECONDS = 0.2
 
 @dataclass(frozen=True)
 class ReadingProgress:
+    """How far reading the files of the folder is."""
+
     bytes_read: int
     bytes_to_read: int
 
@@ -67,7 +70,7 @@ def read_outside_folder(
     folder: Path,
     known: OutsideFolder | None = None,
     on_progress: Callable[[ReadingProgress], None] = lambda progress: None,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
     copy_roots: Sequence[str] = (),
 ) -> OutsideFolder:
     """List the files of a folder, and read those that could have a copy in the catalog.
@@ -145,7 +148,10 @@ def read_outside_folder(
 def _has_unknown_sizes(db: sqlite3.Connection, root: Root) -> bool:
     query = """
         SELECT EXISTS (
-            SELECT 1 FROM folder AS f JOIN file_version AS v ON v.folder_id = f.id AND v.removed_in_scan_id IS NULL JOIN content AS c ON c.id = v.content_id
+            SELECT 1
+            FROM folder AS f
+            JOIN file_version AS v ON v.folder_id = f.id AND v.removed_in_scan_id IS NULL
+            JOIN content AS c ON c.id = v.content_id
             WHERE f.root_id = ? AND c.size IS NULL
         )
     """
@@ -153,7 +159,7 @@ def _has_unknown_sizes(db: sqlite3.Connection, root: Root) -> bool:
 
 
 def _read(
-    hasher: LocalHasher, to_read: deque[tuple[str, ObservedFile]], report: Callable[[], None], should_stop: Callable[[], bool]
+    hasher: LocalHasher, to_read: deque[tuple[str, ObservedFile]], report: Callable[[], None], should_stop: StopCheck
 ) -> Iterator[tuple[str, ObservedFile, HashOutcome]]:
     """Read these files, a few at the same time."""
     waiting: deque[tuple[str, ObservedFile, Future[HashOutcome]]] = deque()

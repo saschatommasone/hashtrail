@@ -1,5 +1,6 @@
 """The dialog for a disk that is about to go: what is still missing elsewhere, copying that, and removing its roots from the catalog."""
 
+import sqlite3
 from collections.abc import Collection
 
 from PyQt6.QtCore import Qt, pyqtSignal
@@ -9,10 +10,12 @@ from hashtrail.analysis.retiring import RetirePlan, RootToRetire, plan_retiring
 from hashtrail.catalog.lock import catalog_lock
 from hashtrail.catalog.roots import forget_root, require_root
 from hashtrail.gui.dialogs import confirm, error_text, show_busy, show_error
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BestBefore, BusyLine, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_count, format_size
 
 STEPS = (
@@ -129,7 +132,8 @@ class RetireDialog(QDialog):
         if not confirm(
             self,
             f"Remove {', '.join(names)} from the catalog?",
-            f"{doubt}The catalog forgets everything that is on {plan.disk_name}. The files themselves are not touched. The history is kept: a copy of "
+            f"{doubt}The catalog forgets everything that is on {plan.disk_name}. The files themselves are not touched. The history is "
+            "kept: a copy of "
             "the whole catalog, as it is now, is saved next to it.",
             "Remove",
         ):
@@ -138,7 +142,7 @@ class RetireDialog(QDialog):
             show_busy(self)
             return
 
-        def work(db, report_progress, should_stop) -> None:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> None:  # runs in the background
             with catalog_lock(db):
                 for name in names:
                     forget_root(db, require_root(db, name))

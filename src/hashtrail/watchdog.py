@@ -28,7 +28,7 @@ class Watchdog:
         threading.Thread(target=self._watch, name="watchdog", daemon=True).start()
         return self
 
-    def __exit__(self, *exception_info) -> None:
+    def __exit__(self, *exception_info: object) -> None:
         self._is_over.set()
 
     def note(self, progress: ScanProgress) -> None:

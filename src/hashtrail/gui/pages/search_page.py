@@ -5,17 +5,22 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from PyQt6.QtCore import QTimer
+from PyQt6.QtGui import QShowEvent
 from PyQt6.QtWidgets import QCheckBox, QWidget
 
 from hashtrail.analysis.blind_spots import doubts_about_places
 from hashtrail.catalog.database import one_moment
 from hashtrail.catalog.roots import list_roots, names_without_backups
 from hashtrail.gui.dialogs import error_text
-from hashtrail.gui.jobs import Work
+from hashtrail.gui.jobs import ReportProgress, Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.widgets import BusyLine, Choice, RootChoice, hint_label
+from hashtrail.steps import StopCheck
 
 FILTER_DELAY_MS = 300  # wait for the user to finish changing the filters
+
+# Why the answer about these roots (none: all of them) may be wrong, see analysis/blind_spots.py
+FindDoubts = Callable[[sqlite3.Connection, Sequence[str]], list[str]]
 
 
 class SearchPage(QWidget):
@@ -56,7 +61,7 @@ class SearchPage(QWidget):
         """The search for the current filters, to be run in the background (see jobs.py)."""
         raise NotImplementedError
 
-    def find_doubts(self) -> Callable[[sqlite3.Connection, Sequence[str]], list[str]]:
+    def find_doubts(self) -> FindDoubts:
         """Finds out why the results for the current filters may be wrong (see analysis/blind_spots.py)."""
         return doubts_about_places
 
@@ -104,7 +109,7 @@ class SearchPage(QWidget):
         self._show_doubts([])
         search, find_doubts, roots_to_search = self.make_search(), self.find_doubts(), self.roots_to_search()
 
-        def work(db, report_progress, should_stop) -> tuple[Any, list[str]]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple[Any, list[str]]:  # runs in the background
             with one_moment(db):
                 return search(db, report_progress, should_stop), find_doubts(db, roots_to_search(db))
 
@@ -126,7 +131,7 @@ class SearchPage(QWidget):
         """`text`, unless the reason is simply that nothing was scanned yet."""
         return text if self.root_choice.has_roots() else "The catalog is empty. Scan a folder on the page “Roots” first."
 
-    def showEvent(self, event) -> None:
+    def showEvent(self, event: QShowEvent) -> None:
         super().showEvent(event)
         if self._is_outdated:
             self.find()

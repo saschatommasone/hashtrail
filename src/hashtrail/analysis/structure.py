@@ -96,6 +96,8 @@ class Part:
 
 @dataclass(frozen=True)
 class Row:
+    """One line on one side of the picture: a folder, the files right in an open folder, or several folders in one."""
+
     side: int
     kind: str  # FOLDER, FILES or MORE
     folder: int  # its number in the structure. For FILES and MORE: the folder that they are in
@@ -133,6 +135,8 @@ class Band:
 
 @dataclass(frozen=True)
 class Picture:
+    """What is shown right now, with the folders that are open."""
+
     rows: tuple[list[Row], list[Row]]  # of A and of B
     bands: list[Band]
     lines: int
@@ -604,7 +608,10 @@ class Structure:
         elif numbers.only == numbers.files:
             text = f"{'It isn’t' if is_one else 'None of them is'} in {other}."
         elif numbers.moved == numbers.files:
-            text = f"{'It' if is_one else 'All of them'} {'is' if is_one else 'are'} in {other}, but in another place{self._say_where(side, row, numbers)}."
+            text = (
+                f"{'It' if is_one else 'All of them'} {'is' if is_one else 'are'} in {other}, but in another "
+                f"place{self._say_where(side, row, numbers)}."
+            )
         else:
             parts = []
             if numbers.same:
@@ -615,7 +622,10 @@ class Structure:
                 parts.append(f"{numbers.only:,} only in {me}{f' ({format_size(numbers.only_size)})' if numbers.only_size else ''}")
             text = f"{', '.join(parts[:-1])}, and {parts[-1]}."
         if numbers.replaced:
-            text += f" In the place of {numbers.replaced:,} that {'is' if numbers.replaced == 1 else 'are'} only in {me}, {other} has another file with the same name."
+            text += (
+                f" In the place of {numbers.replaced:,} that {'is' if numbers.replaced == 1 else 'are'} only in {me}, {other} has another "
+                "file with the same name."
+            )
         if row.kind == FOLDER:
             partner = self.partner(side, row.folder)
             theirs = Numbers() if partner is None else self.numbers(1 - side, partner)
@@ -657,6 +667,8 @@ class Structure:
 
 @dataclass(frozen=True)
 class _PlainRow:
+    """A row before it is known what belongs to it on the other side."""
+
     kind: str
     folder: int
     depth: int

@@ -4,6 +4,7 @@ import signal
 import sqlite3
 import sys
 from pathlib import Path
+from types import TracebackType
 
 import structlog
 from PyQt6.QtCore import QSettings, QTimer
@@ -96,7 +97,7 @@ def _close_on_ctrl_c(window: QWidget) -> None:
     timer.start(200)
 
 
-def _show_unexpected_error(exception_type, exception, traceback) -> None:
+def _show_unexpected_error(exception_type: type[BaseException], exception: BaseException, traceback: TracebackType | None) -> None:
     """Log and show a bug instead of crashing: without this hook, PyQt ends the program."""
     if isinstance(exception, HashtrailError):  # it explains itself, e.g. that a root was removed on the command line
         QMessageBox.warning(None, "hashtrail", error_text(exception))

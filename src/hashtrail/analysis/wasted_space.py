@@ -10,7 +10,7 @@ Every folder contains the waste of its subfolders. A list of all would mostly sa
 
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from itertools import groupby
 from operator import itemgetter
@@ -20,6 +20,7 @@ from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.roots import first_roots_on_same_disks, list_roots
 from hashtrail.paths import split
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.steps import StopCheck
 
 NEARLY_ALL = 0.95  # if so much of a folder could go, it is shown itself, and not its subfolders
 MOST_OF_IT = 0.8  # if big subfolders hold so much of the waste, they are shown, and not the folder
@@ -51,7 +52,7 @@ def find_wasteful_folders(
     min_size: int = 1,
     across_roots: bool = False,
     limit: int | None = 50,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
 ) -> list[FolderWaste]:
     """The most telling folders, those that waste the most space first. The options are the same as for `find_duplicates`.
 
@@ -81,7 +82,7 @@ def measure_waste(
     root_names: Sequence[str] = (),
     min_size: int = 1,
     across_roots: bool = False,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
 ) -> list[FolderWaste]:
     """The top folders of all roots, each with all of its subfolders below it. (See `find_wasteful_folders`.)"""
     roots = {root.id: root for root in list_roots(db) if not root_names or root.name in root_names}

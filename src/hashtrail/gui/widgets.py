@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from PyQt6.QtCore import QElapsedTimer, QSize, Qt, QTimer, pyqtSignal
-from PyQt6.QtGui import QDropEvent, QPainter
+from PyQt6.QtGui import QDropEvent, QPaintEvent, QPainter
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -328,7 +328,7 @@ class PathLabel(QLabel):
     def minimumSizeHint(self) -> QSize:
         return QSize(0, super().minimumSizeHint().height())
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         painter = QPainter(self)
         painter.setPen(self.palette().color(self.foregroundRole()))
         shortened = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideMiddle, self.width())

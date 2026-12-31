@@ -10,6 +10,7 @@ from pathlib import PurePath
 from hashtrail.catalog.unreadable import UnreadablePath
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import location
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_duration, format_size, plural
 
 NAMES_TO_MENTION = 3
@@ -187,7 +188,7 @@ def how_it_goes_on(verify: bool) -> str:
 
 
 @contextmanager
-def time_limit(seconds: float | None, should_stop: Callable[[], bool] = lambda: False, verify: bool = False) -> Iterator[Callable[[], bool]]:
+def time_limit(seconds: float | None, should_stop: StopCheck = lambda: False, verify: bool = False) -> Iterator[Callable[[], bool]]:
     """Gives a scan so much time, and not more. Yields what to pass as its `should_stop`. None: no limit.
 
     A scan that is stopped keeps everything it has read, so the next one goes on from there: a big disk can be read in several nights. But

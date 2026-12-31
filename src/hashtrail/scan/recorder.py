@@ -73,6 +73,7 @@ from hashtrail.scan.results import (
     ScanStats,
     SilentChange,
 )
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import utc_now
 from hashtrail.units import format_size, plural
 
@@ -93,7 +94,6 @@ MASS_REMOVAL_MIN_FRACTION = 0.10  # of the files the catalog knew in the scanned
 SPACE_TO_LEAVE = 5_000_000_000  # bytes on the disk, when files are downloaded from the cloud: a Mac needs some to work
 
 ProgressCallback = Callable[[ScanProgress], None]
-StopCheck = Callable[[], bool]
 
 
 def record_snapshot(
@@ -191,7 +191,8 @@ def record_snapshot(
         seconds = round(time.monotonic() - started, 1)
         log.info("scan.finished", duration_s=seconds, **recorder.stats.for_log())
         if recorder.stats.skipped:  # else, somebody whose NAS counts more files has to believe that this was on purpose
-            log.info("scan.left_out", what="; ".join(f"{name}: {plural(folders, 'folder')}, {plural(files, 'file')}" for name, (folders, files) in recorder.stats.skipped.items()))
+            left_out = [f"{name}: {plural(folders, 'folder')}, {plural(files, 'file')}" for name, (folders, files) in recorder.stats.skipped.items()]
+            log.info("scan.left_out", what="; ".join(left_out))
     return ScanResult(
         scan_id,
         root.name,
@@ -399,7 +400,9 @@ class SnapshotRecorder:
         known_path = path_inside(self._former_folder, listing.path)  # None: the root didn't reach that far
         folder_id = None if known_path is None else catalog_files.find_folder_id(self._db, self._root.id, known_path)
         known_files = {} if folder_id is None else catalog_files.current_files_in_folder(self._db, folder_id)
-        not_readable = [name for name in known_files if join(known_path or "", name) in self._not_readable_before] if self._not_readable_before else ()
+        not_readable = []
+        if self._not_readable_before:
+            not_readable = [name for name in known_files if join(known_path or "", name) in self._not_readable_before]
         comparison = compare_folder(listing, known_files, self._verify, not_readable)
 
         self.stats.unchanged += comparison.unchanged_count

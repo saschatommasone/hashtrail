@@ -12,7 +12,7 @@ import shlex
 import subprocess
 import tempfile
 import threading
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Iterator, Sequence
 from concurrent.futures import Future, InvalidStateError
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -28,6 +28,7 @@ from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.hashing import HashOutcome
 from hashtrail.scan.listing import NO_REAL_FILES, FolderListing, ObservedFile, Skipped, file_on_disk
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.steps import StopCheck
 
 log = structlog.get_logger(__name__)
 
@@ -151,7 +152,7 @@ class RemoteConnection:
         self,
         address: SshAddress,
         settings: SshSettings = SshSettings(),
-        should_stop: Callable[[], bool] = lambda: False,
+        should_stop: StopCheck = lambda: False,
     ):
         """`should_stop` is asked while waiting for an answer. If it returns True, ScanCancelled is raised."""
         self.address = address
@@ -182,7 +183,7 @@ class RemoteConnection:
     def __enter__(self) -> "RemoteConnection":
         return self
 
-    def __exit__(self, *exception_info) -> None:
+    def __exit__(self, *exception_info: object) -> None:
         self.close()
 
     # --- what the helper can do --------------------------------------------------------------

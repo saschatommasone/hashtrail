@@ -1,11 +1,15 @@
 """Making backups of the catalog and the log when it is time for one (see backups.py), as long as the window is open."""
 
+import sqlite3
+
 from PyQt6.QtCore import QObject, QTimer, pyqtSignal
 
 from hashtrail import notifications
 from hashtrail.backups import back_up_if_due
 from hashtrail.gui.desktop import is_somebody_looking
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import Session
+from hashtrail.steps import StopCheck
 
 LOOK_AFTER_MS = 3_000  # after a scan: maybe the next one begins at once
 FIRST_LOOK_AFTER_MS = 10_000  # first let the window open
@@ -47,7 +51,7 @@ class AutomaticBackups(QObject):
         self._is_looking = True
         catalog, is_watched = self._session.catalog_path, is_somebody_looking()
 
-        def work(db, report_progress, should_stop) -> None:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> None:  # runs in the background
             notifications.tell_about_backup(catalog, back_up_if_due(db), is_watched)
 
         def finish(outcome: object) -> None:

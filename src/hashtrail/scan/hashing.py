@@ -14,6 +14,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.scan.listing import ObservedFile
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.workers import Workers
+from hashtrail.steps import StopCheck
 
 CHUNK_SIZE = 1024 * 1024
 
@@ -69,7 +70,7 @@ def read_and_hash(path: Path, on_chunk: Callable[[int], None] = lambda byte_coun
     )
 
 
-def sha256_of_file(path: Path, should_stop: Callable[[], bool] = lambda: False) -> bytes:
+def sha256_of_file(path: Path, should_stop: StopCheck = lambda: False) -> bytes:
     """The SHA-256 hash of a single file (32 raw bytes).
 
     `should_stop` is asked regularly; if it returns True, ScanCancelled is raised.

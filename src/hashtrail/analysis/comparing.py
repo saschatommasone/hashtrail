@@ -13,7 +13,7 @@ import heapq
 import math
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 
 from hashtrail.analysis.blind_spots import doubt_about_age, doubts_about_places, skipped_patterns
@@ -33,6 +33,7 @@ from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join, path_inside, put_into
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
 ROWS_BETWEEN_STOP_CHECKS = 10_000
@@ -155,7 +156,7 @@ def compare_folders(
     path_a: str,
     root_b: Root,
     path_b: str,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
 ) -> Comparison:
     """Compare what the catalog knows about two folders. If `should_stop` returns True, ScanCancelled is raised."""
     folder_a, folder_b = Location(root_a.name, root_a.path, path_a), Location(root_b.name, root_b.path, path_b)
@@ -210,6 +211,8 @@ def compare_folders(
 
 @dataclass(frozen=True, slots=True)
 class File:
+    """What the catalog knows about a file in one of the two folders."""
+
     content_id: int
     size: int | None
     inode: int | None
@@ -217,7 +220,7 @@ class File:
     mtime_ns: int | None  # None: only known from an imported list
 
 
-def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: Callable[[], bool]) -> dict[str, File]:
+def _files_in(db: sqlite3.Connection, root: Root, folder: str, should_stop: StopCheck) -> dict[str, File]:
     """{path relative to the folder: file} for all current files in it and below it."""
     rows = db.execute(
         f"""
@@ -267,8 +270,11 @@ def _doubts_about_two_folders(
         files_in_b = {(file.inode, file.content_id) for file in in_b.values() if file.inode is not None}
         count = sum(file.links == 1 and (file.inode, file.content_id) in files_in_b for file in in_a.values())
         if count:
+            same_files = plural(
+                count, "file in A is the same one on the disk as in B, not a copy", "files in A are the same ones on the disk as in B, not copies"
+            )
             doubts.append(
-                f"{plural(count, 'file in A is the same one on the disk as in B, not a copy', 'files in A are the same ones on the disk as in B, not copies')}. "
+                f"{same_files}. "
                 f"Probably, {'it was' if count == 1 else 'they were'} moved after one of the two folders was scanned. Scan {root_a.name} again."
             )
     for name, files in (("A", in_a), ("B", in_b)):

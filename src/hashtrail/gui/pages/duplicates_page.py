@@ -1,5 +1,6 @@
 """Page "Duplicates": contents that exist more than once, or the folders with the most of them. The most wasteful come first."""
 
+import sqlite3
 from collections.abc import Sequence
 
 from PyQt6.QtCore import QPoint, Qt, pyqtSignal
@@ -10,13 +11,14 @@ from hashtrail.analysis.duplicates import DuplicateGroup, DuplicateSummary, find
 from hashtrail.analysis.locations import Location
 from hashtrail.analysis.wasted_space import FolderWaste, find_wasteful_folders
 from hashtrail.gui.dialogs import add_place_actions, show_place
-from hashtrail.gui.jobs import Work
-from hashtrail.gui.pages.search_page import SearchPage
+from hashtrail.gui.jobs import ReportProgress, Work
+from hashtrail.gui.pages.search_page import FindDoubts, SearchPage
 from hashtrail.gui.session import Session
 from hashtrail.gui.tables import RIGHT, DataTable, EmptyText, PlacePainter, SortableTreeItem
 from hashtrail.gui.widgets import Choice, StatCard, hint_label, page_layout, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location, split
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_count, format_share, format_size
 
 SIZE_CHOICES = [
@@ -108,7 +110,10 @@ class DuplicatesPage(SearchPage):
         }
         limit, by_folder = self.limit.value(), self.view.value() == FOLDERS
 
-        def work(db, report_progress, should_stop):  # runs in the background
+        def work(
+            db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck
+        ) -> tuple[Sequence[DuplicateGroup | FolderWaste], DuplicateSummary]:
+            # Runs in the background.
             filters["root_names"] = roots_to_search(db)
             if by_folder:
                 found = find_wasteful_folders(db, **filters, limit=limit, should_stop=should_stop)
@@ -118,7 +123,7 @@ class DuplicatesPage(SearchPage):
 
         return work
 
-    def find_doubts(self):
+    def find_doubts(self) -> FindDoubts:
         return doubts_about_whole_folders if self.view.value() == FOLDERS else doubts_about_copies
 
     def show_results(self, results: tuple[list[DuplicateGroup] | list[FolderWaste], DuplicateSummary]) -> None:

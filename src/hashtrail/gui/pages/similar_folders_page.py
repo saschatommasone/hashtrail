@@ -1,17 +1,21 @@
 """Page "Similar folders": folders that are copies of each other, or lie inside another folder."""
 
+import sqlite3
+
 from PyQt6.QtCore import pyqtSignal
 from PyQt6.QtWidgets import QCheckBox, QLabel, QMenu, QPushButton
 
 from hashtrail.analysis.blind_spots import doubts_about_places, doubts_about_unknown_files, doubts_about_whole_folders
+from hashtrail.analysis.locations import Location
 from hashtrail.analysis.similar_folders import SimilarFolders, find_similar_folders
 from hashtrail.gui.dialogs import add_place_actions
-from hashtrail.gui.jobs import Work
-from hashtrail.gui.pages.search_page import SearchPage
+from hashtrail.gui.jobs import ReportProgress, Work
+from hashtrail.gui.pages.search_page import FindDoubts, SearchPage
 from hashtrail.gui.session import Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import Choice, exclude_each_other, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_count, format_share, format_size, plural
 
 OVERLAP_CHOICES = [(f"{percent} %", percent / 100) for percent in (100, 95, 90, 80, 70, 50, 30)]
@@ -109,12 +113,12 @@ class SimilarFoldersPage(SearchPage):
             "include_nested": self.include_nested.isChecked(),
         }
 
-        def work(db, report_progress, should_stop) -> list[SimilarFolders]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> list[SimilarFolders]:  # runs in the background
             return find_similar_folders(db, root_names=roots_to_search(db), **options, should_stop=should_stop)
 
         return work
 
-    def find_doubts(self):
+    def find_doubts(self) -> FindDoubts:
         if self.within_roots.isChecked():
             return lambda db, root_names: doubts_about_places(db, root_names) + doubts_about_unknown_files(db, root_names)
         return doubts_about_whole_folders
@@ -188,5 +192,5 @@ class SimilarFoldersPage(SearchPage):
         pair = self.table.selected_key()
         self.cleanup_wanted.emit(pair.heap_folder.label, pair.sorted_folder.label)
 
-    def _check(self, folder) -> None:
+    def _check(self, folder: Location) -> None:
         self.check_wanted.emit(folder.label)

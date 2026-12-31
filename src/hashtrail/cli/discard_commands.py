@@ -19,7 +19,9 @@ def discard(
     ctx: typer.Context,
     what: Annotated[
         Optional[list[str]],
-        typer.Argument(help="Files or folders (ROOT:PATH or a normal path, also if they are gone), or SHA-256 hashes. Without any, the marks are listed."),
+        typer.Argument(
+            help="Files or folders (ROOT:PATH or a normal path, also if they are gone), or SHA-256 hashes. Without any, the marks are listed."
+        ),
     ] = None,
     note: Annotated[str, typer.Option(help="Why, e.g. 'all blurred'.")] = "",
     also_copies: Annotated[
@@ -53,7 +55,10 @@ def discard(
                 plan = plan_discarding(db, text, also_copies)
                 if plan.contents:
                     mark = mark_as_discarded(db, plan, note)
-                    say(f"{plural(len(plan.contents), 'content')} ({format_size(plan.bytes)}) of {plan.what} {'counts' if len(plan.contents) == 1 else 'count'} as discarded on purpose now.")
+                    say(
+                        f"{plural(len(plan.contents), 'content')} ({format_size(plan.bytes)}) of {plan.what} "
+                        f"{'counts' if len(plan.contents) == 1 else 'count'} as discarded on purpose now."
+                    )
                     remarks = [*plan.remarks, f"To take that back: hashtrail discard --undo {mark.id}"]
                 else:
                     say(plan.verdict, style="yellow")

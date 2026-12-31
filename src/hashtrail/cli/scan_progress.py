@@ -2,6 +2,7 @@
 
 import signal
 import sys
+from types import FrameType
 
 from rich.console import Console
 from rich.progress import BarColumn, Progress, TaskProgressColumn, TextColumn
@@ -37,7 +38,7 @@ class ScanDisplay:
         self._progress.start()
         return self
 
-    def __exit__(self, *exception_info) -> None:
+    def __exit__(self, *exception_info: object) -> None:
         self._progress.stop()
         signal.signal(signal.SIGINT, self._previous_handler)
 
@@ -56,7 +57,8 @@ class ScanDisplay:
     def should_stop(self) -> bool:
         return self._stop_requested
 
-    def _on_ctrl_c(self, signal_number, frame) -> None:
+    def _on_ctrl_c(self, signal_number: int, frame: FrameType | None) -> None:
+        """The first time, the scan stops in an orderly way. The second time, the program ends at once."""
         if self._stop_requested:
             raise KeyboardInterrupt
         self._stop_requested = True

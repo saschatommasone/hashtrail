@@ -70,11 +70,10 @@ from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_ti
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
-from hashtrail.steps import tell
+from hashtrail.steps import StopCheck, tell
 from hashtrail.timestamps import format_day, format_local
 from hashtrail.units import format_size, plural
 
-StopCheck = Callable[[], bool]
 
 
 @dataclass(frozen=True)
@@ -190,15 +189,21 @@ class CoverageReport:
             return f"Don't delete {self.folder.label} yet: some of its files can't be read."
         if self.discarded and not self.copy_places:
             when, count = "" if self.checked_now else "According to the last scans, ", plural(len(self.discarded), "file")
-            return f"{when}{'n' if when else 'N'}othing in {self.folder.label} exists anywhere else, but you have discarded all of it on purpose ({count}, {format_size(self.total_bytes)})."
+            return (
+                f"{when}{'n' if when else 'N'}othing in {self.folder.label} exists anywhere else, but you have discarded all of it on "
+                f"purpose ({count}, {format_size(self.total_bytes)})."
+            )
         if not self.copy_places:
             when = "" if self.checked_now else "According to the last scans, "
             return f"{when}{'t' if when else 'T'}here are only empty files in {folder}."
         if self.only_because_named:
             names = ", ".join(place.root_name for place in self.copy_places)
-            are_all = self.doubtful_count == sum(place.file_count for place in self.copy_places)
-            which = ("this is" if self.doubtful_count == 1 else "these are") if are_all else f"{self.doubtful_count:,} of these files {'is' if self.doubtful_count == 1 else 'are'}"
-            return f"Everything in {folder} is also in {names}, but {which} probably no real {'copy' if self.doubtful_count == 1 else 'copies'}!"
+            is_one, are_all = self.doubtful_count == 1, self.doubtful_count == sum(place.file_count for place in self.copy_places)
+            if are_all:
+                which = "this is" if is_one else "these are"
+            else:
+                which = f"{self.doubtful_count:,} of these files {'is' if is_one else 'are'}"
+            return f"Everything in {folder} is also in {names}, but {which} probably no real {'copy' if is_one else 'copies'}!"
         if self.either_or:
             return describe_either_or(self.folder.label, self.either_or, self.either_or_count)
         if self.maybe_synced:
@@ -206,7 +211,10 @@ class CoverageReport:
         if self.discarded:
             when = "" if self.checked_now and all(place.checked_now for place in self.copy_places) else "According to the last scans, "
             count = len(self.discarded)
-            return f"{when}{'e' if when else 'E'}verything in {folder} also exists somewhere else, apart from {plural(count, 'file')} that you have discarded on purpose."
+            return (
+                f"{when}{'e' if when else 'E'}verything in {folder} also exists somewhere else, apart from {plural(count, 'file')} that "
+                "you have discarded on purpose."
+            )
         if self.was_checked_completely:
             return f"Everything in {folder} also exists somewhere else."
         return f"According to the last scans, everything in {folder} also exists somewhere else."
@@ -238,7 +246,8 @@ class CoverageReport:
         if self.discarded:
             first, count = self.discarded[0], len(self.discarded)
             remarks.append(
-                f"{plural(count, 'file')} ({format_size(sum(file.size or 0 for file in self.discarded))}) {'exists' if count == 1 else 'exist'} nowhere else, but you have "
+                f"{plural(count, 'file')} ({format_size(sum(file.size or 0 for file in self.discarded))}) "
+                f"{'exists' if count == 1 else 'exist'} nowhere else, but you have "
                 f"discarded {'it' if count == 1 else 'them'} on purpose, e.g. {first.location.label} ({first.note})."
             )
         not_seen_now = [place.name_with_note or place.root_name for place in self.copy_places if not place.checked_now and not place.is_imported]
@@ -347,7 +356,9 @@ def check_coverage(
     if look_at_disks and is_connected(root):
         _compare_with_disk(db, root, folder, files_by_folder, report, touched, should_stop)
 
-    copy_finder = _CopyFinder(db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots, could_go=could_go, should_stop=should_stop)
+    copy_finder = _CopyFinder(
+        db, root, folder, copy_roots, look_at_disks, touched, without_roots=without_roots, could_go=could_go, should_stop=should_stop
+    )
     _find_copies(report, files_by_folder, lambda path: Location(root.name, root.path, path), copy_finder, should_stop)
     return report
 
@@ -371,7 +382,9 @@ def check_outside_folder(
     files_by_folder = outside.files_with_contents(db)
     contents = {file.content_id for files in files_by_folder.values() for file in files.values()}
     touched = TouchedFiles(db, should_stop)
-    copy_finder = _CopyFinder(db, outside.root, "", copy_roots, look_at_disks=True, touched=touched, contents=contents, could_go=could_go, should_stop=should_stop)
+    copy_finder = _CopyFinder(
+        db, outside.root, "", copy_roots, look_at_disks=True, touched=touched, contents=contents, could_go=could_go, should_stop=should_stop
+    )
     _find_copies(report, files_by_folder, outside.place, copy_finder, should_stop)
     return report
 
@@ -638,20 +651,33 @@ class _CopyFinder:
         for (name, doubt), count in self._doubtful.items():
             one = count == 1
             if doubt == _LOOKALIKE:
-                what = f"{name} looks like the same folder as {self._root.name}, reached in another way. Then these are no copies: if you delete one, both are gone!"
+                what = (
+                    f"{name} looks like the same folder as {self._root.name}, reached in another way. Then these are no copies: if you "
+                    "delete one, both are gone!"
+                )
             elif doubt == _ONLY_LISTED:
-                what = f"{plural(count, 'file')} in {name} {'is' if one else 'are'} only known from an imported list. Nobody knows whether that is still true."
+                what = (
+                    f"{plural(count, 'file')} in {name} {'is' if one else 'are'} only known from an imported list. Nobody knows whether "
+                    "that is still true."
+                )
             elif doubt == _TIME_MACHINE:
-                what = f"The copies in {name} are in a backup of Time Machine. It deletes the oldest ones by itself, so what you delete is gone there some day, too."
+                what = (
+                    f"The copies in {name} are in a backup of Time Machine. It deletes the oldest ones by itself, so what you delete is "
+                    "gone there some day, too."
+                )
             else:
-                what = f"{plural(count, 'file')} in {name} {'is probably the same one' if one else 'are probably the same ones'}, reached in another way, and no {'copy' if one else 'copies'}."
+                what = (
+                    f"{plural(count, 'file')} in {name} {'is probably the same one' if one else 'are probably the same ones'}, reached in "
+                    f"another way, and no {'copy' if one else 'copies'}."
+                )
             sentences.append(f"{what} That only counts because you have named {name}.")
         return sentences
 
     def describe_synced_copies(self) -> list[str]:
         """What to say about copies that a cloud may delete together with the files."""
         return [
-            f"{plural(count, 'file')} in {name} {'is' if count == 1 else 'are'} in the same place of {cloud}. If it keeps both folders the same, it deletes there what you "
+            f"{plural(count, 'file')} in {name} {'is' if count == 1 else 'are'} in the same place of {cloud}. If it keeps both folders the "
+            "same, it deletes there what you "
             f"delete here. Then {'this is no copy' if count == 1 else 'these are no copies'}: first make a real one, outside of {cloud}."
             for (name, cloud), count in self._synced.items()
         ]
@@ -705,7 +731,8 @@ class _CopyFinder:
             return self._never(file, copy, f"{doubt} ({copy.root.name} looks like the same folder): {label}"), ""
         if problem := self._problem_in_catalog(copy):
             return self._never(file, copy, f"{problem}: {label}"), ""
-        if copy.root.id == self._root.id and copy.inode is not None and copy.inode == file.inode and file.links == 1:  # hard links have more than one link
+        # Hard links have more than one link.
+        if copy.root.id == self._root.id and copy.inode is not None and copy.inode == file.inode and file.links == 1:
             return f"the same file under another name, not a copy: {label}", ""
         doubt = doubt or self._doubt_in_catalog(file, where, copy)
         if doubt in (_ONLY_LISTED, _TIME_MACHINE) and not is_named:

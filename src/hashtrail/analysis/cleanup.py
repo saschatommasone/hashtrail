@@ -20,7 +20,7 @@ removes files, the list is even more careful than coverage.py:
 """
 
 import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import groupby
 from pathlib import Path, PurePath
@@ -40,6 +40,7 @@ from hashtrail.scan.excludes import ExcludeRules, can_be_gone_tomorrow, is_in_ti
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.settings import is_backup_folder_name
 from hashtrail.shell_scripts import fits_into_script
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
 # Folders that a Mac shows as a single file, because everything in them belongs together.
@@ -155,7 +156,7 @@ def plan_cleanup(
     keep: Sequence[tuple[Root, str]] = (),
     also_inside: bool = False,
     min_size: int = 1,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
 ) -> CleanupPlan:
     """Find the files in `folder` (or below it) that could go.
 
@@ -276,7 +277,7 @@ class _Finder:
     not_connected: list[str] = field(default_factory=list)  # roots with copies that can't be looked at right now
     backups: list[str] = field(default_factory=list)  # roots with copies that don't count, because they are backups
 
-    def __post_init__(self):
+    def __post_init__(self) -> None:
         self._disk, self._synced_folders = DiskCheck(self.db, checked_folder=None), SyncedFolders(self.db)
         self._roots = {root.id: root for root in list_roots(self.db)}
         self._connected = {root.id for root in self._roots.values() if is_connected(root)}

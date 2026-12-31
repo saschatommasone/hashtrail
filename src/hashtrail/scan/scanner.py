@@ -35,7 +35,7 @@ from hashtrail.remote.connection import (
 )
 from hashtrail.remote.helper import find_gone, folder_is_gone, has_content
 from hashtrail.scan.excludes import own_files, rules_for_root
-from hashtrail.scan.recorder import ProgressCallback, StopCheck, record_snapshot
+from hashtrail.scan.recorder import ProgressCallback, record_snapshot
 from hashtrail.scan.results import FolderIsGone, NoLongerDue, ScanResult
 from hashtrail.scan.schedule import is_due, last_try
 from hashtrail.scan.targets import (
@@ -48,6 +48,7 @@ from hashtrail.scan.targets import (
     resolve_scan_target,
 )
 from hashtrail.scan.walker import walk_folders
+from hashtrail.steps import StopCheck
 
 log = structlog.get_logger(__name__)
 

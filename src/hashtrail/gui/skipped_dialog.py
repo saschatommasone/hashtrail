@@ -1,5 +1,6 @@
 """The dialog about what scans of a root skip, and how much that is (see analysis/skipped.py)."""
 
+from PyQt6.QtGui import QCloseEvent
 from PyQt6.QtWidgets import QDialog, QLabel, QMenu, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.analysis.locations import Location
@@ -7,6 +8,7 @@ from hashtrail.analysis.skipped import SkippedName, SkippedReport, look_at_skipp
 from hashtrail.catalog.roots import require_root
 from hashtrail.gui.desktop import file_manager_name
 from hashtrail.gui.dialogs import error_text, show_place
+from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BusyLine, VerdictLabel, hint_label, primary_button, row_of
@@ -77,11 +79,11 @@ class SkippedDialog(QDialog):
         self._show_message("Looking at the disk…")
         self._start(lambda db, report_progress, should_stop: look_at_skipped(db, require_root(db, name), should_stop))
 
-    def closeEvent(self, event) -> None:
+    def closeEvent(self, event: QCloseEvent) -> None:
         self._search.drop()  # nobody wants to know it anymore, and the disk has better things to do
         super().closeEvent(event)
 
-    def _start(self, work) -> None:
+    def _start(self, work: Work) -> None:
         self._search.start(work, self._show_report, on_failure=lambda error: self._show_message(error_text(error), "bad"))
 
     def _show_message(self, text: str, tone: str = "neutral") -> None:

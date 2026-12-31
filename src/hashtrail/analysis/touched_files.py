@@ -11,7 +11,6 @@ disk, can always be divided by 512. By chance, only one in 512 of the other file
 
 import sqlite3
 import time
-from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +19,7 @@ from hashtrail.catalog.scans import CompleteScan, complete_scans, last_scan_of, 
 from hashtrail.catalog.unreadable import NOT_FOUND
 from hashtrail.scan.hashing import read_and_hash
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import to_nanoseconds
 from hashtrail.units import format_size, plural
 
@@ -38,7 +38,7 @@ def can_be_a_container(size: int) -> bool:
 class TouchedFiles:
     """Finds such files, and reads them once more. One object for each answer, because of the limit."""
 
-    def __init__(self, db: sqlite3.Connection, should_stop: Callable[[], bool] = lambda: False):
+    def __init__(self, db: sqlite3.Connection, should_stop: StopCheck = lambda: False):
         self._db, self._should_stop = db, should_stop
         self._bytes_left = {True: MOST_BYTES, False: MOST_BYTES}  # can it be a container? -> how much of these files may still be read
         self._now = time.time_ns() + 60 * 10**9
@@ -112,7 +112,8 @@ class TouchedFiles:
         return [
             f"{plural(count, 'file')} ({format_size(size)}) of {root_name} {'was' if count == 1 else 'were'} touched after hashtrail had read "
             f"{'it' if count == 1 else 'them'}, although the date is the same, e.g. {example}. Maybe somebody has only opened, renamed or tagged "
-            f"{'it' if count == 1 else 'them'}. But if {'this is the container' if count == 1 else 'these are containers'} of an encrypted disk, the content can be "
+            f"{'it' if count == 1 else 'them'}. But if {'this is the container' if count == 1 else 'these are containers'} of an encrypted "
+            "disk, the content can be "
             f"another one now: some programs keep the old date. To be sure, verify {root_name}, then check again."
             for root_name, (count, size, example) in self.not_read.items()
         ]

@@ -24,6 +24,7 @@ from logging.handlers import WatchedFileHandler
 from pathlib import Path
 
 import structlog
+from structlog.typing import Processor
 
 
 class LogFileHandler(WatchedFileHandler):
@@ -96,7 +97,7 @@ def configure_logging(
         structlog.get_logger(__name__).warning("log_file.not_written", file=str(log_file), reason=log_file_problem)
 
 
-def _formatter(renderer, add_event_details, exceptions_as_text: bool = False) -> logging.Formatter:
+def _formatter(renderer: Processor, add_event_details: Sequence[Processor], exceptions_as_text: bool = False) -> logging.Formatter:
     """A logging formatter that renders structlog events (and plain `logging` records)."""
     final_steps = [structlog.stdlib.ProcessorFormatter.remove_processors_meta]
     if exceptions_as_text:

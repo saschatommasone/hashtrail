@@ -117,12 +117,14 @@ def doubts_about_unknown_files(db: sqlite3.Connection, root_names: Sequence[str]
     if not_read:
         root, first = not_read[0]
         doubts.append(
-            f"{plural(len(not_read), 'file or folder', 'files or folders')} of {_names_of(root for root, _ in not_read)} could not be read, so nobody "
+            f"{plural(len(not_read), 'file or folder', 'files or folders')} of {_names_of(root for root, _ in not_read)} could not be "
+            "read, so nobody "
             f"knows what is in {'it' if len(not_read) == 1 else 'them'}, e.g. {location(root.name, first.path)} ({first.reason})."
         )
     if in_cloud:
         doubts.append(
-            f"{plural(len(in_cloud), 'file')} of {_names_of(root for root, _ in in_cloud)} {'is' if len(in_cloud) == 1 else 'are'} only in the cloud, so "
+            f"{plural(len(in_cloud), 'file')} of {_names_of(root for root, _ in in_cloud)} {'is' if len(in_cloud) == 1 else 'are'} only in "
+            "the cloud, so "
             f"{'it was' if len(in_cloud) == 1 else 'they were'} not read."
         )
     if skipped:
@@ -244,7 +246,9 @@ def _folders_not_scanned_for_long(db: sqlite3.Connection, roots: Iterable[Root])
         if not scans or any(scan.subtree == "" and not is_long_ago(scan.started_at) for scan in scans):
             continue
         folders = db.execute("SELECT id, path FROM folder WHERE root_id = ?", (root.id,))
-        last_scans = {folder_id: scan.started_at for folder_id, path in folders if (scan := last_scan_of(path, scans)) and is_long_ago(scan.started_at)}
+        last_scans = {
+            folder_id: scan.started_at for folder_id, path in folders if (scan := last_scan_of(path, scans)) and is_long_ago(scan.started_at)
+        }
         if last_scans:
             old[root] = (min(last_scans.values()), list(last_scans))
     return old
@@ -294,7 +298,8 @@ def _links_to_documents(db: sqlite3.Connection, root: Root) -> str:
     if not links:
         return ""
     return (
-        f"{plural(len(links), 'file')} of {root.name} {'is only a link to a document that is' if len(links) == 1 else 'are only links to documents that are'} online, e.g. "
+        f"{plural(len(links), 'file')} of {root.name} "
+        f"{'is only a link to a document that is' if len(links) == 1 else 'are only links to documents that are'} online, e.g. "
         f"{links[0].label}. A copy of such a file is no backup of the document. To have one, export it, e.g. as a PDF."
     )
 
@@ -303,10 +308,14 @@ def _discarded_files(db: sqlite3.Connection, root: Root, other_roots: Sequence[s
     """Files without a backup that aren't in the list, because the user has said that nobody needs them."""
     if not discarded_content_ids(db):
         return ""
-    count = len(files_without_copy_in_other_roots(db, root, other_roots, also_discarded=True)) - len(files_without_copy_in_other_roots(db, root, other_roots))
+    listed = len(files_without_copy_in_other_roots(db, root, other_roots))
+    count = len(files_without_copy_in_other_roots(db, root, other_roots, also_discarded=True)) - listed
     if not count:
         return ""
-    return f"{plural(count, 'file')} of {root.name} {'has' if count == 1 else 'have'} no backup, but {'isn’t' if count == 1 else 'aren’t'} listed: you have discarded {'it' if count == 1 else 'them'} on purpose."
+    return (
+        f"{plural(count, 'file')} of {root.name} {'has' if count == 1 else 'have'} no backup, but {'isn’t' if count == 1 else 'aren’t'} "
+        f"listed: you have discarded {'it' if count == 1 else 'them'} on purpose."
+    )
 
 
 def _files_never_read(db: sqlite3.Connection, root: Root) -> str:
@@ -395,7 +404,8 @@ def _contents_only_in_lists(db: sqlite3.Connection, root_names: Sequence[str]) -
         return ""
     names = dict.fromkeys(file.root_name for file in files)
     return (
-        f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only known from imported lists. No scan has found {'it' if len(files) == 1 else 'them'} on a disk, "
+        f"{plural(len(files), 'content')} {'is' if len(files) == 1 else 'are'} only known from imported lists. No scan has found "
+        f"{'it' if len(files) == 1 else 'them'} on a disk, "
         f"so nobody knows whether {'it still exists' if len(files) == 1 else 'they still exist'}, e.g. {files[0].label}. “Files without backup” "
         f"(hashtrail unique) lists what is only in {', '.join(names)}."
     )

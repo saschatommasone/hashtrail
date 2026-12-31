@@ -11,7 +11,6 @@ got lost there, that is another story.
 import json
 import os
 import sqlite3
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from hashtrail.analysis.backup_checks import find_lost_contents
@@ -25,11 +24,14 @@ from hashtrail.catalog.unreadable import list_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import is_within, join, location, split
 from hashtrail.scan.targets import folder_outside, local_path, resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
 
 @dataclass(frozen=True)
 class DiscardPlan:
+    """What a mark "discarded on purpose" would stand for, before it is made."""
+
     what: str  # e.g. "usb:Old/2019", or a hash
     contents: tuple[DiscardedContent, ...]  # what will be marked, sorted by place
     still_there: int = 0  # how many of them are still on a disk, as far as the last scans know
@@ -60,23 +62,35 @@ class DiscardPlan:
         remarks = []
         if self.elsewhere:
             file, other = self.example
-            remark = f"{plural(self.elsewhere, 'content')} also {'exists' if self.elsewhere == 1 else 'exist'} somewhere else, e.g. {file} in {other}."
+            remark = (
+                f"{plural(self.elsewhere, 'content')} also {'exists' if self.elsewhere == 1 else 'exist'} somewhere else, e.g. {file} in "
+                f"{other}."
+            )
             if self.marks_copies:
                 remark += " You won't hear of it if the last copy gets lost."
             else:
-                remark += f" {'It isn’t' if self.elsewhere == 1 else 'They aren’t'} marked, because you may still want {'that copy' if self.elsewhere == 1 else 'these copies'}."
+                remark += (
+                    f" {'It isn’t' if self.elsewhere == 1 else 'They aren’t'} marked, because you may still want "
+                    f"{'that copy' if self.elsewhere == 1 else 'these copies'}."
+                )
             remarks.append(remark)
         if self.still_there:
-            remarks.append(f"{self.still_there:,} of them {'is' if self.still_there == 1 else 'are'} still there. hashtrail deletes nothing, it only doesn't miss them anymore.")
+            remarks.append(
+                f"{self.still_there:,} of them {'is' if self.still_there == 1 else 'are'} still there. hashtrail deletes nothing, it only "
+                "doesn't miss them anymore."
+            )
         if self.already and self.contents:
             remarks.append(f"{plural(self.already, 'content has', 'contents have')} a mark already.")
         if self.unknown:
-            remarks.append(f"{plural(self.unknown, 'file or folder', 'files or folders')} could not be read, so nobody knows what is in there, and it isn't marked.")
+            remarks.append(
+                f"{plural(self.unknown, 'file or folder', 'files or folders')} could not be read, so nobody knows what is in there, and it "
+                "isn't marked."
+            )
         return remarks
 
 
 @about_one_moment
-def plan_discarding(db: sqlite3.Connection, what: str, also_copies: bool = False, should_stop: Callable[[], bool] = lambda: False) -> DiscardPlan:
+def plan_discarding(db: sqlite3.Connection, what: str, also_copies: bool = False, should_stop: StopCheck = lambda: False) -> DiscardPlan:
     """What a mark for `what` would stand for: a file or folder (ROOT:PATH, or its path, also if it is gone), or a SHA-256.
 
     also_copies  also mark contents that exist somewhere else, too. A hash is always marked: it can't be meant for one place only
@@ -107,7 +121,8 @@ def _plan_for_hash(db: sqlite3.Connection, sha256: bytes, name: str) -> DiscardP
         SELECT r.name, f.path, v.name, v.removed_in_scan_id IS NULL AND v.mtime_ns IS NOT NULL
         FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id JOIN root AS r ON r.id = f.root_id
         WHERE v.content_id = ?
-        ORDER BY v.removed_in_scan_id IS NULL DESC, v.mtime_ns IS NOT NULL DESC, v.removed_in_scan_id DESC LIMIT 1  -- a file rather than an entry of a list
+        -- a file rather than an entry of a list
+        ORDER BY v.removed_in_scan_id IS NULL DESC, v.mtime_ns IS NOT NULL DESC, v.removed_in_scan_id DESC LIMIT 1
         """,
         (row["id"] if row else None,),
     ).fetchone()
@@ -178,4 +193,5 @@ def _plan_for_place(db: sqlite3.Connection, root: Root, path: str, also_copies: 
 
 
 def _was_ever_there(db: sqlite3.Connection, inside: str, parameters: dict) -> bool:
-    return db.execute(f"SELECT EXISTS (SELECT 1 FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id WHERE {inside})", parameters).fetchone()[0]
+    query = f"SELECT EXISTS (SELECT 1 FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id WHERE {inside})"
+    return bool(db.execute(query, parameters).fetchone()[0])

@@ -1,5 +1,6 @@
 """Page "Logs": what hashtrail has done, as it is in the log file. It can be searched."""
 
+import sqlite3
 from pathlib import Path
 
 from PyQt6.QtCore import Qt, QTimer
@@ -20,12 +21,14 @@ from PyQt6.QtWidgets import (
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.desktop import file_manager_name, show_in_file_manager
 from hashtrail.gui.dialogs import error_text
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import Choice, PathLabel, RootChoice, hint_label, page_layout, row_of
 from hashtrail.log_search import KINDS, LogEntry, LogQuery, local_time, query_for_unreadable, search_log
 from hashtrail.output import Column
 from hashtrail.settings import log_file_for
+from hashtrail.steps import StopCheck
 from hashtrail.units import plural
 
 MAX_ENTRIES_SHOWN = 2000
@@ -150,7 +153,7 @@ class LogsPage(QWidget):
             self.count_label.setText("Searching…")
             self.file_label.setText(str(log_file))
 
-        def work(db, report_progress, should_stop) -> list[LogEntry]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> list[LogEntry]:  # runs in the background
             try:
                 return search_log(log_file, query, MAX_ENTRIES_SHOWN + 1, should_stop)
             except OSError as error:

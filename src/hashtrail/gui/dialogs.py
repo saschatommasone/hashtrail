@@ -1,6 +1,7 @@
 """Message boxes and dialogs used by several pages."""
 
 import shlex
+import sqlite3
 import sys
 from collections.abc import Callable, Sequence
 from datetime import date
@@ -14,11 +15,13 @@ from hashtrail.catalog.roots import get_root, require_root
 from hashtrail.errors import HashtrailError
 from hashtrail.export import write_manifest_file
 from hashtrail.gui.desktop import file_manager_name, show_in_file_manager
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import PLEASE_WAIT, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import VerdictLabel, hint_label
 from hashtrail.output import Column
 from hashtrail.scan.results import DifferentFolder, FolderIsGone, MassRemovalRefused
+from hashtrail.steps import StopCheck
 from hashtrail.units import plural
 
 
@@ -214,7 +217,7 @@ def export_with_dialog(parent: QWidget, session: Session, root_name: str, after_
         return
     output_path = Path(chosen)
 
-    def work(db, report_progress, should_stop) -> int:  # runs in the background
+    def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> int:  # runs in the background
         return write_manifest_file(db, require_root(db, root_name), output_path, after_scan=after_scan)
 
     session.run_in_background(

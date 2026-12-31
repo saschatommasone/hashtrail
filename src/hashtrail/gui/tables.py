@@ -9,7 +9,7 @@ from collections.abc import Callable, Sequence
 from typing import Any
 
 from PyQt6.QtCore import QModelIndex, QPoint, QPointF, QSignalBlocker, QSize, Qt
-from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QPainter
+from PyQt6.QtGui import QColor, QFont, QFontMetrics, QFontMetricsF, QPaintEvent, QPainter
 from PyQt6.QtWidgets import (
     QAbstractItemView,
     QHeaderView,
@@ -52,7 +52,7 @@ class EmptyText:
     def empty_text(self) -> str:
         return self._empty_text
 
-    def paintEvent(self, event) -> None:
+    def paintEvent(self, event: QPaintEvent) -> None:
         super().paintEvent(event)
         if self._empty_text and self.model().rowCount() == 0:
             painter = QPainter(self.viewport())

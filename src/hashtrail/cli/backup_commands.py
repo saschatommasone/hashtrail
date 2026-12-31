@@ -46,7 +46,8 @@ def covered(
         str,
         typer.Argument(
             metavar="FOLDER",
-            help="A scanned folder: ROOT:PATH (e.g. pool:old/2015) or a normal path. Or any other folder, e.g. a memory card: its files are read then.",
+            help="A scanned folder: ROOT:PATH (e.g. pool:old/2015) or a normal path. "
+            "Or any other folder, e.g. a memory card: its files are read then.",
         ),
     ],
     copies_in: Annotated[
@@ -377,7 +378,10 @@ def rebuild(
             print_rows(rows[: rows_to_show(ctx, limit, output_format)], columns, output_format)
             if is_table:
                 best = fullest(states)
-                say(f"To see what can be brought back, e.g. from scan {best.scan_id}: hashtrail rebuild {shlex.quote(folder_text)} OTHER_FOLDER --at {best.scan_id}")
+                say(
+                    f"To see what can be brought back, e.g. from scan {best.scan_id}: hashtrail rebuild {shlex.quote(folder_text)} "
+                    f"OTHER_FOLDER --at {best.scan_id}"
+                )
             return
         after_scan = resolve_scan_reference(db, root.id, at) if at else None
         plan = plan_rebuilding(db, root, folder, folder_for_copies(db, target), after_scan)

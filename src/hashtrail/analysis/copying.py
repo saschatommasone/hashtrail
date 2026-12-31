@@ -13,7 +13,7 @@ them, and says where in another folder they could go. hashtrail doesn't copy the
 import os
 import shutil
 import sqlite3
-from collections.abc import Callable, Collection, Iterator, Sequence
+from collections.abc import Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -33,6 +33,7 @@ from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import local_path, path_as_on_disk, path_in_root, resolve_location, root_containing
 from hashtrail.shell_scripts import fits_into_script, for_comment
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
 BLOCK_SIZE = 1024 * 1024
@@ -100,7 +101,10 @@ class CopyPlan:
         if self.there_count:
             return f"Nothing more has to be copied from {folder}. But the copies only count when {self.target_root or self.target} was scanned."
         if self.discarded_count:
-            return f"Nothing has to be copied from {folder}: what exists nowhere else, you have discarded on purpose ({plural(self.discarded_count, 'file')})."
+            return (
+                f"Nothing has to be copied from {folder}: what exists nowhere else, you have discarded on purpose "
+                f"({plural(self.discarded_count, 'file')})."
+            )
         return f"Nothing has to be copied from {folder}{'' if self.is_certain else ', if the copies are still there'}."
 
 
@@ -111,14 +115,15 @@ def plan_copying(
     folder: str,
     target: Path,
     copy_roots: Sequence[str] = (),
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
     outside: OutsideFolder | None = None,
     without_roots: Collection[str] = (),
 ) -> CopyPlan:
     """Find the files in `folder` (or below it) that exist nowhere else, and a place for each of them in `target`.
 
     `copy_roots` are the only roots whose copies count, as for `check_coverage`. If `should_stop` returns True,
-    ScanCancelled is raised. Copies in `without_roots` don't count. `outside`: the folder isn't in the catalog, and this is what is in it. Then `root` is `outside.root`.
+    ScanCancelled is raised. Copies in `without_roots` don't count. `outside`: the folder isn't in the catalog, and this is
+    what is in it. Then `root` is `outside.root`.
     """
     place = outside.place() if outside else Location(root.name, root.path, folder)
     refuse_what_cannot_be_looked_at(place, root)
@@ -194,7 +199,10 @@ def plan_copying(
         remarks.insert(0, f"The catalog of hashtrail, its log and its backups are in {place.label}, too. They aren't in this list.")
     if report.discarded and files:
         count = len(report.discarded)
-        remarks.append(f"{plural(count, 'file')} that you have discarded on purpose {'isn’t' if count == 1 else 'aren’t'} in the list, e.g. {report.discarded[0].location.label}.")
+        remarks.append(
+            f"{plural(count, 'file')} that you have discarded on purpose {'isn’t' if count == 1 else 'aren’t'} in the list, e.g. "
+            f"{report.discarded[0].location.label}."
+        )
     remarks = [*report.only_because_named, *remarks]
     files.sort(key=lambda file: file.file.path)
     plan = CopyPlan(
@@ -273,7 +281,7 @@ def name_with(addition: str, name: str) -> str:
 class FreeNames:
     """Finds places for copies, so that nothing else is in the way, and no two copies get the same name."""
 
-    def __init__(self, target: Path, root_name: str, original: Path, should_stop: Callable[[], bool]):
+    def __init__(self, target: Path, root_name: str, original: Path, should_stop: StopCheck):
         """`original` is the folder that the copies are made of."""
         self._original, self._should_stop = original, should_stop
         self._origin = for_comment(root_name).replace("/", "-")[:LONGEST_ORIGIN]  # a root can be called "old/usb", but no file

@@ -3,20 +3,24 @@
 It does the same as the command `hashtrail cleanup`. Nothing is deleted here: see cleanup_script.py.
 """
 
+import sqlite3
 from collections.abc import Sequence
 
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtWidgets import QCheckBox, QFileDialog, QLabel, QLineEdit, QMenu, QPushButton, QWidget
 
 from hashtrail.analysis.cleanup import CleanupPlan, SuperfluousFile, plan_cleanup
 from hashtrail.cleanup_script import save_script
 from hashtrail.gui.desktop import file_manager_name
 from hashtrail.gui.dialogs import error_text, save_script_with_dialog, show_on_disk
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BusyLine, Choice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.scan.targets import resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
 SIZE_CHOICES = [
@@ -113,7 +117,7 @@ class CleanupPage(QWidget):
             return
         options = {"also_inside": self.also_inside.isChecked(), "min_size": self.min_size.value()}
 
-        def work(db, report_progress, should_stop) -> CleanupPlan:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> CleanupPlan:  # runs in the background
             root, folder = resolve_location(db, folder_text)
             keep = [resolve_location(db, keep_text)] if keep_text.strip() else []
             return plan_cleanup(db, root, folder, keep, **options, should_stop=should_stop)
@@ -189,9 +193,9 @@ class CleanupPage(QWidget):
 
     # Folders dropped here are cleaned up. Anything else is left to the window (see MainWindow.receive).
 
-    def dragEnterEvent(self, event) -> None:
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if any(path.is_dir() for path in dropped_paths(event)):
             event.acceptProposedAction()
 
-    def dropEvent(self, event) -> None:
+    def dropEvent(self, event: QDropEvent) -> None:
         self.look_up(str(next(path for path in dropped_paths(event) if path.is_dir())), self.keep.text())

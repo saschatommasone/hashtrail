@@ -10,7 +10,7 @@ import os
 import signal
 import sqlite3
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from functools import partial
@@ -31,6 +31,7 @@ from hashtrail.scan.results import NoLongerDue, ScanCancelled
 from hashtrail.scan.scanner import roots_to_scan_again, scan_address
 from hashtrail.scan.schedule import is_due
 from hashtrail.settings import background_status_file_for
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_day, format_local, to_utc_text, utc_now
 from hashtrail.watchdog import Watchdog
 
@@ -53,7 +54,7 @@ class BackgroundStatus:
     readable: list[str] = field(default_factory=list)  # roots whose folder could be read
 
 
-def scan_what_is_due(db: sqlite3.Connection, should_stop: Callable[[], bool]) -> None:
+def scan_what_is_due(db: sqlite3.Connection, should_stop: StopCheck) -> None:
     """One run: look at the folders, scan those that are due, and remember how it went."""
     catalog = catalog_file(db)
     last_status = read_status(catalog) or BackgroundStatus(looked_at="")
@@ -122,7 +123,7 @@ def _give_up(catalog: Path, root: Root, status: BackgroundStatus) -> None:
         os._exit(1)
 
 
-def stop_on_request() -> Callable[[], bool]:
+def stop_on_request() -> StopCheck:
     """A check for `should_stop`: True as soon as the system asks this program to end, e.g. at a shutdown."""
     stop_requested = threading.Event()
     signal.signal(signal.SIGTERM, lambda signal_number, frame: stop_requested.set())
@@ -176,7 +177,8 @@ def describe_automatic_scans(db: sqlite3.Connection, catalog: Path) -> tuple[str
         last_sign = max(filter(None, moments), default=None)
         if last_sign and datetime.now(timezone.utc) - last_sign > SILENT_FOR_TOO_LONG:
             problems.append(
-                f"macOS hasn't looked since {format_day(to_utc_text(last_sign))}. If this Mac was on in the meantime, the background job doesn't work: maybe hashtrail was "
+                f"macOS hasn't looked since {format_day(to_utc_text(last_sign))}. If this Mac was on in the meantime, the background job "
+                "doesn't work: maybe hashtrail was "
                 "moved, or the job is switched off in System Settings > General > Login Items. Switch it off here and on again."
             )
         if status is not None:

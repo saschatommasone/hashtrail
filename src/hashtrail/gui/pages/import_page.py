@@ -1,18 +1,21 @@
 """Page "Import": bring in lists of hashes (sha256sum manifests), e.g. made by an earlier tool."""
 
+import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
 import structlog
+from PyQt6.QtGui import QDragEnterEvent, QDropEvent
 from PyQt6.QtWidgets import QFileDialog, QFormLayout, QFrame, QLabel, QLineEdit, QListWidget, QPushButton, QVBoxLayout, QWidget
 
 from hashtrail.catalog.roots import get_root, list_roots
 from hashtrail.gui.dialogs import confirm_mass_removal, error_text
-from hashtrail.gui.jobs import BackgroundJob
+from hashtrail.gui.jobs import BackgroundJob, ReportProgress
 from hashtrail.gui.session import PLEASE_WAIT, Session
 from hashtrail.gui.widgets import Choice, TaskCard, dropped_paths, hint_label, page_layout, primary_button, row_of
 from hashtrail.importing.manifest import import_manifests
 from hashtrail.scan.results import MassRemovalRefused, ScanCancelled, ScanResult
+from hashtrail.steps import StopCheck
 from hashtrail.units import plural
 
 log = structlog.get_logger(__name__)
@@ -120,11 +123,11 @@ class ImportPage(QWidget):
 
     # Files dropped here are lists to import. Folders are left to the window, which scans them.
 
-    def dragEnterEvent(self, event) -> None:
+    def dragEnterEvent(self, event: QDragEnterEvent) -> None:
         if any(path.is_file() for path in dropped_paths(event)):
             event.acceptProposedAction()
 
-    def dropEvent(self, event) -> None:
+    def dropEvent(self, event: QDropEvent) -> None:
         self.add_files([str(path) for path in dropped_paths(event) if path.is_file()])
 
     def _chosen_files(self) -> list[Path]:
@@ -163,7 +166,7 @@ class ImportPage(QWidget):
     def start_import(self, allow_mass_removal: bool = False) -> None:
         paths, root_name, prefix = self._chosen_files(), self._root_name(), self._prefix()
 
-        def work(db, report_progress, should_stop) -> list[ScanResult]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> list[ScanResult]:  # runs in the background
             return import_manifests(
                 db,
                 root_name,

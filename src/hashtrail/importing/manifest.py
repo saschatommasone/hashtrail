@@ -30,7 +30,7 @@ import posixpath
 import re
 import sqlite3
 from collections import defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -45,8 +45,9 @@ from hashtrail.paths import catalog_name, split, without_surrogates
 from hashtrail.scan.excludes import ExcludeRules, rules_for_root
 from hashtrail.scan.hashing import EMPTY_FILE_SHA256
 from hashtrail.scan.listing import FolderListing, ObservedFile
-from hashtrail.scan.recorder import ProgressCallback, StopCheck, record_snapshot
+from hashtrail.scan.recorder import ProgressCallback, record_snapshot
 from hashtrail.scan.results import ScanResult
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local, to_utc_text
 from hashtrail.units import plural
 
@@ -232,7 +233,7 @@ def import_manifests(
 # --- helpers -------------------------------------------------------------------------------
 
 
-def _numbered_lines(path: Path):
+def _numbered_lines(path: Path) -> Iterator[tuple[int, str]]:
     """(line number, line without line ending) for every line of a text file."""
     # surrogateescape keeps paths that aren't valid UTF-8 instead of failing on them.
     with open(path, encoding="utf-8", errors="surrogateescape", newline="\n") as stream:

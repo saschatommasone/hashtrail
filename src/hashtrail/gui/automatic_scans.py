@@ -10,9 +10,11 @@ from hashtrail.catalog.discards import state_of_discards
 from hashtrail.catalog.lock import is_locked
 from hashtrail.catalog.roots import Root
 from hashtrail.errors import HashtrailError
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.scan_runner import ScanRequest, ScanRunner
 from hashtrail.gui.session import Session
 from hashtrail.scan.scanner import roots_to_scan_again
+from hashtrail.steps import StopCheck
 
 LOOK_EVERY_MS = 60_000
 FIRST_LOOK_AFTER_MS = 5_000  # first let the window open, or let the user finish changing schedules
@@ -72,7 +74,8 @@ class AutomaticScans(QObject):
         self._is_looking = True
         catalog = self._session.catalog_path
 
-        def work(db, report_progress, should_stop) -> tuple[list[Root], tuple]:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> tuple[list[Root], tuple]:
+            # Runs in the background.
             return roots_to_scan_again(db, only_due=True).connected, _state_of(db)
 
         def finish(result: tuple[list[Root], tuple] | None) -> None:

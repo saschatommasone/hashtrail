@@ -11,7 +11,7 @@ hashtrail doesn't repair anything. It writes a script (see repair_script.py), wh
 import os
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,6 +28,7 @@ from hashtrail.catalog.unreadable import SAME_NAME_REASON, is_only_in_cloud, kno
 from hashtrail.paths import join, location
 from hashtrail.scan.results import ScanCancelled, SilentChange
 from hashtrail.shell_scripts import fits_into_script
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_day
 from hashtrail.units import format_size, plural
 
@@ -61,6 +62,8 @@ class DamagedFile:
 
 @dataclass(frozen=True)
 class DamageReport:
+    """Which files are damaged, and how much is known about the others."""
+
     files: tuple[DamagedFile, ...]  # sorted by their places
     verified: tuple[tuple[str, str | None], ...] = ()  # (root, when all of its files were last read again)
     # What the last scans couldn't read, with the reason. A disk that fails mostly begins with that. Without what is only in the cloud.
@@ -87,7 +90,8 @@ class DamageReport:
         if self.not_readable:
             place, reason = self.not_readable[0]
             remarks.append(
-                f"{plural(len(self.not_readable), 'file or folder', 'files or folders')} could not be read by the last scan, so what is in there is unknown, "
+                f"{plural(len(self.not_readable), 'file or folder', 'files or folders')} could not be read by the last scan, so what is in "
+                "there is unknown, "
                 f"e.g. {place} ({reason})."
             )
         if self.skipped:
@@ -117,12 +121,15 @@ class DamageReport:
         if not possible:
             return f"{text} No intact copy can be reached right now."
         size = format_size(sum(file.size or 0 for file in self.repairable))
-        return f"{text} {'It' if count == 1 else 'All of them' if possible == count else f'{possible:,} of them'} can be replaced by an intact copy ({size})."
+        return (
+            f"{text} {'It' if count == 1 else 'All of them' if possible == count else f'{possible:,} of them'} can be replaced by an "
+            f"intact copy ({size})."
+        )
 
 
 @about_one_moment
 def find_damaged_files(
-    db: sqlite3.Connection, root_names: Sequence[str] = (), should_stop: Callable[[], bool] = lambda: False
+    db: sqlite3.Connection, root_names: Sequence[str] = (), should_stop: StopCheck = lambda: False
 ) -> DamageReport:
     """The files that are damaged according to the last verify, in these roots (all if empty). The disks are looked at right now."""
     roots = {root.id: root for root in list_roots(db) if not root_names or root.name in root_names}
@@ -134,7 +141,10 @@ def find_damaged_files(
         row = db.execute(
             """
             SELECT v.id, f.path AS folder, v.name, v.mtime_ns, v.inode, c.size, c.sha256, s.started_at
-            FROM file_version AS v JOIN scan AS s ON s.id = v.added_in_scan_id JOIN folder AS f ON f.id = v.folder_id JOIN content AS c ON c.id = v.content_id
+            FROM file_version AS v
+            JOIN scan AS s ON s.id = v.added_in_scan_id
+            JOIN folder AS f ON f.id = v.folder_id
+            JOIN content AS c ON c.id = v.content_id
             WHERE v.id = ?
             """,
             (version_id,),
@@ -180,7 +190,7 @@ def damage_found_since(db: sqlite3.Connection, scan_id: int) -> dict[str, list[S
 class _RepairFinder:
     """Looks for an intact copy that is there right now, and for a new name for the damaged file."""
 
-    def __init__(self, db: sqlite3.Connection, connected: set[int], should_stop: Callable[[], bool]):
+    def __init__(self, db: sqlite3.Connection, connected: set[int], should_stop: StopCheck):
         self._db, self._connected, self._should_stop = db, connected, should_stop
         self._disk = DiskCheck(db, checked_folder=None)
         self._taken: set[Path] = set()

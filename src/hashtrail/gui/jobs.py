@@ -23,11 +23,12 @@ from PyQt6.QtCore import QThread, pyqtSignal
 
 from hashtrail.catalog.database import open_catalog
 from hashtrail.errors import HashtrailError
-from hashtrail.steps import listening
+from hashtrail.steps import StopCheck, listening
 
 log = structlog.get_logger(__name__)
 
-Work = Callable[[sqlite3.Connection, Callable[[Any], None], Callable[[], bool]], Any]
+ReportProgress = Callable[[Any], None]
+Work = Callable[[sqlite3.Connection, ReportProgress, StopCheck], Any]
 
 
 class BackgroundJob(QThread):

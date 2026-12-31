@@ -9,9 +9,10 @@ import json
 import os
 import sqlite3
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from hashtrail.analysis.asked_ahead import AskedAhead
 from hashtrail.analysis.cleanup import refuse_what_cannot_be_looked_at
@@ -25,11 +26,10 @@ from hashtrail.scan.listing import NO_REAL_FILES
 from hashtrail.scan.results import ScanCancelled, count_skipped
 from hashtrail.scan.targets import path_as_on_disk
 from hashtrail.scan.walker import walk_folders
-from hashtrail.steps import tell
+from hashtrail.steps import StopCheck, tell
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
 
-StopCheck = Callable[[], bool]
 
 # They have every file many times, once for each day or hour. To count that would take forever, and say nothing.
 SNAPSHOTS = ("@Recently-Snapshot", "#snapshot", ".zfs")
@@ -49,6 +49,8 @@ class SkippedName:
 
 @dataclass(frozen=True)
 class SkippedReport:
+    """What scans of a folder leave out, and what else they know there."""
+
     label: str  # the root, or the folder in it that was scanned
     names: tuple[SkippedName, ...]  # the most first
     known_files: int  # how many files the catalog has there
@@ -77,7 +79,10 @@ class SkippedReport:
         if not self.was_looked_at:
             return f"The last scan of {self.label} has skipped {' and '.join(parts)} on purpose."
         size = format_size(sum(name.bytes or 0 for name in self.names))
-        return f"In {self.label}, {plural(self.files_altogether, 'file')} ({size}) {'is' if self.files_altogether == 1 else 'are'} skipped on purpose."
+        return (
+            f"In {self.label}, {plural(self.files_altogether, 'file')} ({size}) {'is' if self.files_altogether == 1 else 'are'} skipped on "
+            "purpose."
+        )
 
     @property
     def remarks(self) -> list[str]:
@@ -87,13 +92,20 @@ class SkippedReport:
         if self.was_looked_at:
             total = self.known_files + self.files_altogether
             remarks.append(
-                f"The catalog has {plural(self.known_files, 'file')} of {self.label}. Together, that makes {total:,}: about as many as should be there. "
+                f"The catalog has {plural(self.known_files, 'file')} of {self.label}. Together, that makes {total:,}: about as many as "
+                "should be there. "
                 "If a NAS counts far more, there may be files that it doesn't show to this computer."
             )
         else:
-            remarks.append(f"That was {format_local(self.scanned_at)}. Scans don't look into skipped folders, so nobody knows how many files are in there.")
+            remarks.append(
+                f"That was {format_local(self.scanned_at)}. Scans don't look into skipped folders, so nobody knows how many files are in "
+                "there."
+            )
         if self.unreadable:
-            remarks.append(f"{plural(self.unreadable, 'file or folder', 'files or folders')} could not be read by the last scan. That was not on purpose: see “Files that could not be read…” (hashtrail roots --unreadable).")
+            remarks.append(
+                f"{plural(self.unreadable, 'file or folder', 'files or folders')} could not be read by the last scan. That was not on "
+                "purpose: see “Files that could not be read…” (hashtrail roots --unreadable)."
+            )
         if self.cannot_be_opened:
             remarks.append(f"{plural(self.cannot_be_opened, 'skipped folder')} can't be opened, so there may be more files in there.")
         snapshots = [name.name for name in self.names if name.name in SNAPSHOTS and name.folders]
@@ -106,7 +118,12 @@ class SkippedReport:
 def skipped_by_last_scan(db: sqlite3.Connection, root: Root) -> SkippedReport:
     """What the last scan of the whole root has skipped. If there was none, the last one of a part of it."""
     row = db.execute(
-        "SELECT subtree, started_at, stats FROM scan WHERE root_id = ? AND status = ? AND kind != 'import' ORDER BY subtree != '', id DESC LIMIT 1", (root.id, COMPLETE)
+        """
+        SELECT subtree, started_at, stats FROM scan
+        WHERE root_id = ? AND status = ? AND kind != 'import'
+        ORDER BY subtree != '', id DESC LIMIT 1
+        """,
+        (root.id, COMPLETE),
     ).fetchone()
     subtree, scanned_at, stats = (row["subtree"], row["started_at"], json.loads(row["stats"] or "{}")) if row else ("", "", {})
     names = [SkippedName(name, folders, files) for name, (folders, files) in stats.get("skipped", {}).items()]
@@ -143,10 +160,12 @@ def look_at_skipped(db: sqlite3.Connection, root: Root, should_stop: StopCheck =
     return _report(db, root, "", list(names.values()), scanned_at=None, cannot_be_opened=cannot_be_opened)
 
 
-def _report(db: sqlite3.Connection, root: Root, subtree: str, names: list[SkippedName], **details) -> SkippedReport:
+def _report(db: sqlite3.Connection, root: Root, subtree: str, names: list[SkippedName], **details: Any) -> SkippedReport:
+    """What was skipped, together with what the catalog knows about the same folder. `details`: the other fields of the report."""
     in_part = "(:folder = '' OR f.path = :folder OR substr(f.path, 1, length(:folder) + 1) = :folder || '/')"
     known = db.execute(
-        f"SELECT COUNT(*) FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id WHERE f.root_id = :root_id AND v.removed_in_scan_id IS NULL AND {in_part}",
+        "SELECT COUNT(*) FROM file_version AS v JOIN folder AS f ON f.id = v.folder_id WHERE f.root_id = :root_id AND "
+        f"v.removed_in_scan_id IS NULL AND {in_part}",
         {"root_id": root.id, "folder": subtree},
     ).fetchone()[0]
     unreadable = db.execute("SELECT COUNT(*) FROM unreadable WHERE root_id = ?", (root.id,)).fetchone()[0]
@@ -155,7 +174,10 @@ def _report(db: sqlite3.Connection, root: Root, subtree: str, names: list[Skippe
 
 
 def _look_into(folders: list[tuple[SkippedName, str]], should_stop: StopCheck) -> Iterator[tuple[SkippedName, tuple[int, int, int]]]:
-    """How many files are in each of these folders, their size, and how many folders can't be opened. Several folders at the same time, because of slow disks."""
+    """How many files are in each of these folders, their size, and how many folders can't be opened.
+
+    Several folders at the same time, because of slow disks.
+    """
     ahead, is_over = AskedAhead(should_stop), threading.Event()
 
     def count(folder: str) -> tuple[int, int, int]:

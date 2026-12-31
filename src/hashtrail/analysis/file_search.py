@@ -11,7 +11,7 @@ import json
 import re
 import sqlite3
 from collections import defaultdict
-from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from fnmatch import translate
@@ -23,6 +23,7 @@ from hashtrail.catalog.roots import Root, is_connected, is_gone, list_roots
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import comparable, join
 from hashtrail.scan.results import ScanCancelled
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import from_nanoseconds, to_nanoseconds
 from hashtrail.units import format_size, plural
 
@@ -91,7 +92,7 @@ class SearchResult:
 
 @about_one_moment
 def find_files(
-    db: sqlite3.Connection, query: FileQuery, limit: int | None = 1000, should_stop: Callable[[], bool] = lambda: False
+    db: sqlite3.Connection, query: FileQuery, limit: int | None = 1000, should_stop: StopCheck = lambda: False
 ) -> SearchResult:
     """Files that match the query. First those with all words in their own name, and among them the newest first.
 
@@ -113,9 +114,13 @@ def find_files(
 
     best = heapq.nsmallest(limit, counted_matches()) if limit is not None else sorted(counted_matches())
     ids = json.dumps([match[4] for match in best])
-    hashes = dict(
-        db.execute("SELECT v.id, c.sha256 FROM json_each(?) AS it JOIN file_version AS v ON v.id = it.value JOIN content AS c ON c.id = v.content_id", (ids,))
-    )
+    with_hashes = """
+        SELECT v.id, c.sha256
+        FROM json_each(?) AS it
+        JOIN file_version AS v ON v.id = it.value
+        JOIN content AS c ON c.id = v.content_id
+    """
+    hashes = dict(db.execute(with_hashes, (ids,)))
     files = [
         FoundFile(
             Location(roots[root_id].name, roots[root_id].path, path, only_in_manifest=changed_ns is None),
@@ -155,7 +160,7 @@ def _matches(
     query: FileQuery,
     contents: Mapping[str, Collection[int]],
     root_ids: Collection[int],
-    should_stop: Callable[[], bool],
+    should_stop: StopCheck,
 ) -> Iterator[tuple]:
     """Every match, as (is it only the folder that matches?, -time, path, root id, version id, size, time, gone since).
 

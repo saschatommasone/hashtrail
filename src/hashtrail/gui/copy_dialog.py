@@ -1,5 +1,6 @@
 """The dialog about what has to be copied before a folder can go (see analysis/copying.py), and saving a script for that."""
 
+import sqlite3
 from collections.abc import Collection
 
 from PyQt6.QtWidgets import QDialog, QFileDialog, QMenu, QPushButton, QVBoxLayout, QWidget
@@ -8,11 +9,13 @@ from hashtrail.analysis.copying import CopyPlan, FileToCopy, folder_for_copies, 
 from hashtrail.analysis.outside import read_outside_folder
 from hashtrail.copy_script import save_script, what_next
 from hashtrail.gui.dialogs import add_place_actions, error_text, save_script_with_dialog
+from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import STOPPED, BusyLine, PathLabel, VerdictLabel, hint_label, primary_button, row_of
 from hashtrail.output import Column
 from hashtrail.scan.targets import folder_outside, resolve_location
+from hashtrail.steps import StopCheck
 from hashtrail.units import format_size, plural
 
 MAX_ROWS = 2000  # more files than this are in the script, but not in the list
@@ -103,7 +106,7 @@ class CopyDialog(QDialog):
             self._show_message(NO_TARGET)
             return
 
-        def work(db, report_progress, should_stop) -> CopyPlan:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> CopyPlan:  # runs in the background
             path = folder_outside(db, folder_text)
             if path is not None:
                 outside = read_outside_folder(db, path, known, should_stop=should_stop, copy_roots=copy_roots)

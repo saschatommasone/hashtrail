@@ -19,7 +19,7 @@ from hashtrail.catalog.unreadable import UnreadablePath, describe_unreadable
 from hashtrail.errors import HashtrailError
 from hashtrail.gui.desktop import is_somebody_looking
 from hashtrail.gui.dialogs import confirm_mass_removal, error_text
-from hashtrail.gui.jobs import BackgroundJob
+from hashtrail.gui.jobs import BackgroundJob, ReportProgress
 from hashtrail.gui.root_dialogs import show_silent_changes, show_unreadable_files
 from hashtrail.gui.session import Session
 from hashtrail.gui.widgets import TaskCard
@@ -43,6 +43,7 @@ from hashtrail.scan.results import (
 )
 from hashtrail.scan.scanner import scan_address
 from hashtrail.scan.targets import FolderNotFound
+from hashtrail.steps import StopCheck
 from hashtrail.units import plural
 
 log = structlog.get_logger(__name__)
@@ -132,7 +133,7 @@ class ScanRunner(QObject):
             self._show(report)
 
     def _start(self, request: ScanRequest) -> None:
-        def work(db, report_progress, should_stop) -> ScanResult:  # runs in the background
+        def work(db: sqlite3.Connection, report_progress: ReportProgress, should_stop: StopCheck) -> ScanResult:  # runs in the background
             with keep_awake(only_if_plugged_in=request.is_automatic):
                 with time_limit(request.stop_after, should_stop, request.verify) as should_stop:
                     return scan_address(
@@ -302,8 +303,10 @@ def _lines(report: _Report) -> list[str]:
         if result.unreadable:
             lines.append(f"{name}{describe_unreadable(result.unreadable)}")
         lines += [f"{name}{note}" for note in result.notes]
-    if report.was_cancelled:
-        lines.append(f"Not all files were verified. {how_it_goes_on(verify=True)}" if report.was_verify else "Everything read so far is kept; the next scan continues from there.")
+    if report.was_cancelled and report.was_verify:
+        lines.append(f"Not all files were verified. {how_it_goes_on(verify=True)}")
+    elif report.was_cancelled:
+        lines.append("Everything read so far is kept; the next scan continues from there.")
     for request, error in report.refused:
         what_to_do = " To decide what to do, select it and choose “Scan again”." if request.is_automatic else ""
         lines.append(f"{request.label}: {_reason(error)}, so nothing was changed in the catalog.{what_to_do}")

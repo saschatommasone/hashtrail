@@ -10,7 +10,7 @@ hashtrail copies nothing. It writes a script (see rebuild_script.py). That check
 import shutil
 import sqlite3
 from collections import Counter, defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -27,6 +27,7 @@ from hashtrail.paths import join, path_inside
 from hashtrail.scan.results import ScanCancelled
 from hashtrail.scan.targets import path_as_on_disk, root_containing
 from hashtrail.shell_scripts import fits_into_script
+from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_local
 from hashtrail.units import format_size, plural
 
@@ -65,6 +66,8 @@ class MissingFile:
 
 @dataclass(frozen=True)
 class RebuildPlan:
+    """Which files a folder gets back, where from, and which ones it doesn't."""
+
     folder: Location
     state: FolderState
     target: Path
@@ -114,7 +117,8 @@ def folder_states(db: sqlite3.Connection, root: Root, folder: str) -> list[Folde
                 files[scan_id] += sign
                 size[scan_id] += sign * (row["size"] or 0)
     if not files:
-        raise HashtrailError(f"The catalog has never seen files in {Location(root.name, root.path, folder).label}. Is it spelled right, and a folder?")
+        place = Location(root.name, root.path, folder)
+        raise HashtrailError(f"The catalog has never seen files in {place.label}. Is it spelled right, and a folder?")
     started = dict(db.execute("SELECT id, started_at FROM scan WHERE root_id = ?", (root.id,)))
     states, file_count, byte_count = [], 0, 0
     for scan_id in sorted(files):
@@ -144,7 +148,7 @@ def plan_rebuilding(
     folder: str,
     target: Path,
     after_scan: int | None = None,
-    should_stop: Callable[[], bool] = lambda: False,
+    should_stop: StopCheck = lambda: False,
 ) -> RebuildPlan:
     """Find a copy of each file that was in `folder` after a scan (by default: when it had the most files), and its place in `target`."""
     place = Location(root.name, root.path, folder)
@@ -203,7 +207,8 @@ def plan_rebuilding(
         remarks.append(f"{plural(there_count, 'file is', 'files are')} in {target} already.")
     if renamed:
         remarks.append(f"{plural(renamed, 'file gets', 'files get')} another name or folder, because there is something else in {target}.")
-    plan = RebuildPlan(place, state, target, target_root.name if target_root else "", tuple(files), there_count, tuple(missing), tuple(remarks), empty_count)
+    target_name = target_root.name if target_root else ""
+    plan = RebuildPlan(place, state, target, target_name, tuple(files), there_count, tuple(missing), tuple(remarks), empty_count)
     free = shutil.disk_usage(target).free
     if free < plan.total_bytes:
         raise HashtrailError(f"There isn't enough space in {target}: {format_size(plan.total_bytes)} are needed, and {format_size(free)} are free.")
@@ -213,7 +218,7 @@ def plan_rebuilding(
 class _Sources:
     """Where contents are right now. Each place is looked at on the disk, if it is connected."""
 
-    def __init__(self, db: sqlite3.Connection, content_ids: set[int], should_stop: Callable[[], bool]):
+    def __init__(self, db: sqlite3.Connection, content_ids: set[int], should_stop: StopCheck):
         self._disk, self._should_stop = DiskCheck(db, checked_folder=None), should_stop
         self._places = PlacesNow(db)
         self._copies: dict[int, list[Copy]] = defaultdict(list)
@@ -250,12 +255,15 @@ class _Sources:
         return None
 
     def why_not(self, content_id: int) -> str:
+        """Why there is no copy that can be used."""
         states = self._states[content_id]
-        for state, reason in ((LAST_SEEN, "there is a copy in {}, which can't be looked at right now"), (IN_MANIFEST, "only an imported list knows a copy, in {}")):
-            roots = sorted({root for found, root in states if found == state})
-            if roots:
-                return reason.format(", ".join(roots))
-        return "it exists nowhere anymore" if not states else "its copies can't be used: " + ", ".join(sorted({f"{state} ({root})" for state, root in states}))
+        if not states:
+            return "it exists nowhere anymore"
+        if roots := sorted({root for state, root in states if state == LAST_SEEN}):
+            return f"there is a copy in {', '.join(roots)}, which can't be looked at right now"
+        if roots := sorted({root for state, root in states if state == IN_MANIFEST}):
+            return f"only an imported list knows a copy, in {', '.join(roots)}"
+        return "its copies can't be used: " + ", ".join(sorted({f"{state} ({root})" for state, root in states}))
 
     def advice(self, content_ids: Sequence[int]) -> list[str]:
         """Which disks to connect, and what is gone for good."""
