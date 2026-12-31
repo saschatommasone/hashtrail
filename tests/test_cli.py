@@ -251,12 +251,14 @@ def test_programs_get_everything(lists_of_230, tmp_path):
         "diff": ["diff", "usb"],
         "damaged": ["damaged"],
         "discard": ["discard", "--show", "1"],
+        "skipped": ["skipped", "nas", "--places"],
     }
 
     def rows(command: str, *options) -> int:
         return len(json.loads(run_cli(catalog, *commands[command], "-f", "json", *options).stdout))
 
-    for command in list(commands)[:-2]:
+    write_files(tmp_path / "nas", {f"{number}/.DS_Store": "x" for number in range(230)})
+    for command in [command for command in commands if command not in ("damaged", "discard")]:
         assert rows(command) >= 230 and rows(command, "--limit", "3") in (3, 6), command  # `dupes` has two rows for each content
         assert rows(command, "--limit", "0") == rows(command)
     assert rows("dupes", "--by-folder") == 2 and rows("dupes", "--by-folder", "--limit", "1") == 1

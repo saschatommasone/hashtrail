@@ -75,3 +75,17 @@ What a NAS keeps for itself is skipped, on a network disk as well as over SSH: o
 `@Recently-Snapshot` and the thumbnails in `.@__thumb`, on a Synology `#recycle`, `#snapshot` and `@eaDir`. hashtrail doesn't even look into these
 folders. `.DS_Store`, `._*`, `Thumbs.db`, `desktop.ini` and similar files are skipped, too. You can switch all of that off. Add your own patterns with
 `--exclude`, or later with `hashtrail excludes`. Every root remembers its patterns. See [`scan/excludes.py`](../src/hashtrail/scan/excludes.py).
+
+### Does my NAS count more files than hashtrail?
+
+That is mostly because of these names: a NAS can have several thumbnails for each photo. You don't have to take that on trust:
+
+- **After each scan,** hashtrail says how many folders and files it has skipped, e.g. "Skipped on purpose: 1,204 folders and 3,310 files (`.@__thumb`, `._*`, `.DS_Store`)".
+- **How many files are in the skipped folders?** Scans don't look into them, because that would take long. If you want to know, right-click the root, "What was skipped…", and click "Look at the disk" (or
+  `hashtrail skipped nas --look`). Then you see for each name how many files that are, how big they are, and where. Together with the files in the catalog, that is what your NAS should count, too.
+- **Symbolic links** and special files such as sockets are listed there as well. They are no files of their own, so they don't count.
+- **Snapshots** are not counted: they have every file many times.
+- What could not be read was not skipped on purpose. See "Files that could not be read…" (or `hashtrail roots --unreadable`).
+
+If your NAS still counts far more files, it may not show all of them over the network, or you aren't allowed to see some folders. For a root over SSH, only the first of these numbers is known: hashtrail
+can't look into the folders there.

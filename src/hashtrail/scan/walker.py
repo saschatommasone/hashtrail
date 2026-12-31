@@ -17,7 +17,7 @@ from hashtrail.paths import catalog_name, join
 from hashtrail.remote.helper import InodeNumbers, is_placeholder  # so both judge alike, here and on other machines
 from hashtrail.scan.bulk_listing import Entry, NotPossible, list_at_once
 from hashtrail.scan.excludes import ExcludeRules, why_not_only_clutter
-from hashtrail.scan.listing import FolderListing, file_on_disk
+from hashtrail.scan.listing import NO_REAL_FILES, OWN_FILES, FolderListing, Skipped, file_on_disk
 from hashtrail.scan.workers import Workers
 
 # A flag of macOS: the file is only in the cloud (in iCloud, or another one such as Dropbox). Reading it would
@@ -174,6 +174,8 @@ def _list_folder(
     for entry in sorted(entries, key=lambda entry: entry.name):
         path = os.path.join(folder_on_disk, entry.name)
         if excludes.matches(entry.name) or path in skip_files:
+            reason_to_skip = OWN_FILES if path in skip_files else excludes.pattern_for(entry.name)
+            listing.skipped.append(Skipped(entry.name, entry.is_folder, reason_to_skip, 0 if entry.is_folder else entry.st_size, path))
             if before_deleting and entry.is_folder and (reason := why_not_only_clutter(path, skip_files)):
                 listing.unreadable[catalog_name(entry.name)] = reason
             continue
@@ -185,6 +187,7 @@ def _list_folder(
             subfolders.append((Path(path), join(listing.path, name)))
             continue
         if not entry.is_file:
+            listing.skipped.append(Skipped(entry.name, False, NO_REAL_FILES, 0, path))
             continue  # symbolic link, socket, named pipe, device, ...
         if is_placeholder(entry.name, entry.st_size):
             listing.unreadable[name] = f"{ONLY_IN_CLOUD}, {ONLY_A_PLACEHOLDER}"

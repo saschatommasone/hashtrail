@@ -37,6 +37,7 @@ from hashtrail.scan.results import (
     ScanResult,
     SilentChange,
     TimeIsUp,
+    describe_skipped,
     how_it_goes_on,
     time_limit,
 )
@@ -296,6 +297,8 @@ def _lines(report: _Report) -> list[str]:
     for result in report.results:
         name = f"{result.label}: " if len(report.results) > 1 else ""
         lines.append(f"{name}{result.stats.describe()}")
+        if skipped := describe_skipped(result.stats.skipped):
+            lines.append(f"{name}{skipped}. More: right-click the root, “What was skipped…”")
         if result.unreadable:
             lines.append(f"{name}{describe_unreadable(result.unreadable)}")
         lines += [f"{name}{note}" for note in result.notes]

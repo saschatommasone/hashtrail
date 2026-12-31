@@ -15,6 +15,7 @@ import re
 import sqlite3
 import unicodedata
 from collections.abc import Collection, Iterable
+from functools import cached_property
 
 from hashtrail.catalog.database import catalog_file
 from hashtrail.catalog.lock import lock_file_for
@@ -142,6 +143,17 @@ class ExcludeRules:
     def matches(self, name: str) -> bool:
         """True if a file or folder with this name is skipped."""
         return self._regex.match(unicodedata.normalize("NFC", name)) is not None
+
+    def pattern_for(self, name: str) -> str:
+        """The pattern because of which this name is skipped. "" if it isn't."""
+        normal_name = unicodedata.normalize("NFC", name)
+        if self._regex.match(normal_name) is None:
+            return ""
+        return next(pattern for pattern, regex in self._one_by_one if regex.match(normal_name))
+
+    @cached_property
+    def _one_by_one(self) -> list[tuple[str, re.Pattern[str]]]:
+        return [(pattern, re.compile(fnmatch.translate(pattern), re.IGNORECASE)) for pattern in self.patterns]
 
     def matches_any_part(self, path: str) -> bool:
         """True if any part of a "/"-separated path is skipped (the file or a folder above it)."""

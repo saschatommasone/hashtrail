@@ -35,7 +35,7 @@ from hashtrail.catalog.roots import forget_root, list_roots, require_root  # noq
 from hashtrail.catalog.unreadable import UnreadablePath  # noqa: E402
 from hashtrail.errors import HashtrailError  # noqa: E402
 from hashtrail.mounted_disks import DiskBehind  # noqa: E402
-from hashtrail.gui import app, copy_dialog, dialogs, discard_dialogs, log_view, main_window, rebuild_dialog, retire_dialog, scan_runner, session, widgets  # noqa: E402
+from hashtrail.gui import app, copy_dialog, dialogs, discard_dialogs, log_view, main_window, rebuild_dialog, retire_dialog, scan_runner, session, skipped_dialog, widgets  # noqa: E402
 from hashtrail.gui.main_window import MainWindow  # noqa: E402
 from hashtrail.scan.scanner import scan_address  # noqa: E402
 from hashtrail.gui.new_root_dialog import NewRootDialog  # noqa: E402
@@ -797,6 +797,44 @@ def test_similar_folders_page_finds_the_copied_folder(window, tmp_path):
     wait_for_quiet(window)
     assert window.page_stack.currentWidget() is window.backup_check_page
     assert "Everything in data:x" in window.backup_check_page.folder_tab.verdict.text()
+
+
+def test_window_says_what_was_skipped(window, tmp_path, monkeypatch):
+    write_files(tmp_path / "data", {"b/@eaDir/1": "one", "b/@eaDir/2/3": "three", "@eaDir/4": "four", ".DS_Store": "x"})
+    page, dialog = window.roots_page, window.roots_page.skipped_dialog
+    page.scans.run([ScanRequest(str(tmp_path / "data"))])
+    wait_for_quiet(window)
+    assert "Skipped on purpose: 2 folders and 1 file (@eaDir, .DS_Store). More: right-click the root" in page.scans.card.text()
+    page.table.selectRow(0)
+    menu = page.table.row_menu(0) if page.table._add_menu_actions else page.more_button.menu()
+    next(action for action in menu.actions() if action.text() == "What was skipped…").trigger()
+    wait_for_quiet(window)
+    assert dialog.isVisible() and dialog.verdict.text() == "The last scan of data has skipped 2 folders and 1 file on purpose."
+    assert column_titled(dialog.names, "Skipped") == ["@eaDir", ".DS_Store"] and column_titled(dialog.names, "Files in these folders") == ["", ""]
+    assert dialog.places.rowCount() == 0 and "Look at the disk" in dialog.title.text()
+    waiting = Waiting(monkeypatch, skipped_dialog, "look_at_skipped")
+    begin_and_wait(dialog.busy_line, waiting, dialog.look_button.click)
+    dialog.busy_line.button.click()
+    assert dialog.verdict.text() == "Stopped, so there is no answer." and dialog.names.rowCount() == 0
+    waiting.may_go_on.set()
+    wait_for_quiet(window)
+    dialog.look_button.click()
+    wait_for_quiet(window)
+    assert dialog.verdict.text() == "In data, 4 files (13 B) are skipped on purpose." and "that makes 7:" in dialog.remarks.text()
+    assert column_titled(dialog.names, "Files in these folders") == ["3", "0"]
+    assert sorted(column_texts(dialog.places)) == ["data:@eaDir/", "data:b/@eaDir/"]
+    dialog.names.selectRow(1)
+    assert column_texts(dialog.places) == ["data:.DS_Store"] and dialog.title.text() == "Where: .DS_Store"
+    shown = []
+    monkeypatch.setattr(dialogs, "show_on_disk", lambda parent, path: shown.append(path))
+    dialog.places.row_menu(0).actions()[0].trigger()
+    assert shown == [(tmp_path / "data/.DS_Store").resolve()]
+    monkeypatch.setattr(skipped_dialog, "MAX_ROWS", 1)
+    dialog.names.selectRow(0)
+    assert dialog.places.rowCount() == 1 and dialog.title.text() == "Where: @eaDir (the first 1 of 2)"
+    dialog.ask("data", can_look=False)  # on another machine
+    assert dialog.look_button.isHidden()
+    dialog.close()
 
 
 class Waiting:

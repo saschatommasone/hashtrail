@@ -35,6 +35,7 @@ from hashtrail.gui.new_root_dialog import NewRootDialog
 from hashtrail.gui.root_dialogs import ScanOptionsDialog, SkippedNamesDialog, show_unreadable_files
 from hashtrail.gui.scan_runner import ScanRequest, ScanRunner
 from hashtrail.gui.session import LatestSearch, Session
+from hashtrail.gui.skipped_dialog import SkippedDialog
 from hashtrail.gui.tables import DataTable
 from hashtrail.gui.widgets import hint_label, page_layout, primary_button, row_of
 from hashtrail.output import Column
@@ -57,6 +58,7 @@ class RootsPage(QWidget):
         super().__init__()
         self.session = session
         self.scans = ScanRunner(session, page=self)
+        self.skipped_dialog = SkippedDialog(self, session)
         self.automatic_scans = AutomaticScans(session, self.scans)
         self._refreshing = LatestSearch(session)
         self._summaries: dict[str, dict] = {}  # name -> what is known about the root
@@ -198,6 +200,7 @@ class RootsPage(QWidget):
         menu.addSeparator()
         add(f"Show in {file_manager_name()}", self.show_selected_root, on_this_computer)
         add("Files that could not be read…", self.show_unreadable_files, root["unreadable"] + root["only_in_cloud"] > 0)
+        add("What was skipped…", self.show_skipped, _can_be_scanned(root))
         add("Skipped names…", self.edit_skipped_names, idle)
         add("Export a list of hashes…", self.export_selected_root, True)
         menu.addSeparator()
@@ -363,6 +366,12 @@ class RootsPage(QWidget):
         self.session.catalog_changed.emit()
         self.automatic_scans_bar.schedule_changed()
         self.automatic_scans.look_soon()  # it can be due already
+
+    def show_skipped(self) -> None:
+        """E.g. if a NAS counts more files than hashtrail."""
+        with self.session.catalog() as db:
+            root = require_root(db, self.table.selected_key())
+        self.skipped_dialog.ask(root.name, can_look=not root.is_remote)
 
     def edit_skipped_names(self) -> None:
         with self.session.catalog() as db:

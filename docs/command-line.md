@@ -50,6 +50,7 @@ hashtrail roots                                 # what is in the catalog
 hashtrail roots --unreadable                    # files that couldn't be read
 hashtrail scans pool                            # every scan of a root
 hashtrail excludes pool --add '*.tmp'           # names that scans skip
+hashtrail skipped pool --look                   # what was skipped, and how many files that are
 hashtrail rename pool nas                       # give a root another name
 hashtrail wanted usb on                         # usb is a backup: its copies are no waste, so `dupes` and `dirs` leave them out
 hashtrail note usb "the blue one, in the drawer"    # shown whenever this disk is needed, but isn't connected

@@ -190,6 +190,8 @@ def record_snapshot(
             raise
         seconds = round(time.monotonic() - started, 1)
         log.info("scan.finished", duration_s=seconds, **recorder.stats.for_log())
+        if recorder.stats.skipped:  # else, somebody whose NAS counts more files has to believe that this was on purpose
+            log.info("scan.left_out", what="; ".join(f"{name}: {plural(folders, 'folder')}, {plural(files, 'file')}" for name, (folders, files) in recorder.stats.skipped.items()))
     return ScanResult(
         scan_id,
         root.name,
@@ -387,6 +389,8 @@ class SnapshotRecorder:
         self._visited_folders.add(listing.path)
         self.stats.folders += 1
         self.stats.files_seen += len(listing.files)
+        for left_out in listing.skipped:
+            self.stats.note_skipped(left_out.reason, left_out.is_folder)
         for name, reason in listing.unreadable.items():
             # Some disks can't even tell whether this is a file or a folder.
             self._unreadable_paths.add(join(listing.path, name))

@@ -26,13 +26,13 @@ from hashtrail.errors import HashtrailError
 from hashtrail.paths import catalog_name, join
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.hashing import HashOutcome
-from hashtrail.scan.listing import FolderListing, ObservedFile, file_on_disk
+from hashtrail.scan.listing import NO_REAL_FILES, FolderListing, ObservedFile, Skipped, file_on_disk
 from hashtrail.scan.results import ScanCancelled
 
 log = structlog.get_logger(__name__)
 
 HELPER_SOURCE = (Path(__file__).parent / "helper.py").read_bytes()
-PROTOCOL = 6  # must match PROTOCOL in helper.py
+PROTOCOL = 7  # must match PROTOCOL in helper.py
 
 # What the other machine runs: read the helper's code from stdin (first its length in
 # bytes, on a line of its own), then run it. After that, stdin and stdout carry the
@@ -232,7 +232,7 @@ class RemoteConnection:
                 return
             if message["type"] == "walk_failed":
                 raise HashtrailError(f"Listing {top} on {self.address.netloc} failed: {message['message']}")
-            yield _folder_listing(message, top, top_path)
+            yield _folder_listing(message, top, top_path, excludes)
 
     def request_hash(self, file: ObservedFile) -> Future[HashOutcome]:
         """Ask the helper to hash a file from a listing. The future gets its HashOutcome."""
@@ -417,7 +417,7 @@ class RemoteHasher:
         pass  # the connection is closed by whoever opened it
 
 
-def _folder_listing(message: dict, top: PurePosixPath, top_path: str) -> FolderListing:
+def _folder_listing(message: dict, top: PurePosixPath, top_path: str, excludes: ExcludeRules) -> FolderListing:
     """Turn a "folder" message into a FolderListing, as the local walker makes it."""
     relative = message["path"]  # names exactly as on disk, "/"-separated; "" is `top` itself
     folder_path = join(top_path, catalog_name(relative)) if relative else top_path
@@ -430,4 +430,6 @@ def _folder_listing(message: dict, top: PurePosixPath, top_path: str) -> FolderL
         listing.files.append(file_on_disk(name_on_disk, folder_on_disk, size, mtime_ns, inode, links))
     for name_on_disk, reason in message["unreadable"]:
         listing.unreadable[catalog_name(name_on_disk)] = reason
+    for name_on_disk, kind in message["skipped"]:
+        listing.skipped.append(Skipped(name_on_disk, kind == "folder", NO_REAL_FILES if kind == "other" else excludes.pattern_for(name_on_disk)))
     return listing

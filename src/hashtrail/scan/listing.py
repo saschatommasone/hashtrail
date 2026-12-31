@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, field
 from pathlib import PurePath
+from typing import NamedTuple
 
 from hashtrail.catalog.sql import to_sqlite_integer
 from hashtrail.paths import catalog_name
@@ -65,6 +66,21 @@ def file_on_disk(
     )
 
 
+# Why something is left out, if not because of its name. (If it is, the reason is the pattern, e.g. "@eaDir".)
+NO_REAL_FILES = "symbolic links, sockets and the like"
+OWN_FILES = "hashtrail's own files"
+
+
+class Skipped(NamedTuple):
+    """Something that a scan leaves out on purpose."""
+
+    name: str  # as it is on the disk
+    is_folder: bool  # nobody has looked into it
+    reason: str
+    size: int = 0  # of a file, if it is known
+    disk_path: str = ""  # only if it is on this computer
+
+
 @dataclass
 class FolderListing:
     """The files directly inside one folder."""
@@ -75,5 +91,6 @@ class FolderListing:
     unreadable: dict[str, str] = field(default_factory=dict)
     # Why the folder itself couldn't be listed, if so: its content is unknown, not gone.
     error: str | None = None
+    skipped: list[Skipped] = field(default_factory=list)
     # The disk that the files are on: where it is mounted, relative to the root. "" is the root's own disk.
     disk: str = ""

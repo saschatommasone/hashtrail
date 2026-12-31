@@ -14,10 +14,11 @@ It talks with hashtrail over stdin and stdout, one JSON object per line. hashtra
 
 and the helper answers:
 
-    {"type": "hello", "protocol": 6, "python": "3.11.2"}           when it starts
+    {"type": "hello", "protocol": 7, "python": "3.11.2"}           when it starts
     {"type": "realpath", "path": "/volume1/photos", "is_dir": true, "is_gone": false, "has_content": true}
     {"type": "folder", "path": "2019", "files": [["a.jpg", 123, 456, 789, 1], ...], "disk": "",
-     "unreadable": [["b.jpg", "Permission denied"], ...]}           one per folder, then
+     "unreadable": [["b.jpg", "Permission denied"], ...],
+     "skipped": [["@eaDir", "folder"], [".DS_Store", "file"], ["link", "other"], ...]}   one per folder, then
     {"type": "walk_done"}                                           (or "walk_failed")
     {"type": "hash", "id": 7, "sha256": "ab12...", "size": 123, "mtime_ns": 456}
     {"type": "progress", "bytes_read": 1234567}                     now and then
@@ -27,7 +28,7 @@ Folder paths are relative to "top" and use "/". "top" lies "depth" folders below
 root (0: it is the root's folder). A file is [name, size, modification time in nanoseconds, inode
 (see InodeNumbers), number of hard links]. "disk" is where the disk of the files is mounted,
 relative to the root ("": the disk of the root's folder). A folder that can't be listed has an "error"
-instead of files. A file that can't be hashed has an "error", or "vanished": true if it
+instead of files. "skipped" is what was left out because of its name, and what is no real file ("other"). A file that can't be hashed has an "error", or "vanished": true if it
 was deleted since its folder was listed. The walk and the hashing run in threads of their
 own, so big files don't hold up the conversation.
 
@@ -45,7 +46,7 @@ import time
 import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 
-PROTOCOL = 6  # must match PROTOCOL in connection.py
+PROTOCOL = 7  # must match PROTOCOL in connection.py
 CHUNK_SIZE = 1024 * 1024
 REPORT_EVERY_SECONDS = 0.25
 # Folders in which disks appear when they are connected, and disappear again afterwards.
@@ -316,12 +317,12 @@ def walk(top, depth, exclude_patterns, output):
         while folders_to_visit:
             relative, absolute = folders_to_visit.pop()
             try:
-                files, disk, unreadable, subfolders = list_folder(absolute, is_excluded, inode_numbers)
+                files, disk, unreadable, subfolders, skipped = list_folder(absolute, is_excluded, inode_numbers)
             except OSError as error:
                 output.send({"type": "folder", "path": relative, "error": describe(error)})
                 continue
             output.send(
-                {"type": "folder", "path": relative, "files": files, "disk": disk, "unreadable": unreadable}
+                {"type": "folder", "path": relative, "files": files, "disk": disk, "unreadable": unreadable, "skipped": skipped}
             )
             for name in reversed(subfolders):  # reversed: taken from the end, they go alphabetically
                 child = relative + "/" + name if relative else name
@@ -332,14 +333,16 @@ def walk(top, depth, exclude_patterns, output):
 
 
 def list_folder(folder, is_excluded, inode_numbers):
-    """The files of a folder, the disk they are on, unreadable names and subfolders. Skips links and special files."""
-    files, disk, unreadable, subfolders = [], "", [], []
+    """The files of a folder, the disk they are on, unreadable names, subfolders, and what was skipped, also links and special files."""
+    files, disk, unreadable, subfolders, skipped = [], "", [], [], []
     with os.scandir(folder) as entries:
         for entry in sorted(entries, key=lambda entry: entry.name):
             if is_excluded(entry.name):
+                skipped.append([entry.name, "folder" if is_folder(entry) else "file"])
                 continue
             try:
                 if entry.is_symlink():
+                    skipped.append([entry.name, "other"])
                     continue
                 if entry.is_dir(follow_symlinks=False):
                     subfolders.append(entry.name)
@@ -347,6 +350,7 @@ def list_folder(folder, is_excluded, inode_numbers):
                 is_file = entry.is_file(follow_symlinks=False)
                 info = entry.stat(follow_symlinks=False)  # an error if it can't be found. Then it isn't a file for Python
                 if not is_file:
+                    skipped.append([entry.name, "other"])
                     continue  # socket, named pipe, device, ...
             except OSError as error:
                 unreadable.append([entry.name, describe(error)])
@@ -360,7 +364,14 @@ def list_folder(folder, is_excluded, inode_numbers):
             inode = inode_numbers.unique(info, folder)
             disk = inode_numbers.place_of_disk(info, folder)
             files.append([entry.name, info.st_size, info.st_mtime_ns, inode, info.st_nlink])
-    return files, disk, unreadable, subfolders
+    return files, disk, unreadable, subfolders, skipped
+
+
+def is_folder(entry):
+    try:
+        return entry.is_dir(follow_symlinks=False)
+    except OSError:
+        return False
 
 
 def send_hash(request, output, counter):

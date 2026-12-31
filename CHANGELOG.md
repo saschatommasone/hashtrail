@@ -67,6 +67,10 @@ Safer answers:
 
 New:
 
+- **What was skipped?** If your NAS counts far more files than hashtrail, that is mostly on purpose: thumbnails, recycle bins and the like. Before, nothing
+  told you so. Now every scan says how many folders and files it has skipped, and because of which names. "What was skipped…" in the menu of a root (or
+  `hashtrail skipped`) also counts the files in these folders if you want that, and says where they are. See [Skipped
+  names](docs/how-it-works.md#skipped-names).
 - **What if a disk dies?** The new tab "If a disk dies" on the page "Backup check" (or `hashtrail disks`) says for each disk, and each NAS, how much exists
   only there. A copy in another root on the same disk doesn't count. It also shows when each disk was scanned. See [What if a disk
   dies?](docs/cleaning-up.md#what-if-a-disk-dies).

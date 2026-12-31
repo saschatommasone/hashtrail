@@ -25,7 +25,7 @@ from hashtrail.importing.manifest import import_manifests
 from hashtrail.keep_awake import keep_awake
 from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside
 from hashtrail.remote.connection import SshSettings, is_ssh_address
-from hashtrail.scan.results import NoLongerDue, ScanCancelled, ScanResult, SilentChange, TimeIsUp, how_it_goes_on, time_limit
+from hashtrail.scan.results import NoLongerDue, ScanCancelled, ScanResult, SilentChange, TimeIsUp, describe_skipped, how_it_goes_on, time_limit
 from hashtrail.scan.scanner import RootsToScan, roots_to_scan_again, scan_address
 from hashtrail.scan.targets import FolderNotFound, address_to_scan, local_path
 from hashtrail.units import parse_duration, plural
@@ -215,6 +215,8 @@ def _scan_and_report(ctx: typer.Context, db: sqlite3.Connection, address: str, o
 
 def _print_result(result: ScanResult) -> None:
     say(f"{result.label}: {result.stats.describe()}.")
+    if skipped := describe_skipped(result.stats.skipped):
+        say(f"{skipped}. More: hashtrail skipped {shlex.quote(result.root_name)}", style="dim")
     for note in result.notes:
         say(f"Note: {note}", style="yellow")
     if result.unreadable:

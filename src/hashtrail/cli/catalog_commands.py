@@ -1,4 +1,4 @@
-"""Commands that show and manage what the catalog holds: roots, scans, export, excludes, schedule, rename, forget, backup."""
+"""Commands that show and manage what the catalog holds: roots, scans, export, excludes, skipped, schedule, rename, forget, backup."""
 
 import shlex
 import sqlite3
@@ -10,6 +10,7 @@ from typing import Annotated, Optional
 import structlog
 import typer
 
+from hashtrail.analysis.skipped import look_at_skipped, skipped_by_last_scan
 from hashtrail.backups import back_up, back_up_if_due, choose_folder, look_at_backups, switch
 from hashtrail.catalog.lock import catalog_lock
 from hashtrail.catalog.roots import (
@@ -27,10 +28,10 @@ from hashtrail.catalog.roots import (
 from hashtrail.catalog.scans import list_scans, resolve_scan_reference
 from hashtrail.catalog.unreadable import list_unreadable, problems_first
 from hashtrail.cli.app import CATALOG, app, catalog_connection
-from hashtrail.cli.options import FormatOption
+from hashtrail.cli.options import FormatOption, LimitOption, rows_to_show
 from hashtrail.errors import HashtrailError
 from hashtrail.export import snapshot_files, write_manifest, write_manifest_file
-from hashtrail.output import Column, OutputFormat, print_rows, say, say_aside
+from hashtrail.output import Column, OutputFormat, print_rows, say, say_answer, say_aside
 from hashtrail.paths import location
 from hashtrail.restoring import find_backup, restore
 from hashtrail.scan.excludes import DEFAULT_EXCLUDE_PATTERNS, ExcludeRules
@@ -185,6 +186,42 @@ def excludes(
     say(f"Scans of {root.name} skip files and folders with these names:")
     say(f"  own patterns: {', '.join(rules.own_patterns) or 'none'}")
     say(f"  the usual clutter: {', '.join(DEFAULT_EXCLUDE_PATTERNS) if rules.use_defaults else 'not skipped'}")
+
+
+@app.command(rich_help_panel=CATALOG)
+def skipped(
+    ctx: typer.Context,
+    root_name: RootArgument,
+    look: Annotated[
+        bool, typer.Option("--look", help="Look at the disk right now, and count the files in the skipped folders. That can take some minutes on a network disk.")
+    ] = False,
+    places: Annotated[bool, typer.Option("--places", help="List every single file and folder that is skipped. (Also looks at the disk.)")] = False,
+    limit: LimitOption = 100,
+    output_format: FormatOption = OutputFormat.table,
+) -> None:
+    """Show what scans of a root skip, and how much that is, e.g. if your NAS counts more files than hashtrail.
+
+    Without options, it is what the last scan has counted. To change what is skipped: hashtrail excludes.
+    """
+    with catalog_connection(ctx) as db:
+        root = require_root(db, root_name)
+        report = look_at_skipped(db, root) if look or places else skipped_by_last_scan(db, root)
+    if places:
+        rows = [{"location": place, "name": name.name} for name in report.names for place in name.places]
+        columns = [Column("location", "Skipped"), Column("name", "Because of")]
+    else:
+        rows = [vars(name) for name in report.names]
+        columns = [Column("name", "Skipped"), Column("folders", "Folders", format_count, align_right=True), Column("files", "Files", format_count, align_right=True)]
+        if look:
+            columns += [Column("files_inside", "Files in these folders", format_count, align_right=True), Column("bytes", "Size", format_size, align_right=True)]
+    most = rows_to_show(ctx, limit, output_format)
+    if rows or output_format is not OutputFormat.table:
+        print_rows(rows[:most], columns, output_format)
+    if most is not None and len(rows) > most and output_format is OutputFormat.table:
+        say(f"... and {len(rows) - most:,} more (--limit 0 shows all of them)", style="dim")
+    say_answer(report.verdict, report.remarks, output_format)
+    if not (look or places) and report.names:
+        say_aside(f"To count the files in these folders, too: hashtrail skipped {shlex.quote(root.name)} --look", style="dim")
 
 
 @app.command(rich_help_panel=CATALOG)

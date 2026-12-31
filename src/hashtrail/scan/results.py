@@ -2,15 +2,17 @@
 
 import shlex
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import PurePath
 
 from hashtrail.catalog.unreadable import UnreadablePath
 from hashtrail.errors import HashtrailError
 from hashtrail.paths import location
 from hashtrail.units import format_duration, format_size, plural
+
+NAMES_TO_MENTION = 3
 
 
 @dataclass
@@ -32,13 +34,20 @@ class ScanStats:
     only_in_cloud: int = 0  # files that weren't read, because that would download them (once part of `errors`)
     vanished: int = 0  # files that weren't there anymore when they should be read
     silent_changes: int = 0  # changed content, same size and modification time. Mostly, only a verify can find that
+    # What was left out on purpose: {the pattern, or another reason: [how many folders, how many files]}. Nobody has looked into the folders.
+    skipped: dict[str, list[int]] = field(default_factory=dict)
+
+    def note_skipped(self, reason: str, is_folder: bool) -> None:
+        self.skipped.setdefault(reason, [0, 0])[0 if is_folder else 1] += 1
 
     def for_log(self) -> dict[str, int]:
         """The counters, as they are logged. There, `errors` has the name of the entries that it counts.
 
         These are called "path.unreadable". Whoever saw "errors=3" and searched for that didn't find them.
         """
-        return {"unreadable" if name == "errors" else name: count for name, count in asdict(self).items()}
+        counters = {"unreadable" if name == "errors" else name: count for name, count in asdict(self).items() if name != "skipped"}
+        folders, files = count_skipped(self.skipped)
+        return {**counters, "skipped_folders": folders, "skipped_files": files}
 
     def describe(self) -> str:
         """The result in words, e.g. "3 new, 1 changed, 120 unchanged files; read 5.6 MB"."""
@@ -54,6 +63,22 @@ class ScanStats:
             return "no files read" if self.errors or self.only_in_cloud else "no files found"
         text = ", ".join(parts) + (" file" if sum(counts.values()) == 1 else " files")
         return f"{text}; read {format_size(self.bytes_hashed)}" if self.files_hashed else text
+
+
+def count_skipped(skipped: Mapping[str, Sequence[int]]) -> tuple[int, int]:
+    """How many folders and files altogether (see ScanStats.skipped)."""
+    return sum(folders for folders, _ in skipped.values()), sum(files for _, files in skipped.values())
+
+
+def describe_skipped(skipped: Mapping[str, Sequence[int]]) -> str:
+    """In words, e.g. "Skipped on purpose: 2 folders and 14 files (.DS_Store, @eaDir)". "" if nothing was skipped."""
+    folders, files = count_skipped(skipped)
+    counts = [plural(count, word) for count, word in ((folders, "folder"), (files, "file")) if count]
+    if not counts:
+        return ""
+    names = sorted(skipped, key=lambda name: (-sum(skipped[name]), name))
+    more = f" and {len(names) - NAMES_TO_MENTION:,} more" if len(names) > NAMES_TO_MENTION else ""
+    return f"Skipped on purpose: {' and '.join(counts)} ({', '.join(names[:NAMES_TO_MENTION])}{more})"
 
 
 @dataclass(frozen=True)

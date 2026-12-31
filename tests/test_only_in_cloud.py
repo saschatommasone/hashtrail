@@ -76,7 +76,7 @@ def test_helper_on_another_mac_gives_a_reason_that_is_recognised(tmp_path, monke
     simulate_cloud(monkeypatch)
     write_files(tmp_path, {"a.txt": "a"})
     move_to_cloud(tmp_path / "a.txt")
-    files, _, unreadable, _ = helper.list_folder(str(tmp_path), lambda name: False, InodeNumbers(str(tmp_path)))
+    files, _, unreadable, _, _ = helper.list_folder(str(tmp_path), lambda name: False, InodeNumbers(str(tmp_path)))
     [[name, reason]] = unreadable
     assert (files, name, reason) == ([], "a.txt", "only in the cloud, not on that Mac") and is_only_in_cloud(reason)
     [hint] = hints_for([UnreadablePath(name, reason)])
@@ -206,7 +206,7 @@ def test_placeholders_say_nothing_about_the_real_files(db, tmp_path):
     assert report.tone == "bad" and report.unreadable == [UnreadablePath("Mobile Documents/.1.jpg.icloud", reason)]
     [hint] = hints_for(report.unreadable)
     assert "download them first" in hint and "--download" not in hint  # reading a placeholder downloads nothing
-    _, _, unreadable, _ = helper.list_folder(str(tmp_path / "nas/Mobile Documents"), lambda name: False, InodeNumbers(str(tmp_path)))
+    _, _, unreadable, _, _ = helper.list_folder(str(tmp_path / "nas/Mobile Documents"), lambda name: False, InodeNumbers(str(tmp_path)))
     assert unreadable == [[".1.jpg.icloud", reason]]
     # Real files can have such names, too.
     for name, size, is_one in (("x.icloud", 5, False), (".x.icloud", 20_000, False), ("x.nextcloud", 300, False), ("x.owncloud", 1, True), ("nextcloud", 1, False)):
