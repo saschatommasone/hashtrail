@@ -128,6 +128,10 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
 GitHub runs all tests after every push (see [`tests.yml`](../.github/workflows/tests.yml)). The tests of the window are skipped if PyQt6 isn't installed.
 They all use the fixture `qt_app`: with a second QApplication, other tests crash now and then (see [`conftest.py`](../tests/conftest.py)).
 
+The tests also run on Linux, and some things are different there: a new file gets the inode number of a deleted one at once, `/Volumes` and `os.chflags`
+don't exist, and `sh` is another program. So a test that puts another file in the place of a file makes the new one first, and then replaces the old one.
+GitHub's computers are in the time zone UTC.
+
 ## The app for the Mac
 
 [`packaging/build_mac_app.sh`](../packaging/build_mac_app.sh) builds it with [PyInstaller](https://pyinstaller.org): `hashtrail.app` contains Python, Qt and
@@ -211,6 +215,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   without a screen. For version 1.2.0, the tests inside of it again, a catalog of version 1.1.0 that it has opened, and starting it from the disk image.
 
 - All tests on the slow cores of a Mac, with the lowest priority (`taskpolicy -b`), because the computers of GitHub are slow, too.
+- All tests on a Mac that behaved like Linux, as far as the tests had noticed the difference on GitHub: new files got the numbers of deleted ones, `/Volumes` and
+  `os.chflags` were missing, and `sh` was a shell that starts every command as a program of its own.
 - The pages while they wait, without a screen. With an invented slow disk (a library that delays every question to it by 5 to 100 milliseconds), the window never stood still for more
   than 0.03 seconds, and with a million files for 0.13 seconds.
 - The tab "Structure": 6,800 more invented pairs of folders as in `test_structure.py`, and 5,300 random clicks, keys and changes while pictures were made in the background. With

@@ -123,11 +123,11 @@ class World:
 
     def event_another_file_with_the_same_date_in_its_place(self) -> None:
         if self.numbers == "fixed":
-            file = self.rng.choice(self.files())
+            file, new_file = self.rng.choice(self.files()), self.drawer / "for a moment"
             date = file.stat().st_mtime_ns
-            file.unlink()
-            file.write_text(f"text {self.rng.randrange(8)}")
-            os.utime(file, ns=(date, date))
+            new_file.write_text(f"text {self.rng.randrange(8)}")  # before the old one is gone. Else, it gets its number on Linux
+            os.utime(new_file, ns=(date, date))
+            new_file.replace(file)
 
     def event_move(self) -> None:
         self._move_to_free_place(self.rng.choice(self.files()))
