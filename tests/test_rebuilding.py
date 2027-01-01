@@ -25,7 +25,7 @@ from hashtrail.rebuild_script import save_script
 from hashtrail.scan.excludes import ExcludeRules
 from hashtrail.scan.targets import resolve_location
 
-from helpers import FIXED_MTIME, SHELLS, interrupt_question, listen_to_signals, scan_tree, set_mtime, sha256, unplug, write_files
+from helpers import FIXED_MTIME, SHELLS, interrupt_question, listen_to_signals, replace_by_link, scan_tree, set_mtime, sha256, unplug, write_files
 from test_cleanup import ODD_NAMES
 
 
@@ -159,7 +159,7 @@ def test_disks_that_are_not_connected_and_lists(db, tmp_path):
 
 
 def test_script_leaves_out_what_is_not_right(db, tmp_path):
-    names = ("changed", "gone", "taken", "fine")
+    names = ("changed", "gone", "taken", "fine", "copy is a link", "taken by a link", "taken by a broken link")
     scan(db, tmp_path, usb={f"P/{name}": f"text {name}" for name in names} | {"x": "x"}, nas={name: f"text {name}" for name in names})
     for name in names:
         (tmp_path / "usb/P" / name).unlink()
@@ -168,9 +168,17 @@ def test_script_leaves_out_what_is_not_right(db, tmp_path):
     (tmp_path / "nas/changed").write_text("text CHANGED")
     (tmp_path / "nas/gone").unlink()
     (tmp_path / "new/taken").write_text("mine")
-    for arguments in (["--check"], []):
-        assert run(tmp_path / "rebuild.sh", *arguments).stdout.count("NOT REBUILT") == 3
-    assert files_in(tmp_path / "new") == {"taken": "mine", "fine": "text fine"}
+    replace_by_link(tmp_path / "nas/copy is a link", tmp_path / "other disk/1")
+    (tmp_path / "new/taken by a link").symlink_to(tmp_path / "nas/taken by a link")
+    (tmp_path / "new/taken by a broken link").symlink_to("nowhere")
+    for arguments, answer in ((["--check"], "1 could be rebuilt"), ([], "1 rebuilt")):
+        output = run(tmp_path / "rebuild.sh", *arguments).stdout
+        assert output.count("NOT REBUILT") == 6 and f"{answer}, 0 there already, 6 not possible." in output
+    assert files_in(tmp_path / "new") == {"taken": "mine", "fine": "text fine", "taken by a link": "text taken by a link"}
+    assert (tmp_path / "new/taken by a link").is_symlink() and os.readlink(tmp_path / "new/taken by a broken link") == "nowhere"
+    shutil.rmtree(tmp_path / "new")  # e.g. because its disk was ejected
+    result = run(tmp_path / "rebuild.sh")
+    assert result.returncode == 1 and "This folder is not there" in result.stderr and not (tmp_path / "new").exists()
 
 
 @pytest.mark.parametrize("shell", SHELLS)

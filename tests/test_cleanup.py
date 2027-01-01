@@ -33,6 +33,7 @@ from helpers import (
     interrupt_question,
     listen_to_signals,
     move_to_cloud,
+    replace_by_link,
     scan_tree,
     sha256,
     simulate_cloud,
@@ -415,6 +416,7 @@ def test_script_can_be_read_and_changed(db, tmp_path, script):
 def test_script_compares_the_files_itself(db, tmp_path, script, how):
     """Anything can have happened since it was written. And size and time can be the same, although the content isn't."""
     names = ["same.jpg", "changed.jpg", "copy changed.jpg", "copy gone.jpg", "gone.jpg", "copy is a link.jpg", "is a link.jpg", "damaged.jpg"]
+    names += ["copy is elsewhere.jpg", "is elsewhere.jpg"]
     scan(db, tmp_path, usb={name: name for name in names}, nas={name: name for name in names})
     save_script(plan(db, "usb:"), script.file)
     usb, nas = tmp_path / "usb", tmp_path / "nas"
@@ -425,10 +427,12 @@ def test_script_compares_the_files_itself(db, tmp_path, script, how):
     (nas / "copy is a link.jpg").symlink_to(usb / "copy is a link.jpg")
     (usb / "is a link.jpg").unlink()
     (usb / "is a link.jpg").symlink_to(nas / "is a link.jpg")
+    replace_by_link(nas / "copy is elsewhere.jpg", tmp_path / "other disk/1")
+    replace_by_link(usb / "is elsewhere.jpg", tmp_path / "other disk/2")
     before = files_in(usb)
     result = script.run(*filter(None, [how]))
     assert files_in(usb) == before - {"same.jpg"} and result.returncode == 0
-    assert "1 deleted, 7 left alone" in result.stdout if how else "1 moved to the Trash, 7 left alone" in result.stdout
+    assert "1 deleted, 9 left alone" in result.stdout if how else "1 moved to the Trash, 9 left alone" in result.stdout
     assert (nas / "same.jpg").read_text() == "same.jpg"
     assert "/gone.jpg: LEFT ALONE. It isn't there anymore.\n" in result.stdout
     assert "/copy gone.jpg: LEFT ALONE. The copy isn't there: " in result.stdout
@@ -619,6 +623,10 @@ def test_file_that_somebody_saves_while_the_old_one_is_compared_is_not_replaced(
     (tmp_path / "programs/cmp").chmod(0o755)
     output = script.run("--delete").stdout
     assert "0 deleted, 1 left alone." in output and f"The old file still exists, but is now called:\n    {usb}/a.txt.hashtrail-delete\n" in output
+    assert (usb / "a.txt").read_text() == "new\n" and (usb / "a.txt.hashtrail-delete").read_text() == "old"
+    (tmp_path / "programs/cmp").unlink()
+    (nas / "a.txt").write_text("old")
+    assert "LEFT ALONE. It can't be deleted.\nThe old file still exists" in script.run("--delete").stdout  # it doesn't know which one is meant
     assert (usb / "a.txt").read_text() == "new\n" and (usb / "a.txt.hashtrail-delete").read_text() == "old"
 
 

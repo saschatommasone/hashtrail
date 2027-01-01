@@ -28,6 +28,7 @@ from helpers import (
     interrupt_question,
     let_days_pass,
     listen_to_signals,
+    replace_by_link,
     scan_tree,
     sha256,
     simulate_inodes,
@@ -365,7 +366,8 @@ def test_ctrl_c_ends_the_script_at_once_while_it_asks(db, tmp_path, shell, how):
 
 
 def test_script_leaves_alone_what_has_changed(db, tmp_path):
-    files = {name: f"good {name}" for name in ("saved", "gone", "copy damaged", "copy gone", "name taken", "a link", "fine")}
+    names = ("saved", "gone", "copy damaged", "copy gone", "copy is a link", "name taken", "name is a link", "a link", "fine")
+    files = {name: f"good {name}" for name in names}
     scan(db, tmp_path, usb=files, nas=files)
     for name, text in files.items():
         damage(tmp_path / "usb" / name, text.replace("good", "BAD!"))
@@ -379,10 +381,12 @@ def test_script_leaves_alone_what_has_changed(db, tmp_path):
     (usb / "name taken (damaged)").write_text("mine")
     (usb / "a link").rename(usb / "elsewhere")
     (usb / "a link").symlink_to(usb / "elsewhere")
+    replace_by_link(nas / "copy is a link", tmp_path / "other disk/1")
+    (usb / "name is a link (damaged)").symlink_to("nowhere")
     before = contents(usb)
     for arguments in (["--check"], []):
         output = run(tmp_path / "repair.sh", *arguments).stdout
-        assert output.count("LEFT ALONE") == 6, output
+        assert output.count("LEFT ALONE") == 8, output
     after = contents(usb)
     assert after.pop(str(usb / "fine (damaged)")) == "BAD! fine" and after.pop(str(usb / "fine")) == "good fine"
     before.pop(str(usb / "fine"))

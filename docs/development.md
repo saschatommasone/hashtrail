@@ -122,6 +122,9 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
   content that was on the disks before is still there. No test may use the real Trash.
 - [`test_copying.py`](../tests/test_copying.py) does the same with the scripts that copy files: they never change a file, and if the check says after that
   that a folder can go, nothing is lost without it.
+- [`test_failing_commands.py`](../tests/test_failing_commands.py) runs all four kinds of scripts, while one of their commands fails at one moment: the disk is full, the computer
+  crashes, somebody else has just taken a name. No content may get lost, the script must say what has really happened, and the next run must finish the work. A
+  new script, and a new command in one of them, belongs in there.
 - [`test_upgrade.py`](../tests/test_upgrade.py) upgrades catalogs of older versions, and compares every row, and the structure of every table, with a new catalog. Every step
   fails once in the middle, and several programs begin at the same time. A new step needs no new test there. But after a release with a
   new format, add its tables (`TABLES`), and never change a step that a release had.
@@ -214,6 +217,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   simulated (a stand-in for `trash` that does nothing).
 - The scripts that rebuild folders and replace damaged files: killed at random moments in about 100 more random worlds each, and in bash, dash and zsh. No content got
   lost, and every new file had the right one.
+- The test with failing commands (`test_failing_commands.py`), which only uses `sh`, also in bash, dash and zsh. And 250 mistakes, planted one by one into the shell code of
+  the scripts: what no test notices now is harmless, e.g. a message, or a check that a later line repeats.
 - Finding files by name in a catalog with a million files (1 second), and adding up the waste of its folders (2 seconds).
 - The app: every page of its window looks the same as with Python, pixel by pixel. Scans, SSH, the background job, and starting it from the disk image and
   through a link. The automatic tests inside of it (apart from those that start Python itself or read the source code), and 30,000 random clicks there,

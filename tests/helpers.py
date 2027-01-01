@@ -76,6 +76,13 @@ def write_files(folder: Path, files: dict[str, str | bytes]) -> None:
         set_mtime(path, FIXED_MTIME)
 
 
+def replace_by_link(file: Path, target: Path) -> None:
+    """Move a file to another place, and leave a symbolic link to it."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move(file, target)
+    file.symlink_to(target)
+
+
 def set_mtime(path: Path, seconds: int) -> None:
     os.utime(path, ns=(seconds * 10**9, seconds * 10**9))
 

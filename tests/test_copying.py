@@ -27,7 +27,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.mounted_disks import DiskBehind
 from hashtrail.scan.targets import resolve_location
 
-from helpers import SHELLS, FIXED_MTIME, OddStat, interrupt_question, scan_tree, set_mtime, unplug, write_files
+from helpers import SHELLS, FIXED_MTIME, OddStat, interrupt_question, replace_by_link, scan_tree, set_mtime, unplug, write_files
 
 needs_a_mac = pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
 needs_locked_files = pytest.mark.skipif(os.geteuid() == 0, reason="root can read and write everywhere")
@@ -303,13 +303,20 @@ def test_script_in_every_shell_with_odd_names(db, tmp_path, shell):
 
 
 def test_nothing_is_ever_replaced(db, tmp_path):
-    scan(db, tmp_path, usb={"a": "a", "b": "b", "c": "c", "d/e": "e", "f": "f"}, nas={})
+    usb = {"a": "a", "b": "b", "c": "c", "d/e": "e", "f": "f", "taken by a link": "g", "taken by a broken link": "h", "gone": "i", "is a link": "j"}
+    scan(db, tmp_path, usb=usb, nas={})
     save_script(plan(db, "usb:", tmp_path / "nas"), tmp_path / "copy.sh")
     write_files(tmp_path / "nas", {"a": "somebody's", "d": "a file, not a folder"})
     (tmp_path / "nas/b").symlink_to(tmp_path / "usb/b")
     os.link(tmp_path / "usb/c", tmp_path / "nas/c")  # the same file is no copy
+    write_files(tmp_path, {"other disk/g": "g"})
+    (tmp_path / "nas/taken by a link").symlink_to(tmp_path / "other disk/g")
+    (tmp_path / "nas/taken by a broken link").symlink_to("nowhere")
+    (tmp_path / "usb/gone").unlink()
+    replace_by_link(tmp_path / "usb/is a link", tmp_path / "other disk/j")
     result = run(tmp_path / "copy.sh")
-    assert "1 copied, 0 there already, 4 not copied" in result.stdout
+    assert "1 copied, 0 there already, 8 not copied" in result.stdout and result.stdout.count("NOT COPIED. It isn't there anymore.") == 2
+    assert os.readlink(tmp_path / "nas/taken by a broken link") == "nowhere" and not (tmp_path / "nas/is a link").exists()
     assert (tmp_path / "nas/a").read_text() == "somebody's" and (tmp_path / "nas/b").is_symlink()
     shutil.rmtree(tmp_path / "nas")
     result = run(tmp_path / "copy.sh")
