@@ -152,7 +152,8 @@ def folder_is_gone(path: str) -> bool:
     if os.path.lexists(path):
         return False
     above = os.path.dirname(path)
-    while not os.path.isdir(above) and above != os.path.dirname(above):
+    # Some Linux systems only make /run/media when a disk is connected, so such a place doesn't have to exist.
+    while not os.path.isdir(above) and above not in PLACES_OF_DISKS and above != os.path.dirname(above):
         above = os.path.dirname(above)
     if above in PLACES_OF_DISKS or os.path.dirname(above) in ("/media", "/run/media"):  # /media/USER/DISK
         return False

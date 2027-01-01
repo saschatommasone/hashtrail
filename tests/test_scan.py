@@ -773,6 +773,15 @@ def test_when_a_folder_counts_as_deleted(tmp_path, monkeypatch):
     assert not helper.folder_is_gone(str(tmp_path / "empty/Photos"))  # maybe a disk is mounted there sometimes
 
 
+def test_disk_does_not_count_as_deleted_if_the_place_for_disks_is_gone_as_well(tmp_path, monkeypatch):
+    """Some Linux systems only make /run/media when a disk is connected. After a restart, it isn't there."""
+    write_files(tmp_path, {"run/user/x": "x"})
+    monkeypatch.setattr(helper, "PLACES_OF_DISKS", (str(tmp_path / "run/media"),))
+    for folder in ("me", "me/usb", "me/usb/Photos"):
+        assert not helper.folder_is_gone(str(tmp_path / "run/media" / folder))
+    assert helper.folder_is_gone(str(tmp_path / "run/media files/Photos"))  # it only has a similar name
+
+
 # --- disks that are unplugged during a scan ----------------------------------------------------
 
 

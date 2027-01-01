@@ -170,6 +170,7 @@ Also:
 - If only a folder of a root was scanned, the result says so: "nas:Photos is scanned", and not "nas is scanned".
 - In the lists of the window, the name of the root is bold now, e.g. **nas**:Photos/2024. If a path is too long, only the part after the name is shortened.
 - Ctrl-C ends the scripts of hashtrail at once while they ask something. Before, a Mac first waited for Enter.
+- On some Linux systems, a disk that isn't connected counted as deleted after a restart, because the folder `/run/media` is only there while a disk is.
 - For whoever wants to read or change the code: it is simpler in many places, every function has complete type hints, and vague names are gone. Nothing works
   in another way because of that.
 
