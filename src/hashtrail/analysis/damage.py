@@ -23,7 +23,8 @@ from hashtrail.analysis.file_history import IN_BIN, THERE, describe_copies, sigh
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
 from hashtrail.catalog.files import damaged_versions
-from hashtrail.catalog.roots import is_connected, list_roots, root_summaries
+from hashtrail.catalog.roots import is_connected, list_roots
+from hashtrail.catalog.scans import last_verify_of_root
 from hashtrail.catalog.unreadable import SAME_NAME_REASON, is_only_in_cloud, known_but_unreadable, list_unreadable
 from hashtrail.paths import join, location
 from hashtrail.scan.results import ScanCancelled, SilentChange
@@ -155,7 +156,7 @@ def find_damaged_files(
         repair, problem = finder.find(file, intact)
         copies = describe_copies(db, intact)
         files.append(DamagedFile(place, row["size"], row["started_at"], row["sha256"], intact, copies, repair, problem))
-    verified = tuple((summary["name"], summary["last_verify"]) for summary in root_summaries(db) if summary["id"] in roots and summary["host"])
+    verified = tuple((root.name, last_verify_of_root(db, root.id)) for root in roots.values() if root.host)
     not_readable = [
         (location(root.name, problem.path), problem.reason)
         for root in roots.values()

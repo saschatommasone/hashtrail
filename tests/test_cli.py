@@ -42,7 +42,7 @@ def test_scan_then_list_roots_and_scans(tmp_path):
 
     result = run_cli(catalog, "scan", str(folder), "--root", "data")
     assert result.exit_code == 0, result.output
-    assert "data: 2 new files" in result.stdout
+    assert "data: 2 new files" in result.stdout and "Next: scan more folders" in result.stdout
     assert f"Created a new catalog: {catalog}" in result.stderr
 
     roots = json.loads(run_cli(catalog, "roots", "--format", "json").stdout)
@@ -53,6 +53,7 @@ def test_scan_then_list_roots_and_scans(tmp_path):
 
     table = run_cli(catalog, "roots").stdout
     assert "data" in table
+    assert "Next: scan more folders" not in run_cli(catalog, "scan", str(folder)).stdout  # that is only for a new root
 
 
 def test_scan_verify_reports_silent_changes_and_intact_copies(tmp_path):

@@ -14,7 +14,7 @@ import typer
 from hashtrail.analysis.damage import damage_found_since
 from hashtrail.analysis.file_history import describe_copies
 from hashtrail.backups import back_up_if_due
-from hashtrail.catalog.roots import get_root, root_summaries
+from hashtrail.catalog.roots import get_root, list_roots
 from hashtrail.catalog.scans import highest_scan_id
 from hashtrail.catalog.unreadable import describe_unreadable, hints_for, problems_first
 from hashtrail.cli.app import COLLECT, app, catalog_connection
@@ -187,7 +187,7 @@ def _scan_those(ctx: typer.Context, db: sqlite3.Connection, roots: RootsToScan, 
 
 def _scan_and_report(ctx: typer.Context, db: sqlite3.Connection, address: str, options: dict) -> bool:
     """Scan one folder and print the result. Returns False if a verify found files that are, or may be, damaged, or if it was stopped."""
-    roots_before, scans_before = {root["name"] for root in root_summaries(db)}, highest_scan_id(db)
+    roots_before, scans_before = {root.name for root in list_roots(db)}, highest_scan_id(db)
     end = options.get("end")
     options = {name: value for name, value in options.items() if name != "end"}
     try:

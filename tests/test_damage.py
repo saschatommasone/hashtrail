@@ -20,6 +20,7 @@ from hashtrail.analysis.damage import DamageReport, find_damaged_files
 from hashtrail.catalog.roots import describe_state, require_root, root_summaries
 from hashtrail.cli import app
 from hashtrail.errors import HashtrailError
+from hashtrail.importing.manifest import import_manifests
 from hashtrail.repair_script import save_script
 
 from helpers import (
@@ -118,6 +119,9 @@ def test_answer_is_only_good_if_somebody_has_looked(db, tmp_path):
     assert find_damaged_files(db, ["usb"]).tone == "good"
     scan_tree(db, tmp_path / "nas", "nas", verify=True)
     assert find_damaged_files(db).tone == "good"
+    write_files(tmp_path, {"list": f"{sha256('a').hex()}  /old/a\n"})
+    import_manifests(db, "old list", [tmp_path / "list"], "/old")
+    assert find_damaged_files(db).tone == "good"  # nobody can verify a list
     let_days_pass(db, 400)
     assert find_damaged_files(db).tone == "neutral"  # that says little about today
 
