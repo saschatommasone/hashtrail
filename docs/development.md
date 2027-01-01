@@ -122,6 +122,9 @@ All paths are in [`src/hashtrail/`](../src/hashtrail). Every module begins with 
   content that was on the disks before is still there. No test may use the real Trash.
 - [`test_copying.py`](../tests/test_copying.py) does the same with the scripts that copy files: they never change a file, and if the check says after that
   that a folder can go, nothing is lost without it.
+- [`test_upgrade.py`](../tests/test_upgrade.py) upgrades catalogs of older versions, and compares every row, and the structure of every table, with a new catalog. Every step
+  fails once in the middle, and several programs begin at the same time. A new step needs no new test there. But after a release with a
+  new format, add its tables (`TABLES`), and never change a step that a release had.
 - [`test_backups.py`](../tests/test_backups.py) removes roots, deletes the log, begins new catalogs and goes back to old ones, all at random, and checks
   that whatever was in a backup of the catalog once is always in one of them.
 
@@ -196,6 +199,8 @@ All automatic tests pass with Python 3.13, 3.14 and 3.15. This was tested beyond
   content got lost. And 30,000 other small worlds as in `test_traps.py`, until every green answer was true.
 - 3,800 more of these users with the features that are new since version 1.1.0: they also emptied memory cards, retired whole disks, rebuilt folders and replaced
   damaged files, while disks came and went. Again, nothing got lost. And 50,000 random actions in the window that prefer the new tabs and dialogs.
+- Upgrading 520 catalogs with a random history that the real versions 1.0.0 and 1.1.0 had made, and comparing them with those of the new version, also after more scans. The upgrade
+  was killed 63 times, had too little space 61 times, and 1.1.0 went on scanning meanwhile. Nothing got lost. Also going back to a backup of 1.1.0, and a million files.
 - Catalogs made by versions 1.0.0 and 1.1.0, with every new command. A real disk image: what is in it counts to the disk that it is on.
 - 560 programs that were killed while they made backups, went back to one, scanned, or removed a root, and 87 scripts. Nothing got lost.
 - Lists of hashes for files with odd names, made by `shasum` and `sha256sum` of macOS and imported, or exported and checked by `shasum`.

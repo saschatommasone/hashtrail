@@ -51,54 +51,6 @@ def test_catalog_in_unknown_format_is_refused(tmp_path):
         open_catalog(path)
 
 
-OLD_SCHEMA = """
-CREATE TABLE root (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, path TEXT NOT NULL, host TEXT, created_at TEXT NOT NULL);
-CREATE TABLE scan (id INTEGER PRIMARY KEY, root_id INTEGER NOT NULL REFERENCES root (id), subtree TEXT NOT NULL,
-    kind TEXT NOT NULL, source TEXT NOT NULL, status TEXT NOT NULL, started_at TEXT NOT NULL, finished_at TEXT, stats TEXT);
-CREATE TABLE content (id INTEGER PRIMARY KEY, sha256 BLOB NOT NULL UNIQUE, size INTEGER);
-CREATE TABLE folder (id INTEGER PRIMARY KEY, root_id INTEGER NOT NULL REFERENCES root (id), path TEXT NOT NULL, UNIQUE (root_id, path));
-CREATE TABLE file_version (id INTEGER PRIMARY KEY, folder_id INTEGER NOT NULL REFERENCES folder (id), name TEXT NOT NULL,
-    content_id INTEGER NOT NULL REFERENCES content (id), mtime_ns INTEGER, inode INTEGER,
-    added_in_scan_id INTEGER NOT NULL REFERENCES scan (id), removed_in_scan_id INTEGER REFERENCES scan (id));
-CREATE INDEX file_version_current ON file_version (folder_id, name) WHERE removed_in_scan_id IS NULL;
-CREATE INDEX file_version_content ON file_version (content_id);
-CREATE INDEX file_version_inode ON file_version (inode);
-CREATE INDEX scan_root ON scan (root_id);
-PRAGMA user_version = 1;
-"""
-
-
-def test_catalog_of_the_oldest_format_is_upgraded(tmp_path):
-    path = tmp_path / "catalog.db"
-    connection = sqlite3.connect(path)
-    connection.executescript(OLD_SCHEMA)
-    connection.executescript(
-        f"""
-        INSERT INTO root VALUES (1, 'pool', '/mnt/pool', 'nas', '2025-01-01T00:00:00+00:00');
-        INSERT INTO scan VALUES (1, 1, '', 'scan', '/mnt/pool', 'complete', '2025-01-01T00:00:00+00:00', NULL, NULL);
-        INSERT INTO content VALUES (1, x'{HASH_A.hex()}', 5), (2, x'{HASH_B.hex()}', 6);
-        INSERT INTO folder VALUES (1, 1, 'U\u0308bersicht');
-        INSERT INTO file_version VALUES (1, 1, 'O\u0308l.jpg', 1, 111, 42, 1, NULL);
-        -- The same file twice, as two scans at the same time could record it:
-        INSERT INTO file_version VALUES (2, 1, 'twice.txt', 1, 111, 43, 1, NULL), (3, 1, 'twice.txt', 2, 112, 43, 1, NULL);
-        """
-    )
-    connection.close()
-
-    db = open_catalog(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
-    # Umlauts are written the usual way now, and of the two records only the newer one is left.
-    assert catalog_state(db, "pool") == {"\u00dcbersicht/\u00d6l.jpg": HASH_A, "\u00dcbersicht/twice.txt": HASH_B}
-    upgraded = [row[0] for row in db.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name")]
-    db.close()
-
-    # An upgraded catalog has the same indexes as a new one.
-    new = open_catalog(tmp_path / "new.db")
-    expected = [row[0] for row in new.execute("SELECT sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name")]
-    new.close()
-    assert [" ".join(sql.split()) for sql in upgraded] == [" ".join(sql.split()) for sql in expected]
-
-
 def test_opening_a_new_catalog_waits_for_another_program_that_is_creating_it(tmp_path):
     path = tmp_path / "catalog.db"
     other_program = sqlite3.connect(path, check_same_thread=False)
