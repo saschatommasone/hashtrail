@@ -23,7 +23,7 @@ from hashtrail.scan.results import ScanCancelled, describe_skipped
 from hashtrail.scan.scanner import scan_address
 from hashtrail.steps import Step, listening
 
-from helpers import scan_tree, sha256, write_files
+from helpers import catalog_state, disk_state, scan_tree, sha256, write_files
 
 
 def counts(report) -> dict[str, tuple]:
@@ -80,6 +80,19 @@ def test_own_patterns_and_own_files(db, tmp_path):
     scan_address(db, str(tmp_path), root_name="all", also_exclude=["*.tmp"], use_default_excludes=False)
     found = counts(skipped_by_last_scan(db, require_root(db, "all")))
     assert found["*.tmp"] == (0, 1, None) and found[OWN_FILES][1] >= 1 and ".DS_Store" not in found
+
+
+def test_later_scans_remember_that_nothing_is_skipped(db, tmp_path):
+    """Else, the next scan would skip files that are in the catalog already, and mark them as removed."""
+    write_files(tmp_path / "nas", NAS)
+    everything = scan_tree(db, tmp_path / "nas", "nas", use_default_excludes=False)
+    write_files(tmp_path / "nas", {"new/Thumbs.db": "x"})
+    later = scan_tree(db, tmp_path / "nas", "nas")
+    assert (later.stats.files_seen, later.stats.removed) == (everything.stats.files_seen + 1, 0)
+    assert set(catalog_state(db, "nas")) == set(disk_state(tmp_path / "nas"))
+    scan_tree(db, tmp_path / "nas", "nas", use_default_excludes=True)  # until somebody wants it in another way
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert "Thumbs.db" in counts(skipped_by_last_scan(db, require_root(db, "nas")))
 
 
 def test_scan_of_a_part_says_nothing_about_the_rest(db, tmp_path):

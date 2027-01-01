@@ -64,6 +64,7 @@ def test_rules_can_be_changed_and_stored_as_text():
     restored = ExcludeRules.from_text(rules.to_text())
     assert restored.own_patterns == ("*.tmp", "cache") and restored.matches("Thumbs.db")
     assert not ExcludeRules.from_text(rules.changed(use_defaults=False).to_text()).matches("Thumbs.db")
+    assert not ExcludeRules.from_text(ExcludeRules(use_defaults=False).to_text()).matches("Thumbs.db")  # also without own patterns
 
 
 def test_patterns_match_however_umlauts_are_written():

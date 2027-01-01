@@ -78,11 +78,33 @@ def everything_in_backup(file: Path, tmp_path: Path) -> list:
     return everything_in(copy)
 
 
-def test_numbers_of_scans_are_not_used_again(catalog, tmp_path):
-    restore(catalog, find_backups(catalog)[0])
+@pytest.mark.parametrize("state", ["healthy", "root removed", "beginning", "middle", "gone"])
+def test_numbers_of_scans_are_not_used_again(catalog, tmp_path, state):
+    """The log already has a scan 2. If the catalog can't tell its last number anymore, its backups can."""
+    with closing(open_catalog(catalog)) as db:
+        back_up(db)
+        if state == "root removed":  # together with all its scans
+            forget_root(db, require_root(db, "data"))
+    if state not in ("healthy", "root removed"):
+        damage(catalog, state)
+    restore(catalog, find_backups(catalog)[-1])
     with closing(open_catalog(catalog)) as db:
         assert [scan["id"] for scan in list_scans(db)] == [1]
-        assert scan_tree(db, tmp_path / "data", "data").scan_id == 3  # the log already has a scan 2
+        assert scan_tree(db, tmp_path / "data", "data").scan_id == 3
+
+
+def test_open_window_goes_on_with_the_same_catalog(catalog, tmp_path):
+    """If a healthy catalog was replaced as a file, an open window would go on writing to the old one, and that would be lost."""
+    [backup] = find_backups(catalog)
+    with closing(open_catalog(catalog)) as window:
+        assert len(list_scans(window)) == 2
+        file_before = catalog.stat().st_ino
+        restore(catalog, backup)
+        assert catalog.stat().st_ino == file_before
+        assert [scan["id"] for scan in list_scans(window)] == [1]  # it sees the older state
+        number = scan_tree(window, tmp_path / "data", "data").scan_id
+    with closing(open_catalog(catalog)) as db:
+        assert sorted(scan["id"] for scan in list_scans(db)) == [1, number]
 
 
 @pytest.mark.parametrize("how", ["beginning", "middle", "gone"])

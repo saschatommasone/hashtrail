@@ -198,6 +198,15 @@ def test_beginning_of_a_hash_is_enough_if_it_is_clear(db, tmp_path, monkeypatch)
     assert resolve_content_hash(db, whole[:8]) == sha256("charlie")
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
+def test_file_that_cannot_be_read_has_no_hash(db, tmp_path):
+    """"No other place has this content" would be a wrong answer: nobody knows the content."""
+    write_files(tmp_path, {"locked.txt": "alpha"})
+    (tmp_path / "locked.txt").chmod(0)
+    with pytest.raises(HashtrailError, match="locked.txt can't be read: Permission denied."):
+        resolve_content_hash(db, str(tmp_path / "locked.txt"))
+
+
 def test_reading_a_big_file_can_be_stopped(db, tmp_path):
     write_files(tmp_path, {"film.mp4": "x" * 3_000_000})
     chunks = []
