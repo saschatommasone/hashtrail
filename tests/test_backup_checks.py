@@ -678,6 +678,7 @@ def test_backup_of_time_machine_does_not_last_either(db, tmp_path, place):
     assert files_without_copy_in_other_roots(db, mac) == []  # if the disk of the Mac breaks, it is there
 
 
+@pytest.mark.skipif(not hasattr(os, "chflags"), reason="only on a Mac")
 def test_copy_that_is_only_in_the_cloud_is_no_copy(db, tmp_path, monkeypatch):
     # A Mac can remove the content of a file from its disk, and leave it in iCloud. The file still looks the same.
     simulate_cloud(monkeypatch)
