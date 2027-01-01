@@ -470,7 +470,7 @@ def test_same_file_reached_in_two_ways_is_not_deleted(db, tmp_path, script, is_r
     usb, nas = tmp_path / "usb", tmp_path / "nas"
     copy, renamed = f"{nas}/a.jpg", f"{nas}/a.jpg.hashtrail-delete"
     there, back = (f"/bin/cp {copy} {renamed}", f"/bin/rm {renamed}") if is_remembered else (f"/bin/mv {copy} {renamed}", f"/bin/mv {renamed} {copy}")
-    write_files(tmp_path / "programs", {"mv": f'#!/bin/sh\n/bin/mv "$@"\ncase $1 in *a.jpg) {there} ;; *a.jpg.*) {back} ;; esac\n'})
+    write_files(tmp_path / "programs", {"mv": f'#!/bin/sh\n/bin/mv "$@"\nshift # -n\ncase $1 in *a.jpg) {there} ;; *a.jpg.*) {back} ;; esac\n'})
     (tmp_path / "programs/mv").chmod(0o755)
     script.set_trash(NO_TRASH)
     result = script.run(answer="y\ndelete\n") if is_asked else script.run("--delete")
@@ -608,6 +608,31 @@ def test_no_file_keeps_its_other_name_if_the_script_is_stopped(db, tmp_path, scr
     assert result.returncode == 130 and "Go on?" in result.stdout
     assert files_in(tmp_path / "usb") in (set(files), set(files) - {"a.jpg"})  # whole files, with their own names
     assert files_in(tmp_path / "nas") == set(files)
+
+
+def test_file_that_somebody_saves_while_the_old_one_is_compared_is_not_replaced(db, tmp_path, script):
+    """Comparing a big file takes a while. Meanwhile, it has another name, so a program can save a new one with the old name."""
+    scan(db, tmp_path, usb={"a.txt": "old"}, nas={"a.txt": "old"})
+    save_script(plan(db, "usb:"), script.file)
+    usb, nas = tmp_path / "usb", tmp_path / "nas"
+    write_files(tmp_path / "programs", {"cmp": f"#!/bin/sh\necho new >{usb}/a.txt\necho different >{nas}/a.txt\nexit 1\n"})
+    (tmp_path / "programs/cmp").chmod(0o755)
+    output = script.run("--delete").stdout
+    assert "0 deleted, 1 left alone." in output and f"The old file still exists, but is now called:\n    {usb}/a.txt.hashtrail-delete\n" in output
+    assert (usb / "a.txt").read_text() == "new\n" and (usb / "a.txt.hashtrail-delete").read_text() == "old"
+
+
+@pytest.mark.parametrize("rm", ["exit 0", '/bin/rm "$@"; exit 1'])
+def test_script_looks_whether_a_file_is_gone(db, tmp_path, script, rm):
+    """What rm says about it doesn't count."""
+    scan(db, tmp_path, usb={"a.txt": "a"}, nas={"a.txt": "a"})
+    save_script(plan(db, "usb:"), script.file)
+    write_files(tmp_path / "programs", {"rm": f"#!/bin/sh\n{rm}\n"})
+    (tmp_path / "programs/rm").chmod(0o755)
+    output = script.run("--delete").stdout
+    gone = not files_in(tmp_path / "usb")
+    assert ("1 deleted, 0 left alone." if gone else "0 deleted, 1 left alone.") in output
+    assert gone or files_in(tmp_path / "usb") == {"a.txt"}
 
 
 @pytest.mark.parametrize("how", [signal.SIGHUP, signal.SIGINT, signal.SIGTERM])

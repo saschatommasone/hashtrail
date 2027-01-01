@@ -87,6 +87,7 @@ finish() {
     fi
 }
 
+@SAY_OTHER_NAME@
 move_to_trash() { # FILE
     if command -v trash >/dev/null 2>&1; then trash "$1"; else gio trash "$1"; fi
 }
@@ -94,14 +95,16 @@ move_to_trash() { # FILE
 delete_for_good() { # FILE COPY
     # First, it gets another name. If the copy has that name then, too, or is gone, both are the same file, reached in two
     # ways. (It can seem to be there under its former name, too: computers remember the names on network disks for a while.)
-    # (What counts is whether it has the new name: mv can be stopped right after it has done its work.)
-    if [ -e "$1.hashtrail-delete" ] || { ! mv "$1" "$1.hashtrail-delete" && [ ! -e "$1.hashtrail-delete" ]; }; then
+    # What counts is what is there after mv and rm: they can be stopped right after they have done their work.
+    if [ -e "$1.hashtrail-delete" ] || { mv -n "$1" "$1.hashtrail-delete"; [ ! -e "$1.hashtrail-delete" ]; }; then
         leave_alone "It can't be deleted."
-    elif [ ! -e "$2.hashtrail-delete" ] && cmp -s "$1.hashtrail-delete" "$2" && rm -f "$1.hashtrail-delete"; then
+        say_other_name "$1.hashtrail-delete"
+    elif [ ! -e "$2.hashtrail-delete" ] && cmp -s "$1.hashtrail-delete" "$2" && { rm -f "$1.hashtrail-delete"; [ ! -e "$1.hashtrail-delete" ]; }; then
         note_removed "$2"
     else
-        mv "$1.hashtrail-delete" "$1"
+        mv -n "$1.hashtrail-delete" "$1" # -n: somebody can have saved a new file with this name in the meantime
         leave_alone "The copy is different, can't be read, or is the same file: $2"
+        say_other_name "$1.hashtrail-delete"
     fi
 }
 
@@ -138,11 +141,12 @@ remove() { # FILE COPY
         exit 130
     fi
     if [ ! -e "$1" ] && [ -f "$1.hashtrail-delete" ]; then
-        mv "$1.hashtrail-delete" "$1" # the script was killed in the middle of this file the last time
+        mv -n "$1.hashtrail-delete" "$1" # the script was killed in the middle of this file the last time
     fi
     printf '%s: ' "$1" # comparing big files takes a while
     if [ -L "$1" ] || [ ! -f "$1" ]; then
         leave_alone "It isn't there anymore."
+        say_other_name "$1.hashtrail-delete"
     elif [ -L "$2" ] || [ ! -f "$2" ]; then
         leave_alone "The copy isn't there: $2"
     elif [ "$1" -ef "$2" ]; then

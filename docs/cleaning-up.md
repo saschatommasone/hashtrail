@@ -62,6 +62,8 @@ two scripts that clean up two folders in both directions do no harm: the second 
 - **Many network disks have no Trash.** The script notices that at the first file, and asks what to do: type `delete` to delete the files for good, each only after
   it was compared with its copy. If you only press Enter, nothing is changed. To delete them for good from the start, use `sh cleanup.sh --delete`. (Some NAS have
   a recycle bin of their own. If it is switched on, the files may still be there afterwards, with `.hashtrail-delete` at the end of their names.)
+- **While a file is deleted for good, it has this ending for a moment.** If the script is killed right then, or if the disk refuses to give the file its old name
+  back, run the script again: it puts the file back first.
 - **Nothing outside of the folder is ever removed.** With `--keep nas:Photos` (in the window: "if there is a copy"), only copies in that folder count.
 - Copies in a root that you have marked as a backup ("Backup: copies in here are wanted") only count if you name that root as the place of the copies. A backup is
   meant to be the second copy, not the only one.

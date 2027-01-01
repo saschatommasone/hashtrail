@@ -173,6 +173,9 @@ Also:
 - If only a folder of a root was scanned, the result says so: "nas:Photos is scanned", and not "nas is scanned".
 - In the lists of the window, the name of the root is bold now, e.g. **nas**:Photos/2024. If a path is too long, only the part after the name is shortened.
 - Ctrl-C ends the scripts of hashtrail at once while they ask something. Before, a Mac first waited for Enter.
+- **Cleaning up with `--delete`:** while a file is compared with its copy, it has another name, and gets its old one back if they are different. If a program had
+  saved a new file with the old name in the meantime, that one was replaced. Now both stay, and the script says what the old one is called. It also looks
+  whether a file is really gone before it says "deleted". Scripts that you have saved before don't do that: save them again.
 - On some Linux systems, a disk that isn't connected counted as deleted after a restart, because the folder `/run/media` is only there while a disk is.
 - Looking for files that were changed before 1677 or after 2262, e.g. because of a typo in the year, ended with an error, in the window and with `hashtrail
   find`.
