@@ -65,6 +65,9 @@ Safer answers:
 - In the window, good answers of "Can I delete a folder?" and "Where else is this file?" are replaced after 10 minutes. Before, they stayed green for days,
   although somebody could have deleted the copies since.
 - "Can I delete a folder?" says if the copies were read only once, a long time ago.
+- **Another disk with the same name:** if many files are missing in a scan, hashtrail asks whether this is the right disk. It didn't do that if the files on the
+  other disk had the same sizes and dates, and the disk had given them the same numbers: then they seemed to be renamed. So the catalog could take over the
+  wrong disk.
 - The lists of files without a backup, of lost files and so on are now about the same moment as the doubts that are mentioned with them. If a scan got to
   its end right in between, the list was from before that, but the hint that this scan isn't complete was gone.
 - `hashtrail compare` ends with exit code 3 if two folders seem to be the same, but there is a reason to doubt that, e.g. because both are probably one and

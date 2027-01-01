@@ -8,7 +8,7 @@ one. If that also has the same size and time, the two look alike, and the new fi
 of the deleted one. This does happen: uncompressed photos of a burst all have the same size and were
 taken in the same second. If one of them is deleted and another one copied to the disk, or if all are
 restored from a backup, their numbers get mixed up. So the number only counts if size and time
-really say which file it is (see `KnownFiles._hash_of`). In any doubt, the file has to be read.
+really say which file it is (see `KnownFiles._compare`). In any doubt, the file has to be read.
 """
 
 import sqlite3
@@ -45,6 +45,7 @@ class KnownFile:
 
     other_names: Sequence[KnownName]
     sha256: bytes | None  # its hash. None if it could be another file: then it has to be read
+    can_be_chance: bool  # nothing says that it was moved: another file can easily have the same number, size and time
 
 
 class KnownFiles:
@@ -88,14 +89,12 @@ class KnownFiles:
             if file.size_and_time in known and place not in other_names
         }
         return {
-            place: KnownFile(names, self._hash_of(files[place], names, doubtful))
+            place: self._compare(files[place], names, doubtful)
             for place, names in other_names.items()
         }
 
-    def _hash_of(
-        self, file: ObservedFile, other_names: Sequence[KnownName], doubtful: Collection[SizeAndTime]
-    ) -> bytes | None:
-        """The hash of a file, if it is certainly the one that the catalog knows as `other_names`.
+    def _compare(self, file: ObservedFile, other_names: Sequence[KnownName], doubtful: Collection[SizeAndTime]) -> KnownFile:
+        """Is a file certainly the one that the catalog knows as `other_names`? Then its hash is known.
 
         It isn't certain if
 
@@ -105,16 +104,15 @@ class KnownFiles:
           names of its files are the same.)
         """
         if file.identity in self._hashes_of_linked_files:
-            return self._hashes_of_linked_files[file.identity]
+            return KnownFile(other_names, self._hashes_of_linked_files[file.identity], can_be_chance=False)
         hashes = {known.sha256 for known in other_names}
-        if len(hashes) != 1 or file.size_and_time in doubtful or file.size_and_time in self._ambiguous:
-            return None
-        if file.mtime_ns in self._common_times:
-            return None
+        others_look_the_same = (
+            file.size_and_time in doubtful or file.size_and_time in self._ambiguous or file.mtime_ns in self._common_times
+        )
         has_exact_time = file.mtime_ns % ROUNDED_TO_NS != 0
-        if not has_exact_time and all(known.name != file.name for known in other_names):
-            return None
-        return hashes.pop()
+        has_same_name = any(known.name == file.name for known in other_names)
+        is_certain = len(hashes) == 1 and not others_look_the_same and (has_exact_time or has_same_name)
+        return KnownFile(other_names, hashes.pop() if is_certain else None, others_look_the_same and not has_same_name)
 
     # Looking through all files of the root takes a moment, so this is only done if it is needed.
 

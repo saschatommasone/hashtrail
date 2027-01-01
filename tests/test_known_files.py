@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 from hashtrail.analysis.coverage import check_coverage
-from hashtrail.catalog.roots import require_root
+from hashtrail.catalog.roots import require_root, set_root_schedule
+from hashtrail.scan.results import MassRemovalRefused
 
 from helpers import (
     FIXED_MTIME,
@@ -19,6 +20,7 @@ from helpers import (
     copy_folder,
     disk_state,
     give_own_times,
+    let_days_pass,
     scan_tree,
     set_mtime,
     sha256,
@@ -134,7 +136,49 @@ def test_time_that_many_files_have_is_no_evidence(db, tmp_path, given_numbers):
     assert catalog_state(db, "test") == disk_state(folder)
 
 
+@pytest.mark.parametrize(("count", "is_automatic"), [(5, True), (300, False)])
+def test_other_disk_is_noticed_although_its_files_have_the_same_numbers(db, tmp_path, monkeypatch, count, is_automatic):
+    """Both are called "NO NAME", and the files on both have the same size and time. That doesn't mean that they were only renamed."""
+    numbers: dict[int, int] = {}
+    simulate_inodes(monkeypatch, lambda inode: numbers.setdefault(inode, len(numbers) + 1))  # each disk begins with 1
+    stick = tmp_path / "NO NAME"
+    write_files(stick, {f"old {number:03}.txt": f"old {number:03}" for number in range(count)})
+    scan_tree(db, stick, "stick")
+    before = catalog_state(db, "stick")
+    set_root_schedule(db, require_root(db, "stick"), "day")
+    let_days_pass(db, 1)
+    shutil.rmtree(stick)
+    numbers.clear()
+    write_files(stick, {f"new {number:03}.txt": f"new {number:03}" for number in range(count)})
+    with pytest.raises(MassRemovalRefused, match=f"{count} of {count} files are missing"):
+        scan_tree(db, stick, "stick", is_automatic=is_automatic)
+    assert catalog_state(db, "stick") == before
+
+
 # --- moved and renamed files -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("second_of", "new_place"),
+    [
+        (lambda number: number, "photos/Norway {}.jpg"),
+        (lambda number: number if number > 120 else number // 4, "photos/Norway {}.jpg"),
+        (lambda number: 0, "Norway/{}.jpg"),
+    ],
+    ids=["new names", "new names, and some were taken in the same second", "new folder for files of the same time"],
+)
+def test_renaming_many_files_is_no_reason_to_worry(db, tmp_path, second_of, new_place):
+    """Also if they have to be read, because number, size and time don't say for sure which file is which."""
+    data = tmp_path / "data"
+    write_files(data, {f"photos/{number}.jpg": f"photo {number:03}" for number in range(300)})
+    for number in range(300):
+        set_mtime(data / f"photos/{number}.jpg", FIXED_MTIME + second_of(number))
+    scan_tree(db, data)
+    (data / "Norway").mkdir()
+    for number in range(300):
+        (data / f"photos/{number}.jpg").rename(data / new_place.format(number))
+    scan_tree(db, data)
+    assert catalog_state(db, "test") == disk_state(data)
 
 
 def test_files_with_exact_times_are_recognised_under_any_name(db, tmp_path):

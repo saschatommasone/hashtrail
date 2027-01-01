@@ -343,6 +343,7 @@ class SnapshotRecorder:
         self._removed_version_ids: list[int] = []
         # Of those, the ones that are no reason to worry: skipped now, or found under a new name.
         self._explained_version_ids: set[int] = set()
+        self._maybe_renamed_ids: set[int] = set()  # the same, but the new name can also be that of another file (see known_files.py)
 
         # For each file that was found under a new name: the versions with its former names.
         self._found_again: list[set[int]] = []
@@ -461,7 +462,8 @@ class SnapshotRecorder:
         self._look_for_them_elsewhere(known_files.values())
         for index, known_file in known_files.items():
             place = places[index]
-            self._explained_version_ids.update(name.version_id for name in known_file.other_names)
+            explained = self._maybe_renamed_ids if known_file.can_be_chance else self._explained_version_ids
+            explained.update(name.version_id for name in known_file.other_names)
             # Verifying means reading every file, also moved ones. And only reading a file downloads it. If it couldn't be read before, there or
             # here, it probably still can't, and nobody would notice that.
             places_so_far = {to_check[place].path, *(name.path for name in known_file.other_names)}
@@ -545,6 +547,10 @@ class SnapshotRecorder:
             return
         removed = set(self._removed_version_ids)
         missing = removed - self._explained_version_ids
+        # Somebody can have renamed some photos of a burst. But if most files are missing, or only seem to have another name, this is
+        # probably another disk.
+        if not self._are_most(missing):
+            missing -= self._maybe_renamed_ids
         if self._are_suspiciously_many(missing):
             # Moved files are no reason to worry, also if an earlier scan has recorded their new
             # names already, but was stopped before it could record that the old names are gone.
