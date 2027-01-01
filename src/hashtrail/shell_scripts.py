@@ -40,6 +40,15 @@ READ_ANSWER = r"""read_answer() {
 }
 """
 
+# For scripts that give a file another name. If it can't get its old one back, nobody must think that it is gone.
+SAY_OTHER_NAME = r"""say_other_name() { # OTHER_NAME_OF_FILE
+    if [ -e "$1" ]; then
+        printf 'The old file still exists, but is now called:\n    %s\n' "$1"
+        printf 'Run this script again, and it gets its old name back, unless something else has that name by then.\n'
+    fi
+}
+"""
+
 _CONTROL_CHARACTER = re.compile(r"[\x00-\x1f\x7f]")
 
 
@@ -71,6 +80,7 @@ def make_script(template: str, name: str, amount: str, texts: dict[str, str], co
     """
     common_texts = {
         "READ_ANSWER": READ_ANSWER,
+        "SAY_OTHER_NAME": SAY_OTHER_NAME,
         "HASH_OF": HASH_OF,
         "DATE": f"{datetime.now():%Y-%m-%d %H:%M}",
         "NAME": for_comment(name),

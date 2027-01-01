@@ -389,6 +389,25 @@ def test_script_leaves_alone_what_has_changed(db, tmp_path):
     assert after == before
 
 
+def test_script_says_where_the_damaged_file_is(db, tmp_path, monkeypatch):
+    """From a certain moment on, a disk can refuse everything. Then there is no file with the old name, and nobody must think that it is gone."""
+    scan(db, tmp_path, usb={"a": "good"}, nas={"a": "good"})
+    damage(tmp_path / "usb/a", "bad!")
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    save_script(find_damaged_files(db), tmp_path / "repair.sh")
+    new_name = tmp_path / "usb/a (damaged)"
+    write_files(tmp_path / "programs", {"mv": f'#!/bin/sh\n[ ! -e "{new_name}" ] && exec /bin/mv "$@"\nexit 1\n'})
+    (tmp_path / "programs/mv").chmod(0o755)
+    with monkeypatch.context() as refuses:
+        refuses.setenv("PATH", f"{tmp_path}/programs:{os.environ['PATH']}")
+        for reason in ("The new file can't get its name.", "It isn't there anymore."):
+            output = run(tmp_path / "repair.sh").stdout
+            assert f"LEFT ALONE. {reason}\nThe old file still exists, but is now called:\n    {new_name}\nRun this script again" in output
+            assert contents(tmp_path / "usb") == {str(new_name): "bad!"}
+    assert "1 replaced" in run(tmp_path / "repair.sh").stdout  # the disk is all right again
+    assert contents(tmp_path / "usb") == {str(new_name): "bad!", str(tmp_path / "usb/a"): "good"}
+
+
 @pytest.mark.parametrize("seed", range(12))
 def test_nothing_is_lost_whatever_happens(db, tmp_path, seed):
     """No content that was on the disks is missing after the script, also if it is killed at any moment, and a file only gets its own content."""

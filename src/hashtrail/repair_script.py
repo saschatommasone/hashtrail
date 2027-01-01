@@ -69,6 +69,7 @@ finish() {
     fi
 }
 
+@SAY_OTHER_NAME@
 @HASH_OF@
 repair() { # FILE COPY NEW_NAME_OF_FILE INTACT_HASH DAMAGED_HASH
     if [ $is_stopped = yes ]; then
@@ -82,6 +83,7 @@ repair() { # FILE COPY NEW_NAME_OF_FILE INTACT_HASH DAMAGED_HASH
     fi
     if [ -L "$1" ] || [ ! -f "$1" ]; then
         leave_alone "It isn't there anymore."
+        say_other_name "$3"
         return
     fi
     now=$(hash_of "$1")
@@ -130,6 +132,7 @@ replace() { # FILE NEW_NAME_OF_FILE NEW_FILE
         [ -e "$1" ] || mv -n "$2" "$1"
         rm -f "$3"
         leave_alone "The new file can't get its name."
+        say_other_name "$2"
     else
         repaired=$((repaired + 1))
         printf 'replaced. The damaged one is now: %s\n' "$2"

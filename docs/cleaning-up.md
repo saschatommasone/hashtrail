@@ -316,6 +316,8 @@ can't be read anymore. The number of damaged files is also on the page "Roots", 
   damaged at all: a few programs keep the old date of a file on purpose, e.g. for the container of an encrypted disk.
 - **The script checks both files by their hashes** right before it replaces one. If the copy isn't intact anymore, or if you have changed the file since, it is left
   alone. The new file gets the date of the old one.
+- If the new file can't get its name, e.g. because the disk can't be written to anymore, the damaged one gets its old name back. If that isn't possible either, the
+  script says what it is called now. Run it again when the disk is all right: it puts the file back first.
 - **Scan the folder again after that.** Many network disks and disks with FAT or exFAT don't tell hashtrail that the file is another one now. Then only
   `--verify` notices that it is all right again.
 - If a disk damages files again and again, replace the disk.
