@@ -32,10 +32,10 @@ from helpers import FIXED_MTIME, catalog_state, give_own_times, set_mtime, sha25
 
 @pytest.fixture
 def local_ssh(monkeypatch):
-    """Make "ssh" run the command on this computer."""
+    """Make "ssh" run the command on this computer. The shell becomes the helper ("exec"), so who ends the one ends the other, too."""
     if shutil.which("python3") is None:
         pytest.skip("needs python3 on the PATH")
-    monkeypatch.setattr(connection, "ssh_command", lambda address, command, options: ["sh", "-c", command])
+    monkeypatch.setattr(connection, "ssh_command", lambda address, command, options: ["sh", "-c", f"exec {command}"])
 
 
 def test_ssh_addresses():
