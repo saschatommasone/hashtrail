@@ -211,8 +211,8 @@ def _candidates(query: FileQuery) -> tuple[str, dict]:
     limits = {
         "c.size >= :min_size": query.min_size,
         "c.size <= :max_size": query.max_size,
-        "v.mtime_ns >= :changed_from": query.changed_from and to_nanoseconds(query.changed_from),
-        "v.mtime_ns <= :changed_until": query.changed_until and to_nanoseconds(query.changed_until),
+        "v.mtime_ns >= :changed_from": query.changed_from and _time_in_catalog(query.changed_from),
+        "v.mtime_ns <= :changed_until": query.changed_until and _time_in_catalog(query.changed_until),
     }
     conditions += [condition for condition, limit in limits.items() if limit is not None]
     sql = f"""
@@ -223,6 +223,15 @@ def _candidates(query: FileQuery) -> tuple[str, dict]:
         WHERE {" AND ".join(conditions)}
     """
     return sql, {condition.rpartition(":")[2]: limit for condition, limit in limits.items() if limit is not None}
+
+
+def _time_in_catalog(moment: datetime) -> int:
+    """In nanoseconds. Only times from 1677 to 2262 fit into the catalog. What is before or after that becomes the first or the last one."""
+    if moment.year <= 1677:
+        return -(2**63)
+    if moment.year >= 2262:
+        return 2**63 - 1
+    return to_nanoseconds(moment)
 
 
 class _Words:

@@ -564,7 +564,7 @@ def test_odd_input_is_explained_or_understood(tmp_path, monkeypatch, capsys):
 
 ODD_VALUES = [
     "", " ", ":", "::", "data:..", "data://sub//./", "data:missing/x", "a\nb", "data:a\nb", "\udcff", "data:\udcff", "%", "*", "[", "\\", "'", "²", "ü" * 3000,
-    "data:" + "x" * 3000, "9" * 30, "nan", "1e9", "5 KiB", "2026", "2026-13-01", "0001-01-01", "9999-12-31", "2026-01-01 25:00", "ssh://", "smb://nas/x", "last",
+    "data:" + "x" * 3000, "9" * 30, "nan", "1e9", "5 KiB", "2026", "2026-13-01", "0001-01-01", "1600", "3026", "9999-12-31", "2026-01-01 25:00", "ssh://", "smb://nas/x", "last",
 ]  # fmt: skip
 # Commands that only look, with "?" where the odd value goes.
 ONLY_LOOKING = """

@@ -57,6 +57,10 @@ def test_size_and_date(db, tmp_path):
     assert found(db, min_size=100, changed_from=day - timedelta(days=1)) == ["nas:big"]
     assert found(db, changed_until=day - timedelta(days=1)) == ["nas:old"]
     assert found(db, changed_from=day, changed_until=day) == ["nas:big", "nas:small"]  # exactly then
+    # Years that don't fit into the catalog: a typo, or somebody means "all". The window offers every year up to 9999.
+    for long_ago, far_off in ((datetime(1600, 1, 1), datetime(3026, 1, 1)), (datetime.min, datetime.max)):
+        assert found(db, changed_from=far_off) == found(db, changed_until=long_ago) == []
+        assert len(found(db, changed_from=long_ago)) == len(found(db, changed_until=far_off)) == 3
 
 
 def test_files_that_are_gone(db, tmp_path):

@@ -174,6 +174,8 @@ Also:
 - In the lists of the window, the name of the root is bold now, e.g. **nas**:Photos/2024. If a path is too long, only the part after the name is shortened.
 - Ctrl-C ends the scripts of hashtrail at once while they ask something. Before, a Mac first waited for Enter.
 - On some Linux systems, a disk that isn't connected counted as deleted after a restart, because the folder `/run/media` is only there while a disk is.
+- Looking for files that were changed before 1677 or after 2262, e.g. because of a typo in the year, ended with an error, in the window and with `hashtrail
+  find`.
 - For whoever wants to read or change the code: it is simpler in many places, every function has complete type hints, and vague names are gone. Nothing works
   in another way because of that.
 
