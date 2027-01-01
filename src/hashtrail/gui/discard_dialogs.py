@@ -9,7 +9,7 @@ from hashtrail.errors import HashtrailError
 from hashtrail.gui.dialogs import confirm, error_text, show_error
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import VerdictLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import VerdictLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of, show_remarks
 from hashtrail.output import Column
 from hashtrail.paths import location, parse_location, split
 from hashtrail.timestamps import format_local
@@ -112,8 +112,7 @@ class DiscardDialog(QDialog):
         remarks = list(plan.remarks) if plan else []
         if len(contents) > MAX_ROWS:
             remarks.append(f"The first {MAX_ROWS:,} of {len(contents):,} are listed.")
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
-        self.remarks.setVisible(bool(remarks))
+        show_remarks(self.remarks, remarks)
         self.table.set_rows([_row(content) for content in contents[:MAX_ROWS]])
         self.mark_button.setEnabled(bool(contents))
         self.above_button.setEnabled(self._folder_above() is not None)

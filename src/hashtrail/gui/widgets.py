@@ -75,6 +75,12 @@ def hint_label(text: str = "", is_long: bool = True) -> QLabel:
     return label
 
 
+def show_remarks(label: QLabel, remarks: Sequence[str]) -> None:
+    """A line with a bullet for each of them. Without any, the label takes no space."""
+    label.setText("\n".join(f"•  {remark}" for remark in remarks))
+    label.setVisible(bool(remarks))
+
+
 def primary_button(text: str) -> QPushButton:
     """The main action of a page, drawn in the accent color."""
     button = QPushButton(text)

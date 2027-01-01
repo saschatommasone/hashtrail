@@ -21,6 +21,7 @@ from hashtrail.gui.widgets import (
     hint_label,
     primary_button,
     row_of,
+    show_remarks,
 )
 from hashtrail.output import Column
 from hashtrail.rebuild_script import save_script, what_next
@@ -175,8 +176,7 @@ class RebuildDialog(QDialog):
         count = len(plan.missing) + len(plan.files) if plan else 0
         if count > MAX_ROWS:
             remarks.append(f"The first {MAX_ROWS:,} of {count:,} files are listed. The script has all that can be brought back.")
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
-        self.remarks.setVisible(bool(remarks))
+        show_remarks(self.remarks, remarks)
         self.table.set_rows(rows[:MAX_ROWS])
         self.save_button.setEnabled(plan is not None and bool(plan.files))
 

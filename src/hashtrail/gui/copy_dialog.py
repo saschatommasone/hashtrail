@@ -22,6 +22,7 @@ from hashtrail.gui.widgets import (
     hint_label,
     primary_button,
     row_of,
+    show_remarks,
 )
 from hashtrail.output import Column
 from hashtrail.scan.targets import folder_outside, resolve_location
@@ -138,8 +139,7 @@ class CopyDialog(QDialog):
         files, remarks = (plan.files, list(plan.remarks)) if plan else ((), [])
         if len(files) > MAX_ROWS:
             remarks.append(f"The first {MAX_ROWS:,} files are listed. The script has all of them.")
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
-        self.remarks.setVisible(bool(remarks))
+        show_remarks(self.remarks, remarks)
         rows = [{"location": file.file.label, "size": file.size, "copy": str(file.copy_on_disk)} for file in files[:MAX_ROWS]]
         self.table.set_rows(rows, keys=files[:MAX_ROWS])
         self.save_button.setEnabled(bool(files))

@@ -16,7 +16,18 @@ from hashtrail.gui.dialogs import error_text, save_script_with_dialog, show_on_d
 from hashtrail.gui.jobs import ReportProgress
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import STOPPED, BusyLine, Choice, VerdictLabel, dropped_paths, hint_label, page_layout, primary_button, row_of
+from hashtrail.gui.widgets import (
+    STOPPED,
+    BusyLine,
+    Choice,
+    VerdictLabel,
+    dropped_paths,
+    hint_label,
+    page_layout,
+    primary_button,
+    row_of,
+    show_remarks,
+)
 from hashtrail.output import Column
 from hashtrail.paths import location, split
 from hashtrail.scan.targets import resolve_location
@@ -145,8 +156,7 @@ class CleanupPage(QWidget):
         self._show_details(remarks, plan.files[:MAX_ROWS])
 
     def _show_details(self, remarks: Sequence[str], files: Sequence[SuperfluousFile]) -> None:
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
-        self.remarks.setVisible(bool(remarks))
+        show_remarks(self.remarks, remarks)
         rows = [{"location": file.file.label, "size": file.size, "stays": file.stays.label} for file in files]
         self.table.set_rows(rows, keys=files)
         self.save_button.setEnabled(bool(files))

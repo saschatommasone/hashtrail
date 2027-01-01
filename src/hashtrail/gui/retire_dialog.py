@@ -23,6 +23,7 @@ from hashtrail.gui.widgets import (
     hint_label,
     primary_button,
     row_of,
+    show_remarks,
 )
 from hashtrail.output import Column
 from hashtrail.steps import StopCheck
@@ -113,7 +114,7 @@ class RetireDialog(QDialog):
             folders = [root.report.folder for root in plan.roots if root.report]
             self.session.could_go += [folder for folder in folders if folder not in self.session.could_go]
         remarks = plan.remarks if plan else []
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
+        show_remarks(self.remarks, remarks)
         self.remarks_area.setVisible(bool(remarks))
         roots = plan.roots if plan else ()
         rows = [{"name": root.name, "missing": root.missing, "missing_bytes": root.missing_bytes, "state": root.state} for root in roots]

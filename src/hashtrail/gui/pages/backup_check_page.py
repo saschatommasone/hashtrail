@@ -45,6 +45,7 @@ from hashtrail.gui.widgets import (
     page_layout,
     primary_button,
     row_of,
+    show_remarks,
 )
 from hashtrail.output import Column
 from hashtrail.paths import location, split
@@ -146,8 +147,7 @@ class _CheckTab(QWidget):
         count = len(rows) if count is None else count
         if count > MAX_ROWS:
             remarks = [*remarks, f"The first {MAX_ROWS:,} of {count:,} files are listed."]
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
-        self.remarks.setVisible(bool(remarks))
+        show_remarks(self.remarks, remarks)
         self.table.set_rows(rows[:MAX_ROWS], keys=places[:MAX_ROWS])
 
 

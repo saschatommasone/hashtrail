@@ -11,7 +11,7 @@ from hashtrail.gui.dialogs import error_text, show_place
 from hashtrail.gui.jobs import Work
 from hashtrail.gui.session import LatestSearch, Session
 from hashtrail.gui.tables import DataTable
-from hashtrail.gui.widgets import STOPPED, BusyLine, VerdictLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of
+from hashtrail.gui.widgets import STOPPED, BusyLine, VerdictLabel, close_button_of, dialog_layout, hint_label, primary_button, row_of, show_remarks
 from hashtrail.output import Column
 from hashtrail.units import format_count, format_size
 
@@ -93,8 +93,7 @@ class SkippedDialog(QDialog):
 
     def _show(self, verdict: str, tone: str, remarks: list[str], names: tuple[SkippedName, ...]) -> None:
         self.verdict.show_verdict(verdict, tone)
-        self.remarks.setText("\n".join(f"•  {remark}" for remark in remarks))
-        self.remarks.setVisible(bool(remarks))
+        show_remarks(self.remarks, remarks)
         self.names.set_rows([vars(name) for name in names], keys=[name.name for name in names])
         if names:
             self.names.selectRow(0)
