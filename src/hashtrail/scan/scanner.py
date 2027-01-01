@@ -87,7 +87,6 @@ def scan_address(
     record_options = {
         "kind": "verify" if verify else "scan",
         "jobs": jobs,
-        "verify": verify,
         "allow_mass_removal": allow_mass_removal,
         "is_automatic": is_automatic,
         "on_progress": on_progress,

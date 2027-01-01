@@ -107,7 +107,6 @@ def record_snapshot(
     started_at: str | None = None,
     jobs: int = 4,
     hasher: Hasher | None = None,
-    verify: bool = False,
     excludes: ExcludeRules | None = None,
     allow_mass_removal: bool = False,
     is_automatic: bool = False,
@@ -125,9 +124,8 @@ def record_snapshot(
     `folder_listings` must describe every folder of the subtree: a folder that is missing
     counts as deleted (unless it lies below a folder that couldn't be read). A None among
     the listings means "still waiting for the next one": a chance to stop the scan.
-    `kind` is "scan", "verify" or "import", and `source` says where the snapshot came from.
+    `kind` is "scan", "verify" (read every file again, see the module description) or "import", and `source` says where the snapshot came from.
     Files are hashed by `hasher`, by default in `jobs` threads on this computer.
-    `verify` reads every file again (see the module description).
     `excludes` are the rules the listings were made with: files that are only missing
     because they are skipped now are no reason to suspect a mistake.
     `is_automatic` says that nobody has started this scan, so nobody may notice what it does. Then it is
@@ -157,7 +155,7 @@ def record_snapshot(
         subtree,
         hasher=hasher or LocalHasher(jobs),
         max_files_waiting=jobs * QUEUED_FILES_PER_JOB,
-        verify=verify,
+        verify=kind == "verify",
         excludes=excludes or ExcludeRules(),
         allow_mass_removal=allow_mass_removal,
         is_automatic=is_automatic,
