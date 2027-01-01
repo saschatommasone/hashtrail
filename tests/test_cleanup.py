@@ -11,6 +11,7 @@ import shlex
 import shutil
 import signal
 import subprocess
+from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -321,6 +322,17 @@ def test_search_can_be_stopped(db, tmp_path):
     scan(db, tmp_path, usb={"a.jpg": "a"}, nas={"a.jpg": "a"})
     with pytest.raises(ScanCancelled):
         plan(db, "usb:", should_stop=lambda: True)
+
+
+@pytest.mark.parametrize("also_inside", [False, True])
+def test_disk_is_asked_about_each_file_only_once(db, tmp_path, monkeypatch, also_inside):
+    """On a network disk, each question takes some milliseconds, and there can be a hundred thousand files."""
+    files, copies = ({f"{folder}{number}.jpg": f"text {number}" for number in range(5)} for folder in ("", "copies/"))
+    scan(db, tmp_path, **({"usb": files | copies} if also_inside else {"usb": files, "nas": copies}))
+    asked, lstat = Counter(), os.lstat
+    monkeypatch.setattr(os, "lstat", lambda path, **options: asked.update([str(path)]) or lstat(path, **options))
+    assert len(plan(db, "usb:", also_inside=also_inside).files) == len(files)
+    assert [count for path, count in asked.items() if path.endswith(".jpg")] == [1] * 2 * len(files)
 
 
 def test_files_that_the_user_wants_to_keep(db, tmp_path):

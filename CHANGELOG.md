@@ -119,6 +119,8 @@ Faster, and easier with big or slow disks:
 
 - **"Can I delete a folder?" is several times faster on network disks,** and so are "Copy these first…" and "Retire this disk…". Every file and every copy
   is still looked at, but now 8 at the same time, and not one after the other.
+- **"Clean up" takes half the time on network disks:** it asks the disk only once about each file. "Damaged files" is about 6 times faster there, and doesn't
+  wait for any disk if nothing is damaged. And with a million files in the catalog, each scan on the command line begins more than a second earlier.
 - **Files that exist thousands of times,** such as licences, icons and thumbnails: with many of them, "Files without backup", "Can I delete a folder?",
   "Clean up" and "Lost files" could take minutes, or never end, because each file was compared with each other one that has the same content. Now it is a
   few seconds, also with more than a million files.

@@ -219,14 +219,13 @@ class DiskCheck:
             return False
         return not self.are_on_different_disks(checked_file, copy)
 
-    def could_be_one_file(self, one: Location, other: Location) -> bool:
-        """True if two places are the same file on the disk, or if that can't be ruled out.
+    def could_be_one_file(self, one: Location, details: os.stat_result | None, other: Location, other_details: os.stat_result | None) -> bool:
+        """True if two places are the same file on the disk, or if that can't be ruled out. The details are what the disk says about them.
 
         It can have two names there (hard links). Or it is reached in two ways, see `is_same_file_elsewhere`.
         """
-        details, other_details = details_of(self.place_of(one)), details_of(self.place_of(other))
         if details is None or other_details is None:
-            return True  # one of them has just disappeared
+            return True  # one of them isn't there
         if details.st_ino != other_details.st_ino:
             return False
         return details.st_dev == other_details.st_dev or not self.are_on_different_disks(one, other)

@@ -19,6 +19,7 @@ removes files, the list is even more careful than coverage.py:
 - An empty file wastes no space, and may be there on purpose.
 """
 
+import os
 import sqlite3
 from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
@@ -283,7 +284,7 @@ class _Finder:
         self._connected = {root.id for root in self._roots.values() if is_connected(root)}
         self._lookalikes = set(find_lookalike_roots(self.db, self.root))
         self._unreadable_ids = unreadable_version_ids(self.db)
-        self._problems: dict[int, str] = {}  # version id -> see `problem_with`
+        self._looked_at: dict[int, tuple[str, os.stat_result | None]] = {}  # version id -> see `_look_at`; only of the files with the same content
 
     def count_files_to_clean(self) -> int:
         """All files that the user wants to clean up, also those without any copy."""
@@ -321,6 +322,7 @@ class _Finder:
             {"root_id": self.root.id, "folder": self.folder, "min_size": min_size},
         )
         for _, group in groupby(rows, key=lambda row: row["content_id"]):
+            self._looked_at.clear()
             yield [self._file_from(row) for row in group]
 
     def _file_from(self, row: sqlite3.Row) -> Copy:
@@ -349,16 +351,16 @@ class _Finder:
 
     def find_copy(self, file: Copy, others: Sequence[Copy]) -> tuple[Copy | None, str]:
         """One of `others` that can stay instead of the file. If there is none: None, and why."""
-        why_not = self.problem_with(file)
+        why_not, details = self._look_at(file)
         if why_not:
             return None, why_not
         for other in others:
-            problem = self.problem_with(other)
+            problem, other_details = self._look_at(other)
             if problem:
                 why_not = f"the copy {other.location.label} doesn't count: {problem}"
             elif other.root.name in self._lookalikes:
                 why_not = f"{other.root.name} looks like the same folder, reached in another way"
-            elif self._disk.could_be_one_file(file.location, other.location):
+            elif self._disk.could_be_one_file(file.location, details, other.location, other_details):
                 why_not = f"it is the same file as {other.location.label}, not a copy"
             elif cloud := self._synced_folders.cloud_of_both(file.location, other.location):
                 why_not = f"the copy {other.location.label} is in the same place of {cloud}, so it may be deleted there, too"
@@ -368,29 +370,33 @@ class _Finder:
 
     def problem_with(self, file: Copy) -> str:
         """Why nothing should be done with a file, or because of it. "" if all is well with it."""
-        if file.version_id not in self._problems:
-            self._problems[file.version_id] = self._find_problem(file)
-        return self._problems[file.version_id]
+        return self._look_at(file)[0]
 
-    def _find_problem(self, file: Copy) -> str:
-        """See `problem_with`. The questions that need no disk come first."""
+    def _look_at(self, file: Copy) -> tuple[str, os.stat_result | None]:
+        """The same, and what the disk says about the file, if it was asked. Each file is only looked at once: on a network disk, that takes a while."""
+        if file.version_id not in self._looked_at:
+            self._looked_at[file.version_id] = self._find_problem(file)
+        return self._looked_at[file.version_id]
+
+    def _find_problem(self, file: Copy) -> tuple[str, os.stat_result | None]:
+        """See `_look_at`. The questions that need no disk come first."""
         if file.location.only_in_manifest:
-            return "it is only listed in an imported manifest"
+            return "it is only listed in an imported manifest", None
         if file.root.id not in self._connected:
             if file.root.name not in self.not_connected:
                 self.not_connected.append(file.root.name)
-            return "it can't be looked at right now"
+            return "it can't be looked at right now", None
         if file.version_id in self._unreadable_ids:
-            return "the last scan could not read it"
+            return "the last scan could not read it", None
         if not fits_into_script(file.location.disk_path):
-            return "there is a line break or the like in its name"
+            return "there is a line break or the like in its name", None
         needed_there = why_needed_there(file.location)
         if needed_there:
-            return needed_there
-        problem = self._disk.problem_with(file)
+            return needed_there, None
+        problem, details = self._disk.look_at(file)
         if problem:
-            return "it is only in the cloud" if problem == DiskCheck.ONLY_IN_CLOUD else "it is gone or has changed since the last scan"
-        return ""
+            problem = "it is only in the cloud" if problem == DiskCheck.ONLY_IN_CLOUD else "it is gone or has changed since the last scan"
+        return problem, details
 
     def sort_out_copies_that_go(self, found: Sequence[SuperfluousFile]) -> tuple[list[SuperfluousFile], list[FileInfo]]:
         """Returns the files whose copy really stays, and the others, with the reason.
