@@ -14,6 +14,7 @@ from hashtrail.analysis.file_history import (
     SAME_FILE,
     THERE,
     UNREADABLE,
+    PlacesNow,
     describe_copies,
     describe_sightings,
     doubts_about_sightings,
@@ -62,10 +63,10 @@ def test_places_of_a_content_now_and_before(db, tmp_path):
         ("test:c/old.jpg", GONE),  # listed after the current places
     ]
     assert describe_sightings(sightings) == "This content is in 2 places now, and was in 1 other place before."
-    assert describe_copies(db, sha256("pixels")) == "test:a/photo.jpg, test:b/copy.jpg"
+    assert describe_copies(sightings_of_content(db, sha256("pixels"))) == "test:a/photo.jpg, test:b/copy.jpg"
     assert sightings_of_content(db, sha256("never seen")) == []
     assert describe_sightings([]) == "The catalog has never seen this content."
-    assert describe_copies(db, sha256("never seen")) == "none"
+    assert describe_copies(sightings_of_content(db, sha256("never seen"))) == "none"
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root can read every file")
@@ -103,11 +104,21 @@ def test_places_are_looked_at_right_now(db, tmp_path):
         "This content is in 4 places now (1 of them only according to the last scan, 1 of them only according to an "
         "imported manifest, 1 of them can't be read), and was in 4 other places before."
     )
-    assert describe_copies(db, sha256("pixels")) == (
+    assert describe_copies(sightings_of_content(db, sha256("pixels"))) == (
         "imported:photo.jpg (in a manifest), laptop:photo.jpg, unplugged:photo.jpg (there at the last scan)"
     )
     with pytest.raises(ScanCancelled):
         sightings_of_content(db, sha256("pixels"), should_stop=lambda: True)
+
+
+def test_many_contents_are_looked_up_with_what_is_known_already(db, tmp_path):
+    """Another program can add a root in the meantime. It has a copy, but this answer is about the moment before that."""
+    write_files(tmp_path, {"usb/a.jpg": "pixels", "nas/b.jpg": "pixels"})
+    scan_tree(db, tmp_path / "usb", "usb")
+    places = PlacesNow(db)
+    scan_tree(db, tmp_path / "nas", "nas")
+    assert describe_copies(sightings_of_content(db, sha256("pixels"), places=places)) == "usb:a.jpg"
+    assert describe_copies(sightings_of_content(db, sha256("pixels"))) == "nas:b.jpg, usb:a.jpg"
 
 
 def test_one_file_that_is_reached_in_two_ways_is_one_place(db, tmp_path):
@@ -127,7 +138,7 @@ def test_one_file_that_is_reached_in_two_ways_is_one_place(db, tmp_path):
     assert describe_sightings(sightings) == (
         "This content is in 2 places now. 1 more is no copy, but the same file, reached in another way."
     )
-    assert describe_copies(db, sha256("pixels")) == "nas:photos/a.jpg, usb:b.jpg"
+    assert describe_copies(sightings_of_content(db, sha256("pixels"))) == "nas:photos/a.jpg, usb:b.jpg"
     os.link(tmp_path / "usb/b.jpg", tmp_path / "usb/c.jpg")  # another name of a file is a place, too: the content stays there
     scan_tree(db, tmp_path / "usb", "usb")
     assert "in 3 places now" in describe_sightings(sightings_of_content(db, sha256("pixels")))

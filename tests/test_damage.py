@@ -10,6 +10,7 @@ import shutil
 import signal
 import subprocess
 import time
+from collections import Counter
 from contextlib import suppress
 from pathlib import Path
 
@@ -269,6 +270,24 @@ def test_file_that_can_be_read_again_but_is_damaged(db, tmp_path):
     assert (change.path, change.old_sha256) == ("a", sha256("good"))
     [file] = find_damaged_files(db).files
     assert (file.location.label, file.copies, file.intact_sha256) == ("usb:a", "nas:a", sha256("good"))
+
+
+def test_nothing_is_looked_up_again_for_each_damaged_file(db, tmp_path, monkeypatch):
+    """Is the disk connected, does it keep its numbers, and so on. On a network disk, that took longer than all the rest."""
+    good = {f"{number}.jpg": f"good {number:02}" for number in range(20)}
+    scan(db, tmp_path, usb=good, nas=good)
+    with monkeypatch.context() as no_disk:
+        no_disk.setattr("hashtrail.analysis.file_history.is_connected", lambda root: pytest.fail("nothing is damaged, so nobody has to wait for a disk"))
+        assert not find_damaged_files(db).files
+    for name, text in good.items():
+        damage(tmp_path / "usb" / name, text.replace("good", "BAD!"))
+    scan_tree(db, tmp_path / "usb", "usb", verify=True)
+    asked = Counter()
+    for name in ("stat", "lstat"):
+        ask = getattr(os, name)
+        monkeypatch.setattr(os, name, lambda path, *args, ask=ask, **options: asked.update([str(path)]) or ask(path, *args, **options))
+    assert len(find_damaged_files(db).repairable) == len(good)
+    assert asked[str(tmp_path / "usb/1.jpg")] and max(asked.values()) < 10, asked.most_common(5)
 
 
 def test_copy_in_a_recycle_bin_helps_if_there_is_no_better_one(db, tmp_path):

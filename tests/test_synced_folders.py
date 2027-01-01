@@ -122,4 +122,4 @@ def test_where_else_is_this_file(db, tmp_path, imac):
     sightings = sightings_of_content(db, sha256("1"))
     assert {it.location.root_name: it.state for it in sightings} == {"laptop": IN_SAME_CLOUD, "imac": IN_SAME_CLOUD, "usb": THERE}
     assert "2 of them in the same place of a cloud, so if you delete one, the others may be gone, too" in describe_sightings(sightings)
-    assert describe_copies(db, sha256("1")) == "imac:Dropbox/1, laptop:Dropbox/1, usb:1"
+    assert describe_copies(sightings_of_content(db, sha256("1"))) == "imac:Dropbox/1, laptop:Dropbox/1, usb:1"

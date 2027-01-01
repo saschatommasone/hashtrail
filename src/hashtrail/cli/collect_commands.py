@@ -12,7 +12,7 @@ import structlog
 import typer
 
 from hashtrail.analysis.damage import damage_found_since
-from hashtrail.analysis.file_history import describe_copies
+from hashtrail.analysis.file_history import PlacesNow, describe_copies, sightings_of_content
 from hashtrail.backups import back_up_if_due
 from hashtrail.catalog.roots import get_root, list_roots
 from hashtrail.catalog.scans import highest_scan_id
@@ -237,11 +237,12 @@ def _print_silent_changes(db: sqlite3.Connection, root_name: str, changes: Seque
         "the old modification time. Copies of the old content:",
         style="red",
     )
+    places = PlacesNow(db)
     rows = [
         {
             "path": change.path,
             "old_content": change.old_sha256.hex(),
-            "copies": describe_copies(db, change.old_sha256),
+            "copies": describe_copies(sightings_of_content(db, change.old_sha256, places=places)),
         }
         for change in changes
     ]

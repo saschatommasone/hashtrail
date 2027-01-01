@@ -98,13 +98,18 @@ def versions_of_file(db: sqlite3.Connection, root_id: int, path: str) -> list[Fi
 
 @about_one_moment
 def sightings_of_content(
-    db: sqlite3.Connection, sha256: bytes, should_stop: StopCheck = lambda: False, read_again: bool = False
+    db: sqlite3.Connection,
+    sha256: bytes,
+    should_stop: StopCheck = lambda: False,
+    read_again: bool = False,
+    places: "PlacesNow | None" = None,
 ) -> list[Sighting]:
     """Every place where the content is now or was before: the current places first.
 
     As people delete files because of the answer, the places are looked at right now, if their disks are
     connected. `should_stop` is asked for each place; if it returns True, ScanCancelled is raised.
     With `read_again`, files that were touched since hashtrail has read them are read once more.
+    Whoever asks for many contents gives the same `places` each time, so that nothing is looked up twice.
     """
     rows = db.execute(
         """
@@ -121,12 +126,14 @@ def sightings_of_content(
         """,
         (sha256,),
     ).fetchall()
-    places, touched = PlacesNow(db), TouchedFiles(db, should_stop)
+    places, touched = places or PlacesNow(db), TouchedFiles(db, should_stop)
     sightings = []
     for row in rows:
         if should_stop():
             raise ScanCancelled("The search was cancelled.")
-        root = places.roots[row["root_id"]]
+        root = places.roots.get(row["root_id"])
+        if root is None:  # another program has added it after `places` was made, or has just removed it
+            continue
         location = Location(root.name, root.path, join(row["folder"], row["name"]), row["mtime_ns"] is None)
         copy = Copy(row["id"], root, location, row["size"], row["mtime_ns"], row["inode"], row["added_at"])
         state = places.state_of(copy) if row["removed_at"] is None else GONE
@@ -159,24 +166,24 @@ class PlacesNow:
 
     def __init__(self, db: sqlite3.Connection):
         self.roots = {root.id: root for root in list_roots(db)}
-        self._connected = {root.id for root in self.roots.values() if is_connected(root)}
+        self.connected = {root.id for root in self.roots.values() if is_connected(root)}
         self._gone = {root.id for root in self.roots.values() if is_gone(root)}
         self._unreadable_ids = unreadable_version_ids(db)
-        self._disk = DiskCheck(db, checked_folder=None)
-        self.find_same_files, self.place_of = self._disk.find_same_places, self._disk.place_of
+        self.disk = DiskCheck(db, checked_folder=None)
+        self.find_same_files, self.place_of = self.disk.find_same_places, self.disk.place_of
 
     def state_of(self, file: Copy) -> str:
         if file.mtime_ns is None:
             return IN_MANIFEST
-        if file.root.id in self._connected:
-            problem = self._disk.problem_with(file)
+        if file.root.id in self.connected:
+            problem = self.disk.problem_with(file)
             if problem:
                 return IN_CLOUD if problem == DiskCheck.ONLY_IN_CLOUD else CHANGED
         elif file.root.id in self._gone:
             return CHANGED
         if file.version_id in self._unreadable_ids:
             return UNREADABLE
-        return THERE if file.root.id in self._connected else LAST_SEEN
+        return THERE if file.root.id in self.connected else LAST_SEEN
 
 
 def describe_sightings(sightings: Sequence[Sighting]) -> str:
@@ -211,10 +218,10 @@ def describe_sightings(sightings: Sequence[Sighting]) -> str:
     return f"{text}."
 
 
-def describe_copies(db: sqlite3.Connection, sha256: bytes) -> str:
-    """Where a content could be restored from, e.g. "pool:a.jpg, usb:a.jpg (there at the last scan)", or "none"."""
+def describe_copies(sightings: Sequence[Sighting]) -> str:
+    """From where a content could be restored, e.g. "pool:a.jpg, usb:a.jpg (there at the last scan)", or "none"."""
     copies = []
-    for sighting in sightings_of_content(db, sha256):
+    for sighting in sightings:
         if sighting.state == THERE:
             copies.append(sighting.location.label)
         elif sighting.state == IN_SAME_CLOUD:  # nobody wants to delete anything here

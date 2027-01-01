@@ -14,7 +14,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
-from hashtrail.analysis.file_history import describe_copies
+from hashtrail.analysis.file_history import PlacesNow, describe_copies, sightings_of_content
 from hashtrail.catalog.unreadable import UnreadablePath, describe_unreadable, hints_for, problems_first
 from hashtrail.gui.dialogs import ListDialog
 from hashtrail.gui.session import Session
@@ -153,10 +153,11 @@ def show_silent_changes(
 ) -> ListDialog:
     """List files that changed without being saved, and where there are copies of the old content."""
     with session.catalog() as db:
+        places = PlacesNow(db)
         rows = [
             {
                 "path": change.path,
-                "copies": describe_copies(db, change.old_sha256),
+                "copies": describe_copies(sightings_of_content(db, change.old_sha256, places=places)),
             }
             for change in changes
         ]

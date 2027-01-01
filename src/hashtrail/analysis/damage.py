@@ -18,16 +18,16 @@ from pathlib import Path
 
 from hashtrail.analysis.blind_spots import skipped_patterns
 from hashtrail.analysis.copying import name_with
-from hashtrail.analysis.disk_check import Copy, DiskCheck
-from hashtrail.analysis.file_history import IN_BIN, THERE, describe_copies, sightings_of_content
+from hashtrail.analysis.disk_check import Copy
+from hashtrail.analysis.file_history import IN_BIN, THERE, PlacesNow, Sighting, describe_copies, sightings_of_content
 from hashtrail.analysis.locations import Location
 from hashtrail.catalog.database import about_one_moment
-from hashtrail.catalog.files import damaged_versions
-from hashtrail.catalog.roots import is_connected, list_roots
+from hashtrail.catalog.files import DamagedVersion, damaged_versions
+from hashtrail.catalog.roots import Root, list_roots
 from hashtrail.catalog.scans import last_verify_of_root
 from hashtrail.catalog.unreadable import SAME_NAME_REASON, is_only_in_cloud, known_but_unreadable, list_unreadable
 from hashtrail.paths import join, location
-from hashtrail.scan.results import ScanCancelled, SilentChange
+from hashtrail.scan.results import SilentChange
 from hashtrail.shell_scripts import fits_into_script
 from hashtrail.steps import StopCheck
 from hashtrail.timestamps import format_day
@@ -134,11 +134,25 @@ def find_damaged_files(
 ) -> DamageReport:
     """The files that are damaged according to the last verify, in these roots (all if empty). The disks are looked at right now."""
     roots = {root.id: root for root in list_roots(db) if not root_names or root.name in root_names}
-    finder = _RepairFinder(db, {root.id for root in roots.values() if is_connected(root)}, should_stop)
-    files = []
-    for version_id, root_id, _, intact in damaged_versions(db):
-        if root_id not in roots:
-            continue
+    versions = [version for version in damaged_versions(db) if version.root_id in roots]
+    files = _look_at(db, roots, versions, should_stop) if versions else []  # else, nobody has to wait for a disk
+    verified = tuple((root.name, last_verify_of_root(db, root.id)) for root in roots.values() if root.host)
+    not_readable = [
+        (location(root.name, problem.path), problem.reason)
+        for root in roots.values()
+        for problem in list_unreadable(db, root.id)
+        if not is_only_in_cloud(problem.reason) and problem.reason != SAME_NAME_REASON
+    ]
+    no_longer_readable = sum(len(known_but_unreadable(db, root_id)) for root_id in roots)
+    skipped = tuple(f"{root.name}: {', '.join(patterns)}" for root in roots.values() if (patterns := skipped_patterns(db, root)))
+    return DamageReport(tuple(files), verified, tuple(not_readable), no_longer_readable, skipped)
+
+
+def _look_at(db: sqlite3.Connection, roots: dict[int, Root], versions: Sequence[DamagedVersion], should_stop: StopCheck) -> list[DamagedFile]:
+    """Each of these damaged files, with the places of its intact content right now, and how it can be repaired."""
+    places, files = PlacesNow(db), []
+    finder = _RepairFinder(places)
+    for version_id, root_id, _, intact in versions:
         row = db.execute(
             """
             SELECT v.id, f.path AS folder, v.name, v.mtime_ns, v.inode, c.size, c.sha256, s.started_at
@@ -153,19 +167,10 @@ def find_damaged_files(
         root = roots[root_id]
         place = Location(root.name, root.path, join(row["folder"], row["name"]))
         file = Copy(row["id"], root, place, row["size"], row["mtime_ns"], row["inode"], row["started_at"])
-        repair, problem = finder.find(file, intact)
-        copies = describe_copies(db, intact)
-        files.append(DamagedFile(place, row["size"], row["started_at"], row["sha256"], intact, copies, repair, problem))
-    verified = tuple((root.name, last_verify_of_root(db, root.id)) for root in roots.values() if root.host)
-    not_readable = [
-        (location(root.name, problem.path), problem.reason)
-        for root in roots.values()
-        for problem in list_unreadable(db, root.id)
-        if not is_only_in_cloud(problem.reason) and problem.reason != SAME_NAME_REASON
-    ]
-    no_longer_readable = sum(len(known_but_unreadable(db, root_id)) for root_id in roots)
-    skipped = tuple(f"{root.name}: {', '.join(patterns)}" for root in roots.values() if (patterns := skipped_patterns(db, root)))
-    return DamageReport(tuple(files), verified, tuple(not_readable), no_longer_readable, skipped)
+        sightings = sightings_of_content(db, intact, should_stop, places=places)
+        repair, problem = finder.find(file, sightings)
+        files.append(DamagedFile(place, row["size"], row["started_at"], row["sha256"], intact, describe_copies(sightings), repair, problem))
+    return files
 
 
 @about_one_moment
@@ -191,26 +196,22 @@ def damage_found_since(db: sqlite3.Connection, scan_id: int) -> dict[str, list[S
 class _RepairFinder:
     """Looks for an intact copy that is there right now, and for a new name for the damaged file."""
 
-    def __init__(self, db: sqlite3.Connection, connected: set[int], should_stop: StopCheck):
-        self._db, self._connected, self._should_stop = db, connected, should_stop
-        self._disk = DiskCheck(db, checked_folder=None)
+    def __init__(self, places: PlacesNow):
+        self._places = places
         self._taken: set[Path] = set()
 
-    def find(self, file: Copy, intact_sha256: bytes) -> tuple[Repair | None, str]:
-        """The repair, or why there is none."""
-        if self._should_stop():
-            raise ScanCancelled("The search was cancelled.")
+    def find(self, file: Copy, sightings: Sequence[Sighting]) -> tuple[Repair | None, str]:
+        """The repair, or why there is none. `sightings` are all places of the intact content."""
         if file.root.is_remote:
             return None, "it is on another machine"
-        if file.root.id not in self._connected:
+        if file.root.id not in self._places.connected:
             return None, "its disk isn't connected"
-        if self._disk.problem_with(file):
+        if self._places.disk.problem_with(file):
             return None, "it is gone or was changed since: scan it again"
-        place = self._disk.place_of(file.location)
-        sightings = sightings_of_content(self._db, intact_sha256, self._should_stop)
+        place = self._places.place_of(file.location)
         # Also one in a recycle bin helps right now, if there is no better one.
         in_order = [sighting for state in (THERE, IN_BIN) for sighting in sightings if sighting.state == state]
-        there = [(sighting.location, self._disk.place_of(sighting.location)) for sighting in in_order]
+        there = [(sighting.location, self._places.place_of(sighting.location)) for sighting in in_order]
         copy = next(((location, path) for location, path in there if fits_into_script(path)), None)
         if copy is None:
             return None, "no intact copy is known" if not sightings else "no intact copy can be reached right now"

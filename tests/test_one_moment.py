@@ -151,7 +151,7 @@ def questions_about(db: sqlite3.Connection, top: Path) -> dict[str, Callable[[sq
         "dirs": lambda db: find_similar_folders(db, min_overlap=0.1, min_common=1),
         "find": lambda db: find_files(db, FileQuery(words=".txt", also_gone=True)),
         "where": lambda db: [sightings_of_content(db, sha256(text)) for text in TEXTS[:1]],
-        "copies of a damaged file": lambda db: describe_copies(db, sha256(TEXTS[1])),
+        "copies of a damaged file": lambda db: describe_copies(sightings_of_content(db, sha256(TEXTS[1]))),
         "roots": lambda db: root_summaries(db),
         "scan all": lambda db: roots_to_scan_again(db),
         "automatic scans": lambda db: describe_automatic_scans(db, top / "catalog.db"),
